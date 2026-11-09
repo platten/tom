@@ -20,6 +20,7 @@ class _PersonScreenState extends State<PersonScreen> {
   List<ActionItem> _openItems = const [];
   List<ActionItem> _doneItems = const [];
   List<Meeting> _meetings = const [];
+  CalendarEvent? _nextEvent;
 
   @override
   void initState() {
@@ -32,6 +33,7 @@ class _PersonScreenState extends State<PersonScreen> {
       _person = widget.tom.getPerson(id: widget.personId);
       _openItems = widget.tom.listOpenItemsForPerson(personId: widget.personId);
       _doneItems = widget.tom.listDoneItemsForPerson(personId: widget.personId);
+      _nextEvent = widget.tom.nextEventForPerson(personId: widget.personId);
       _meetings = widget.tom.listMeetings(
         personId: widget.personId,
         offset: 0,
@@ -120,6 +122,11 @@ class _PersonScreenState extends State<PersonScreen> {
                         (p.team == null ? '' : ' · ${p.team}'),
                   ),
                   if (p.email != null) Text(p.email!),
+                  if (_nextEvent != null)
+                    Text(
+                      'Next up: ${_nextEvent!.summary} · '
+                      '${ymdHm(_nextEvent!.startAt)}',
+                    ),
                   if (p.notes.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(p.notes),

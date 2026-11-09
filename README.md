@@ -15,9 +15,11 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   compile error.
 - `app/` — Flutter app: due list, people, add-person, per-person screen
   (open items with complete/carry/pin/edit-text, recently-done items with
-  reopen, and recent meetings that open an editor to update or delete them),
-  a record-a-1:1 screen that logs the meeting plus its new action items, and
-  full-text search with highlighted snippets.
+  reopen, recent meetings that open an editor to update or delete them, and
+  the person's next matched calendar event), a record-a-1:1 screen that logs
+  the meeting plus its new action items, full-text search with highlighted
+  snippets, and a calendar-feeds screen that syncs pasted ICS text (re-syncs
+  update events in place by UID) and lists what is upcoming.
 
 ## Dates
 

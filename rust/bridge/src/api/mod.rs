@@ -203,6 +203,11 @@ impl Tom {
         Ok(SyncOutcome { feed_id, report })
     }
 
+    /// Every configured feed, by label.
+    pub fn list_feeds(&self) -> Result<Vec<CalendarFeed>, anyhow::Error> {
+        Ok(self.inner.list_feeds()?)
+    }
+
     pub fn get_feed(&self, id: i64) -> Result<CalendarFeed, anyhow::Error> {
         Ok(self.inner.get_feed(id)?)
     }

@@ -181,6 +181,10 @@ impl Service {
         calendar::get_feed(&self.conn(), id)
     }
 
+    pub fn list_feeds(&self) -> Result<Vec<CalendarFeed>> {
+        calendar::list_feeds(&self.conn())
+    }
+
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
         calendar::next_event_for_person(&self.conn(), person_id, Utc::now())
     }
@@ -448,6 +452,41 @@ mod tests {
         // No feed row was created for the failed feed.
         let missing = svc.get_feed(1);
         assert!(matches!(missing, Err(crate::TomError::NotFound { .. })));
+    }
+
+    #[test]
+    fn feeds_are_listable_after_sync() {
+        let svc = Service::open_in_memory().unwrap();
+        assert!(svc.list_feeds().unwrap().is_empty());
+
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:e1@feed",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270601T140000Z",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, None)
+            .unwrap();
+        svc.sync_feed("Home", FeedSourceKind::File, "home.ics", &ics, None).unwrap();
+
+        let feeds = svc.list_feeds().unwrap();
+        assert_eq!(
+            feeds.iter().map(|f| f.label.as_str()).collect::<Vec<_>>(),
+            ["Home", "Work"] // by label, case-insensitively
+        );
+        assert!(feeds[0].last_sync_at.is_some());
+        assert_eq!(feeds[1].source, "https://x/feed.ics");
+
+        // Re-syncing under the same (kind, source) updates the row in place.
+        svc.sync_feed("Zev Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, None)
+            .unwrap();
+        let feeds = svc.list_feeds().unwrap();
+        assert_eq!(feeds.len(), 2);
+        assert_eq!(feeds[1].label, "Zev Work");
     }
 
     #[test]

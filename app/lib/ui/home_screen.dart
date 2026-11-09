@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
+import 'package:tom/ui/feeds_screen.dart';
 import 'package:tom/ui/person_screen.dart';
 import 'package:tom/ui/search_screen.dart';
 
@@ -76,6 +77,16 @@ class _TomHomeState extends State<TomHome> {
       appBar: AppBar(
         title: const Text('TOM — 1:1 tracker'),
         actions: [
+          IconButton(
+            key: const Key('feeds'),
+            icon: const Icon(Icons.calendar_month),
+            tooltip: 'Calendar feeds',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => FeedsScreen(tom: widget.tom),
+              ),
+            ),
+          ),
           IconButton(
             key: const Key('search'),
             icon: const Icon(Icons.search),

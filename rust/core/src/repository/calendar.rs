@@ -109,6 +109,37 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
     })
 }
 
+/// Every configured feed, by label — so the UI can show what is synced
+/// without the caller remembering feed ids.
+pub fn list_feeds(conn: &Connection) -> Result<Vec<CalendarFeed>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, label, source_kind, source, etag, last_sync_at FROM calendar_feeds
+         ORDER BY label COLLATE NOCASE ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, Option<String>>(4)?,
+            r.get::<_, Option<String>>(5)?,
+        ))
+    })?;
+    rows.map(|r| {
+        let (id, label, kind, source, etag, synced_at) = r.map_err(TomError::from)?;
+        Ok(CalendarFeed {
+            id,
+            label,
+            source_kind: FeedSourceKind::from_str(&kind)?,
+            source,
+            etag,
+            last_sync_at: synced_at.as_deref().map(parse_dt).transpose()?,
+        })
+    })
+    .collect()
+}
+
 pub fn set_feed_etag(conn: &Connection, id: i64, etag: Option<&str>) -> Result<()> {
     let n = conn.execute(
         "UPDATE calendar_feeds SET etag = ?1 WHERE id = ?2",
