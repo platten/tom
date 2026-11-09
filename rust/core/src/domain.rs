@@ -189,6 +189,12 @@ pub struct CalendarFeed {
     pub source: String,
     pub etag: Option<String>,
     pub last_sync_at: Option<DateTime<Utc>>,
+    /// When this feed's source was last *asked*, whatever it answered. The
+    /// difference from `last_sync_at` is the whole reason both exist: an import
+    /// stamp says "the content changed then", a check stamp says "we looked
+    /// then" — and a feed that answers 304, or 500, for a month only has the
+    /// second one. See `repository::calendar::mark_feed_checked`.
+    pub last_checked_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

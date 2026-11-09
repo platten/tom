@@ -21,7 +21,7 @@ pub use crate::repository::TableCounts;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chrono::{Duration, Months, NaiveDate, Utc};
+use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use serde_json::json;
@@ -197,6 +197,17 @@ impl Service {
         calendar::list_feeds(&self.conn())
     }
 
+    /// Records that a feed's source was asked at `at`, whatever it answered:
+    /// the fetcher calls this after a 200, a 304 *and* a failure, since
+    /// "we looked, and learned nothing" is the fact automatic refresh needs in
+    /// order to wait an interval instead of retrying an unreachable URL every
+    /// tick. The clock stays the caller's, as it does for `due_report`'s
+    /// `today`, so a test can put a check an hour in the past without waiting
+    /// for one.
+    pub fn mark_feed_checked(&self, id: i64, at: DateTime<Utc>) -> Result<()> {
+        calendar::mark_feed_checked(&self.conn(), id, at)
+    }
+
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
         calendar::next_event_for_person(&self.conn(), person_id, Utc::now())
     }
@@ -307,6 +318,12 @@ impl Service {
                 })
             })
             .collect();
+        // `last_checked_at` is deliberately absent: when some machine last
+        // knocked on a URL is that machine's business, not the data's. Leaving it
+        // out also keeps a version-1 file reading identically in either
+        // direction — `restore` sees no new field and leaves the column NULL, so
+        // a restored database fetches its feeds again soon rather than trusting
+        // a stamp from wherever the file came from.
         let feed_rows: Vec<_> = calendar::list_feeds(&conn)?
             .into_iter()
             .map(|f| {
@@ -634,6 +651,55 @@ mod tests {
     }
 
     #[test]
+    fn an_attempt_is_recorded_whatever_the_answer_was() {
+        use chrono::TimeZone;
+        let svc = Service::open_in_memory().unwrap();
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:e1@check",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270601T140000Z",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        let (feed_id, _) = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, None)
+            .unwrap();
+
+        // Pasting text is not a fetch. Nothing has asked this URL yet, so the
+        // refresher calls the feed due the first time it runs — which is the
+        // right answer for a URL feed the user typed in by hand.
+        let pasted = svc.get_feed(feed_id).unwrap();
+        assert!(pasted.last_sync_at.is_some());
+        assert_eq!(pasted.last_checked_at, None);
+
+        let asked = Utc.with_ymd_and_hms(2026, 11, 9, 8, 0, 0).unwrap();
+        svc.mark_feed_checked(feed_id, asked).unwrap();
+        assert_eq!(svc.get_feed(feed_id).unwrap().last_checked_at, Some(asked));
+
+        // An hour later the server answers 304, so no import runs and no content
+        // changed — yet the check stamp moves and the sync stamp does not. That
+        // pair is what the refresh policy reads, and it is precisely why one
+        // column could not serve: with only last_sync_at, a feed like this would
+        // look never-looked-at and be fetched on every pass forever.
+        let again = Utc.with_ymd_and_hms(2026, 11, 9, 9, 0, 0).unwrap();
+        svc.mark_feed_checked(feed_id, again).unwrap();
+        let feed = svc.get_feed(feed_id).unwrap();
+        assert_eq!(feed.last_checked_at, Some(again));
+        assert_eq!(feed.last_sync_at, pasted.last_sync_at);
+
+        // Marking a feed that is gone is an error, not a silent no-op: the caller
+        // recorded an attempt against a row it believed existed, and the feeds it
+        // listed are stale.
+        assert!(matches!(
+            svc.mark_feed_checked(404, again),
+            Err(crate::TomError::NotFound { .. })
+        ));
+    }
+
+    #[test]
     fn meeting_create_pulls_new_action_items() {
         let svc = Service::open_in_memory().unwrap();
         let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
@@ -905,6 +971,10 @@ mod tests {
         .join("\r\n");
         svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, Some("etag-1"))
             .unwrap();
+        // Ask it as well, so the export below is writing about a feed that has
+        // both stamps and the one that must not appear is proving something.
+        let feed_id = svc.list_feeds().unwrap()[0].id;
+        svc.mark_feed_checked(feed_id, Utc::now()).unwrap();
 
         let exported = svc.export_json().unwrap();
         let v: serde_json::Value = serde_json::from_str(&exported).unwrap();
@@ -930,7 +1000,13 @@ mod tests {
         assert_eq!(done, 1, "done and open rows both export");
         assert_eq!(items.iter().filter(|i| i["done_at"].is_string()).count(), 1);
 
-        assert_eq!(v["calendar_feeds"].as_array().unwrap().len(), 1);
+        let feeds = v["calendar_feeds"].as_array().unwrap();
+        assert_eq!(feeds.len(), 1);
+        assert_eq!(feeds[0]["etag"], "etag-1");
+        // The check stamp is the fetching machine's bookkeeping, not the data's,
+        // so it stays out — which is also what keeps a version-1 file reading
+        // identically in a build from before the column and one from after.
+        assert!(feeds[0].get("last_checked_at").is_none(), "{}", feeds[0]);
         let events = v["calendar_events"].as_array().unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["attendees"][0], "ada@example.com");

@@ -100,6 +100,10 @@ pub struct CalendarFeedDef {
     pub source: String,
     pub etag: Option<String>,
     pub last_sync_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// When the source was last asked — see `Tom::mark_feed_checked`. The feeds
+    /// screen shows both stamps, because "changed then" and "looked then" are
+    /// different answers once a feed starts answering 304.
+    pub last_checked_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 #[frb(mirror(CalendarEvent))]

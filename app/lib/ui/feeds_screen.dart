@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:tom/feed_fetch.dart';
+import 'package:tom/feed_refresh.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
@@ -7,15 +7,19 @@ import 'package:tom/ui/common.dart';
 /// Calendar feeds: paste (or read) an ICS text, keep it under a label +
 /// source identity, and see what landed. Re-syncing the same kind+source
 /// updates events in place by UID — attendees whose email matches a person
-/// link the event to them. URL feeds can also be fetched straight from their
-/// source (conditionally, while the server keeps offering the same etag).
+/// link the event to them. URL feeds are also fetched from their source on the
+/// app's own schedule (conditionally, while the server keeps offering the same
+/// etag); the buttons here are the manual version of the same attempt.
 class FeedsScreen extends StatefulWidget {
-  const FeedsScreen({super.key, required this.tom, this.fetcher});
+  const FeedsScreen({super.key, required this.tom, this.feeds});
 
   final Tom tom;
 
-  /// Injectable for tests; the screen closes only the fetcher it created.
-  final FeedFetcher? fetcher;
+  /// The app's schedule, so that these buttons, the spinners and the stamps all
+  /// describe the passes the app is really running. Injectable for tests — and
+  /// optional: with none, the screen builds its own *unstarted* refresher, which
+  /// fetches only when pressed and is closed on dispose.
+  final FeedRefresher? feeds;
 
   @override
   State<FeedsScreen> createState() => _FeedsScreenState();
@@ -27,19 +31,22 @@ class _FeedsScreenState extends State<FeedsScreen> {
   final _label = TextEditingController();
   final _source = TextEditingController();
   final _ics = TextEditingController();
-  late final FeedFetcher _fetcher;
-  late final bool _ownsFetcher;
+  late final FeedRefresher _refresh;
+  late final bool _ownsRefresher;
   FeedSourceKind _kind = FeedSourceKind.url;
 
   List<CalendarFeed> _feeds = const [];
   List<CalendarEvent> _events = const [];
-  Set<int> _refreshing = const {};
 
   @override
   void initState() {
     super.initState();
-    _ownsFetcher = widget.fetcher == null;
-    _fetcher = widget.fetcher ?? FeedFetcher();
+    _ownsRefresher = widget.feeds == null;
+    _refresh = widget.feeds ?? FeedRefresher(tom: widget.tom);
+    // Every attempt the app makes re-reads this screen: an automatic pass changes
+    // the very rows and stamps shown here, and there is no other way for the
+    // stamps to arrive while the user is looking at them.
+    _refresh.addListener(_load);
     _load();
   }
 
@@ -48,11 +55,15 @@ class _FeedsScreenState extends State<FeedsScreen> {
     _label.dispose();
     _source.dispose();
     _ics.dispose();
-    if (_ownsFetcher) _fetcher.close();
+    _refresh.removeListener(_load);
+    // An injected refresher outlives this screen; an owned one owns the HTTP
+    // client too, so it is closed here and only here.
+    if (_ownsRefresher) _refresh.dispose();
     super.dispose();
   }
 
   void _load() {
+    if (!mounted) return;
     setState(() {
       _feeds = widget.tom.listFeeds();
       _events = widget.tom.upcomingEvents(withinDays: _upcomingDays);
@@ -91,58 +102,31 @@ class _FeedsScreenState extends State<FeedsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(line)));
   }
 
-  /// Fetches one feed over HTTP and syncs whatever came back; returns the
-  /// line to report. Throws (via [FeedFetcher]) on a non-2xx status, which
-  /// leaves the stored events untouched.
-  Future<String> _fetchOne(CalendarFeed f) async {
-    final result = await _fetcher.fetch(f.source, etag: f.etag);
-    if (result.notModified) return '${f.label}: up to date';
-    final outcome = widget.tom.syncFeed(
-      label: f.label,
-      kind: f.sourceKind,
-      source: f.source,
-      icsText: result.icsText!,
-      etag: result.etag,
-    );
-    if (mounted) _load();
-    final r = outcome.report;
-    return '${f.label}: ${r.inserted} inserted, ${r.updated} updated';
-  }
-
+  /// One feed, now — the same attempt the schedule makes, just forced past the
+  /// freshness rule. The attempt never throws, so the line carries the failure
+  /// either way; only the colour depends on how it ended.
   Future<void> _refreshFeed(CalendarFeed f) async {
-    if (_refreshing.contains(f.id)) return;
-    setState(() => _refreshing = {..._refreshing, f.id});
-    try {
-      final line = await _fetchOne(f);
-      if (mounted) _report(line);
-    } on Object catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) {
-        setState(() => _refreshing = {..._refreshing}..remove(f.id));
-      }
+    final attempt = await _refresh.refreshOne(f);
+    if (!mounted) return;
+    if (attempt.failed) {
+      showProblem(context, attempt.line);
+    } else {
+      _report(attempt.line);
     }
   }
 
   Future<void> _refreshAll() async {
-    if (_refreshing.isNotEmpty) return;
-    final targets = [
-      for (final f in _feeds)
-        if (f.sourceKind == FeedSourceKind.url) f,
-    ];
-    final lines = <String>[];
-    try {
-      // Sequentially, and reported as one line: a snack bar per feed would
-      // queue behind the previous one for seconds on end.
-      for (final f in targets) {
-        setState(() => _refreshing = {f.id});
-        lines.add(await _fetchOne(f));
-      }
-      if (mounted) _report(lines.join(' · '));
-    } on Object catch (e) {
-      if (mounted) showError(context, e);
-    } finally {
-      if (mounted) setState(() => _refreshing = const {});
+    // One bar for the whole pass: a snack bar per feed would queue behind the
+    // previous one for seconds on end. Failures go out in the red bar alone,
+    // naming each feed that failed — and the feeds that did work are not worth
+    // a second bar when nothing about them changed.
+    final attempts = await _refresh.refreshPass(force: true);
+    if (!mounted || attempts.isEmpty) return;
+    final failed = attempts.where((a) => a.failed).toList();
+    if (failed.isEmpty) {
+      _report(attempts.map((a) => a.line).join(' · '));
+    } else {
+      showProblem(context, failed.map((a) => a.line).join(' · '));
     }
   }
 
@@ -161,7 +145,9 @@ class _FeedsScreenState extends State<FeedsScreen> {
               key: const Key('refresh-all'),
               icon: const Icon(Icons.sync),
               tooltip: 'Fetch all URL feeds',
-              onPressed: _refreshing.isEmpty ? _refreshAll : null,
+              // Disabled while any pass is running, automatic or not: two passes
+              // at once would fetch the same feed twice and race on its etag.
+              onPressed: _refresh.running ? null : _refreshAll,
             ),
         ],
       ),
@@ -234,15 +220,22 @@ class _FeedsScreenState extends State<FeedsScreen> {
                 key: Key('feed-${f.id}'),
                 leading: const Icon(Icons.event),
                 title: Text(f.label),
+                // Both stamps, because they answer different questions: "changed
+                // then" and "looked then". A feed whose server keeps answering 304
+                // has an old sync stamp and a fresh check stamp, and without the
+                // second one there is no way to tell that from a dead source.
                 subtitle: Text(
                   '${_sourceLabel(f.sourceKind)} · ${f.source}'
-                  '${f.lastSyncAt == null ? '' : ' · synced ${ymdHm(f.lastSyncAt!)}'}',
+                  '${f.lastSyncAt == null ? '' : ' · synced ${ymdHm(f.lastSyncAt!)}'}'
+                  '${f.lastCheckedAt == null ? '' : ' · checked ${ymdHm(f.lastCheckedAt!)}'}',
                 ),
                 // Only URL feeds can be fetched; file feeds keep pasting.
                 trailing: f.sourceKind == FeedSourceKind.url
                     ? IconButton(
                         key: Key('refresh-${f.id}'),
-                        icon: _refreshing.contains(f.id)
+                        // The spinner is the schedule's state, not this screen's:
+                        // an automatic pass shows up here as it runs.
+                        icon: _refresh.busyIds.contains(f.id)
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
@@ -250,7 +243,9 @@ class _FeedsScreenState extends State<FeedsScreen> {
                               )
                             : const Icon(Icons.download),
                         tooltip: 'Fetch ${f.source}',
-                        onPressed: () => _refreshFeed(f),
+                        onPressed: _refresh.busyIds.contains(f.id)
+                            ? null
+                            : () => _refreshFeed(f),
                       )
                     : null,
               ),

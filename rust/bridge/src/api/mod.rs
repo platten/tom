@@ -208,6 +208,19 @@ impl Tom {
         Ok(self.inner.list_feeds()?)
     }
 
+    /// Says "this feed's source was asked at `at`", whichever answer came back.
+    /// The Dart fetcher writes the attempt bookkeeping it owns through this, and
+    /// automatic refresh reads it out of `list_feeds` — so a machine that was
+    /// off all week does not fetch everything the moment it starts, and an
+    /// unreachable URL is not knocked on again until the interval is up.
+    pub fn mark_feed_checked(
+        &self,
+        id: i64,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), anyhow::Error> {
+        Ok(self.inner.mark_feed_checked(id, at)?)
+    }
+
     pub fn get_feed(&self, id: i64) -> Result<CalendarFeed, anyhow::Error> {
         Ok(self.inner.get_feed(id)?)
     }

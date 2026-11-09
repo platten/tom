@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tom/feed_refresh.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
@@ -10,9 +11,15 @@ import 'package:tom/ui/restore_backup.dart';
 import 'package:tom/ui/search_screen.dart';
 
 class TomHome extends StatefulWidget {
-  const TomHome({super.key, required this.tom});
+  const TomHome({super.key, required this.tom, this.feeds});
 
   final Tom tom;
+
+  /// The app's feed schedule, created in `main` and disposed here — exactly as
+  /// the database handle opened in `main` is disposed here. Nullable so that a
+  /// screen-only test needs no schedule at all: an unstarted refresher never
+  /// fetches, which is what keeps widget tests off the network.
+  final FeedRefresher? feeds;
 
   @override
   State<TomHome> createState() => _TomHomeState();
@@ -29,13 +36,25 @@ class _TomHomeState extends State<TomHome> {
   @override
   void initState() {
     super.initState();
+    widget.feeds?.addListener(_feedsSettled);
     _refresh();
   }
 
   @override
   void dispose() {
+    widget.feeds?.removeListener(_feedsSettled);
+    widget.feeds?.dispose();
     widget.tom.dispose();
     super.dispose();
+  }
+
+  /// A pass writes events, and events decide who on this screen counts as
+  /// already scheduled — so the queue is re-read after one. Only once it is
+  /// over: the per-feed spinner toggles notify as well, and re-reading the whole
+  /// queue on each of those would change nothing on screen.
+  void _feedsSettled() {
+    if (widget.feeds?.running ?? false) return;
+    if (mounted) setState(_refresh);
   }
 
   void _refresh() {
@@ -78,8 +97,13 @@ class _TomHomeState extends State<TomHome> {
   }
 
   Future<void> _openFeeds() async {
-    await Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => FeedsScreen(tom: widget.tom)));
+    await Navigator.of(context).push(
+      // The same schedule, not a second one: the screen reports on the passes
+      // the app is already running, and shows its spinners from their state.
+      MaterialPageRoute(
+        builder: (_) => FeedsScreen(tom: widget.tom, feeds: widget.feeds),
+      ),
+    );
     // A feed synced while we were away changes who counts as scheduled.
     if (mounted) _refresh();
   }
@@ -146,6 +170,38 @@ class _TomHomeState extends State<TomHome> {
     } on Object catch (e) {
       showError(context, e);
     }
+  }
+
+  /// A feed that could not be fetched is not an error to dismiss: the queue on
+  /// screen was built from whatever events are already stored, and the whole
+  /// point of automatic refresh is that nobody pressed anything to learn
+  /// otherwise. So it stays up, quietly, until a later attempt succeeds — and
+  /// tapping it goes to the one screen where a feed can be fetched by hand.
+  Widget? _feedProblems() {
+    final problems = widget.feeds?.problems ?? const <FeedProblem>[];
+    if (problems.isEmpty) return null;
+    final headline = problems.length == 1
+        ? '${problems.single.label} did not refresh: ${problems.single.message}'
+        : '${problems.length} feeds did not refresh · '
+            '${problems.map((p) => p.label).join(', ')}';
+    return Card(
+      // Not `feed-<id>`: those keys belong to the feed rows on the other screen.
+      key: const Key('feed-problem'),
+      color: Colors.red.shade50,
+      child: ListTile(
+        leading: const Icon(Icons.error_outline),
+        title: Text(headline),
+        subtitle: problems.length == 1
+            ? const Text(
+                'The events behind this list are the last ones fetched. '
+                'Tap to try again.',
+              )
+            : Text(
+                problems.map((p) => '${p.label}: ${p.message}').join('\n'),
+              ),
+        onTap: _openFeeds,
+      ),
+    );
   }
 
   String _dueSubtitle(DueEntry entry) {
@@ -216,6 +272,10 @@ class _TomHomeState extends State<TomHome> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_feedProblems() case final trouble?) ...[
+            trouble,
+            const SizedBox(height: 20),
+          ],
           Text(
             'Due for a 1:1${_due.isEmpty ? '' : ' (${_due.length})'}',
             style: Theme.of(context).textTheme.titleLarge,

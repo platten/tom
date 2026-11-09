@@ -266,6 +266,10 @@ impl FeedRow {
             source: self.source,
             etag: self.etag,
             last_sync_at: self.last_sync_at.as_deref().map(parse_dt).transpose()?,
+            // No `deny_unknown_fields` conflict here, because the format has no
+            // such field to read: fetch bookkeeping is not exported at all. The
+            // restored feed has never been asked by *this* database.
+            last_checked_at: None,
         })
     }
 }
@@ -527,6 +531,12 @@ mod tests {
         .join("\r\n");
         svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, Some("etag-1"))
             .unwrap();
+        // And asked, as a URL feed on a machine that fetches would be: so the
+        // seeded feed carries both stamps, and the round trip can show which of
+        // the two does not travel.
+        let feed_id = svc.list_feeds().unwrap()[0].id;
+        svc.mark_feed_checked(feed_id, Utc.with_ymd_and_hms(2026, 11, 9, 8, 0, 0).unwrap())
+            .unwrap();
         svc
     }
 
@@ -642,6 +652,15 @@ mod tests {
         // The feed came back usable rather than merely present: etag, matched
         // person and the attendee list that produced the match.
         assert_eq!(target.list_feeds().unwrap()[0].etag.as_deref(), Some("etag-1"));
+        // Of its two stamps only the content one travels. The source had asked
+        // that URL; the restored copy has not, and cannot claim to have — so it
+        // reads as due, which is the honest state and the safe one: the new
+        // machine fetches rather than trusting wherever the file came from.
+        let source_feed = &source.list_feeds().unwrap()[0];
+        assert!(source_feed.last_checked_at.is_some(), "seeded() should have asked its feed");
+        let restored = &target.list_feeds().unwrap()[0];
+        assert_eq!(restored.last_sync_at, source_feed.last_sync_at);
+        assert_eq!(restored.last_checked_at, None);
         let ada = target.find_person_by_name("Ada").unwrap().unwrap();
         let events = target.upcoming_events(3650).unwrap();
         assert_eq!(events.len(), 1);

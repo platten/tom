@@ -38,12 +38,15 @@ String cadenceLabel(Cadence c) => switch (c) {
   Cadence.monthly => 'monthly',
 };
 
-void showError(BuildContext context, Object error) {
+/// The red bar, for a caller that already has the sentence it wants read out —
+/// a per-feed report like `Work: feed … responded with HTTP 500`, which says
+/// more about which feed, and to whom, than a generic prefix would.
+void showProblem(BuildContext context, String message) {
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text('Something went wrong: $error'),
-      backgroundColor: Colors.red.shade700,
-    ),
+    SnackBar(content: Text(message), backgroundColor: Colors.red.shade700),
   );
 }
+
+void showError(BuildContext context, Object error) =>
+    showProblem(context, 'Something went wrong: $error');

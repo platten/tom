@@ -1,5 +1,6 @@
 // URL-feed fetching, driven through MockClient so the tests never touch the
-// network. FeedsScreen takes the fetcher as a seam; the sync side is the same
+// network. The fetcher is injected through a *never started* FeedRefresher —
+// which is now the only path these buttons use — and the sync side is the same
 // bridge path the paste flow uses.
 import 'dart:io';
 
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:tom/feed_fetch.dart';
+import 'package:tom/feed_refresh.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/src/rust/frb_generated.dart';
@@ -87,8 +89,11 @@ void main() {
       }),
     );
 
+    final feeds = FeedRefresher(tom: tom, fetcher: fetcher);
+    addTearDown(feeds.dispose);
+
     await tester.pumpWidget(
-      MaterialApp(home: FeedsScreen(tom: tom, fetcher: fetcher)),
+      MaterialApp(home: FeedsScreen(tom: tom, feeds: feeds)),
     );
     await tester.pumpAndSettle();
 
@@ -143,8 +148,11 @@ void main() {
       }),
     );
 
+    final feeds = FeedRefresher(tom: tom, fetcher: fetcher);
+    addTearDown(feeds.dispose);
+
     await tester.pumpWidget(
-      MaterialApp(home: FeedsScreen(tom: tom, fetcher: fetcher)),
+      MaterialApp(home: FeedsScreen(tom: tom, feeds: feeds)),
     );
     await tester.pumpAndSettle();
 
@@ -158,8 +166,9 @@ void main() {
     expect(tom.listFeeds().map((f) => f.etag).toList(), ['"a2"', '"b1"']);
   });
 
-  testWidgets('a failed fetch reports the status and keeps stored events',
-      (tester) async {
+  testWidgets(
+      'a failed fetch reports the status, records the attempt and keeps stored '
+      'events', (tester) async {
     final tom = Tom.openInMemory();
     final start = todayUtc().add(const Duration(days: 3));
     final outcome = tom.syncFeed(
@@ -172,8 +181,11 @@ void main() {
       client: MockClient((req) async => http.Response('nope', 500)),
     );
 
+    final feeds = FeedRefresher(tom: tom, fetcher: fetcher);
+    addTearDown(feeds.dispose);
+
     await tester.pumpWidget(
-      MaterialApp(home: FeedsScreen(tom: tom, fetcher: fetcher)),
+      MaterialApp(home: FeedsScreen(tom: tom, feeds: feeds)),
     );
     await tester.pumpAndSettle();
 
@@ -186,5 +198,8 @@ void main() {
     );
     expect(tom.upcomingEvents(withinDays: 14).single.summary, 'Kickoff');
     expect(tom.listFeeds().single.etag, isNull);
+    // The attempt is recorded even though it learned nothing, which is the only
+    // reason an unreachable URL is asked once an hour rather than once a tick.
+    expect(tom.listFeeds().single.lastCheckedAt, isNotNull);
   });
 }

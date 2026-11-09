@@ -86,6 +86,13 @@ pub fn upsert_feed(
 /// Re-inserting a backed-up feed at its original id, etag and sync stamp:
 /// `upsert_feed` keys on `(source_kind, source)` and clears neither, so it
 /// cannot reproduce a file's row. See `people::restore` for the shape contract.
+///
+/// `last_checked_at` is not in the column list, and not because of an
+/// oversight: the backup format does not carry it at all (`export_json` leaves
+/// it out, so a version-1 file reads the same in either direction), which leaves
+/// it NULL here. A restored database then asks its sources again soon instead of
+/// honouring the stamp the exporting machine left behind — the honest state for
+/// a fetch that has not happened since.
 pub fn restore_feed(conn: &Connection, feed: &CalendarFeed) -> Result<()> {
     conn.execute(
         "INSERT INTO calendar_feeds (id, label, source_kind, source, etag, last_sync_at)
@@ -125,9 +132,10 @@ pub fn restore_event(conn: &Connection, event: &CalendarEvent) -> Result<()> {
 }
 
 pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
-    let raw: (String, String, String, Option<String>, Option<String>) = conn
+    let raw: (String, String, String, Option<String>, Option<String>, Option<String>) = conn
         .query_row(
-            "SELECT label, source_kind, source, etag, last_sync_at FROM calendar_feeds WHERE id = ?1",
+            "SELECT label, source_kind, source, etag, last_sync_at, last_checked_at
+             FROM calendar_feeds WHERE id = ?1",
             params![id],
             |r| {
                 Ok((
@@ -136,6 +144,7 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
                     r.get(2)?,
                     r.get(3)?,
                     r.get(4)?,
+                    r.get(5)?,
                 ))
             },
         )
@@ -147,6 +156,7 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
         source: raw.2,
         etag: raw.3,
         last_sync_at: raw.4.as_deref().map(parse_dt).transpose()?,
+        last_checked_at: raw.5.as_deref().map(parse_dt).transpose()?,
     })
 }
 
@@ -154,8 +164,8 @@ pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
 /// without the caller remembering feed ids.
 pub fn list_feeds(conn: &Connection) -> Result<Vec<CalendarFeed>> {
     let mut stmt = conn.prepare(
-        "SELECT id, label, source_kind, source, etag, last_sync_at FROM calendar_feeds
-         ORDER BY label COLLATE NOCASE ASC",
+        "SELECT id, label, source_kind, source, etag, last_sync_at, last_checked_at
+         FROM calendar_feeds ORDER BY label COLLATE NOCASE ASC",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
@@ -165,10 +175,11 @@ pub fn list_feeds(conn: &Connection) -> Result<Vec<CalendarFeed>> {
             r.get::<_, String>(3)?,
             r.get::<_, Option<String>>(4)?,
             r.get::<_, Option<String>>(5)?,
+            r.get::<_, Option<String>>(6)?,
         ))
     })?;
     rows.map(|r| {
-        let (id, label, kind, source, etag, synced_at) = r.map_err(TomError::from)?;
+        let (id, label, kind, source, etag, synced_at, checked_at) = r.map_err(TomError::from)?;
         Ok(CalendarFeed {
             id,
             label,
@@ -176,6 +187,7 @@ pub fn list_feeds(conn: &Connection) -> Result<Vec<CalendarFeed>> {
             source,
             etag,
             last_sync_at: synced_at.as_deref().map(parse_dt).transpose()?,
+            last_checked_at: checked_at.as_deref().map(parse_dt).transpose()?,
         })
     })
     .collect()
@@ -185,6 +197,23 @@ pub fn set_feed_etag(conn: &Connection, id: i64, etag: Option<&str>) -> Result<(
     let n = conn.execute(
         "UPDATE calendar_feeds SET etag = ?1 WHERE id = ?2",
         params![etag, id],
+    )?;
+    if n == 0 {
+        return Err(TomError::NotFound { entity: "calendar feed", id });
+    }
+    Ok(())
+}
+
+/// Records that the feed's source was asked at `at`, which is *not* the same
+/// thing as an import: `upsert_events` stamps `last_sync_at` only when content
+/// came in, while this is called after every fetch attempt — a 200, a 304 and a
+/// 500 alike. Automatic refresh asks this column whether a feed is due, so
+/// stamping failures too is what keeps an unreachable URL from being retried on
+/// every tick; the caller may have learned nothing, but it learned it now.
+pub fn mark_feed_checked(conn: &Connection, id: i64, at: DateTime<Utc>) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE calendar_feeds SET last_checked_at = ?1 WHERE id = ?2",
+        params![fmt_dt(at), id],
     )?;
     if n == 0 {
         return Err(TomError::NotFound { entity: "calendar feed", id });

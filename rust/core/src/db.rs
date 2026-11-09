@@ -8,6 +8,7 @@ use rusqlite::Connection;
 use crate::error::Result;
 
 const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
+const MIGRATION_0002: &str = include_str!("migrations/0002_feed_check.sql");
 
 fn apply_pragmas(conn: &Connection, file_backed: bool) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -23,6 +24,7 @@ fn apply_pragmas(conn: &Connection, file_backed: bool) -> Result<()> {
 fn apply_migrations(conn: &mut Connection) -> Result<()> {
     let migrations = rusqlite_migration::Migrations::new(vec![
         rusqlite_migration::M::up(MIGRATION_0001),
+        rusqlite_migration::M::up(MIGRATION_0002),
     ]);
     migrations.validate()?;
     // `to_latest` handles both file-backed and in-memory connections.
@@ -100,5 +102,48 @@ mod tests {
             .query_row("SELECT name FROM people", [], |r| r.get(0))
             .unwrap();
         assert_eq!(name, "x");
+    }
+
+    #[test]
+    fn a_0001_database_upgrades_without_losing_its_feed_stamps() {
+        // The path an existing user actually takes: the file was made under 0001,
+        // so 0002's ALTER and its backfill run against rows that are already
+        // there. The backfill is the point of the test — leave it out and every
+        // feed in an old database reads as never-checked, so the first
+        // refresh-aware launch fetches all of them at once.
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_pragmas(&conn, false).unwrap();
+        // Through the migration list rather than execute_batch, so user_version
+        // says 1 like it does in a real old file and 0001 is not replayed.
+        rusqlite_migration::Migrations::new(vec![rusqlite_migration::M::up(MIGRATION_0001)])
+            .to_latest(&mut conn)
+            .unwrap();
+        conn.execute(
+            "INSERT INTO calendar_feeds (id, label, source_kind, source, etag, last_sync_at)
+             VALUES (1, 'Work', 'url', 'https://x/feed.ics', '\"v1\"', '2026-11-01T08:00:00Z'),
+                    (2, 'Pasted', 'file', 'work.ics', NULL, '2026-11-02T08:00:00Z')",
+            [],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn).unwrap();
+
+        let stamp = |id: i64| -> Option<String> {
+            conn.query_row(
+                "SELECT last_checked_at FROM calendar_feeds WHERE id = ?1",
+                rusqlite::params![id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(stamp(1).as_deref(), Some("2026-11-01T08:00:00Z"));
+        // A pasted feed gets the same treatment, which costs nothing: only URL
+        // feeds are ever refreshed, so its stamp is never consulted.
+        assert_eq!(stamp(2).as_deref(), Some("2026-11-02T08:00:00Z"));
+        // An ALTER ADD COLUMN does not disturb what is already stored.
+        let etag: Option<String> = conn
+            .query_row("SELECT etag FROM calendar_feeds WHERE id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(etag.as_deref(), Some("\"v1\""));
     }
 }
