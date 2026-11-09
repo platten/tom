@@ -19,6 +19,7 @@ class _TomHomeState extends State<TomHome> {
   List<DueEntry> _due = const [];
   List<Person> _people = const [];
   Map<int, int> _openCounts = const {};
+  Map<int, CalendarEvent> _nextEvents = const {};
 
   @override
   void initState() {
@@ -34,8 +35,17 @@ class _TomHomeState extends State<TomHome> {
 
   void _refresh() {
     final today = todayUtc();
+    final due = widget.tom.dueReport(today: today);
+    // A due person whose calendar feed already has their next 1:1 booked is a
+    // different conversation than one who is simply overdue.
+    final nextEvents = <int, CalendarEvent>{};
+    for (final entry in due) {
+      final event = widget.tom.nextEventForPerson(personId: entry.personId);
+      if (event != null) nextEvents[entry.personId] = event;
+    }
     setState(() {
-      _due = widget.tom.dueReport(today: today);
+      _due = due;
+      _nextEvents = nextEvents;
       _people = widget.tom.listPeople(includeArchived: false);
       _openCounts = {
         for (final p in _people)
@@ -50,6 +60,14 @@ class _TomHomeState extends State<TomHome> {
         builder: (_) => PersonScreen(tom: widget.tom, personId: id),
       ),
     );
+    if (mounted) _refresh();
+  }
+
+  Future<void> _openFeeds() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => FeedsScreen(tom: widget.tom)),
+    );
+    // A feed synced while we were away changes who counts as scheduled.
     if (mounted) _refresh();
   }
 
@@ -70,9 +88,32 @@ class _TomHomeState extends State<TomHome> {
     }
   }
 
+  String _dueSubtitle(DueEntry entry) {
+    final base = entry.lastMet == null
+        ? 'Never met · due ${ymd(entry.dueOn)}'
+        : 'Last met ${ymd(entry.lastMet!)} · due ${ymd(entry.dueOn)}';
+    final event = _nextEvents[entry.personId];
+    return event == null
+        ? base
+        : '$base · ${event.summary} ${ymd(event.startAt)}';
+  }
+
+  Widget? _dueTrailing(DueEntry entry) {
+    if (_nextEvents.containsKey(entry.personId)) {
+      return const Text('scheduled', style: TextStyle(color: Colors.blueGrey));
+    }
+    final days = todayUtc().difference(entry.dueOn).inDays;
+    if (days > 0) {
+      return Text(
+        '${days}d overdue',
+        style: const TextStyle(color: Colors.red),
+      );
+    }
+    return const Text('due today', style: TextStyle(color: Colors.orange));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final today = todayUtc();
     return Scaffold(
       appBar: AppBar(
         title: const Text('TOM — 1:1 tracker'),
@@ -81,11 +122,7 @@ class _TomHomeState extends State<TomHome> {
             key: const Key('feeds'),
             icon: const Icon(Icons.calendar_month),
             tooltip: 'Calendar feeds',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => FeedsScreen(tom: widget.tom),
-              ),
-            ),
+            onPressed: _openFeeds,
           ),
           IconButton(
             key: const Key('search'),
@@ -107,7 +144,10 @@ class _TomHomeState extends State<TomHome> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Due for a 1:1', style: Theme.of(context).textTheme.titleLarge),
+          Text(
+            'Due for a 1:1${_due.isEmpty ? '' : ' (${_due.length})'}',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
           if (_due.isEmpty)
             const Padding(
               padding: EdgeInsets.all(12),
@@ -116,20 +156,12 @@ class _TomHomeState extends State<TomHome> {
           for (final entry in _due)
             Card(
               child: ListTile(
+                key: Key('due-${entry.personId}'),
                 onTap: () => _openPerson(entry.personId),
                 leading: const Icon(Icons.schedule),
                 title: Text(entry.name),
-                subtitle: Text(
-                  entry.lastMet == null
-                      ? 'Never met · due ${ymd(entry.dueOn)}'
-                      : 'Last met ${ymd(entry.lastMet!)} · due ${ymd(entry.dueOn)}',
-                ),
-                trailing: entry.dueOn.isBefore(today)
-                    ? const Text(
-                        'overdue',
-                        style: TextStyle(color: Colors.red),
-                      )
-                    : null,
+                subtitle: Text(_dueSubtitle(entry)),
+                trailing: _dueTrailing(entry),
               ),
             ),
           const SizedBox(height: 24),

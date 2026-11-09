@@ -31,6 +31,7 @@ equal `DateTime.utc(...)` exactly.
 
 All commands from the repo root. Toolchain pins: flutter_rust_bridge
 **2.13.0** everywhere (codegen binary, Rust runtime dep, Dart package).
+`./tool/dev.sh` is this whole loop scripted, in the one order that works.
 
 ```sh
 cargo test --workspace                        # core logic, no Flutter needed
@@ -62,6 +63,20 @@ Nothing to symlink and no env vars; the cargo step is incremental. The app
 and the embedded dylib are signed ad-hoc (`CODE_SIGN_IDENTITY = -`), which is
 fine for local runs; notarized distribution would need a real signing
 identity.
+
+`./tool/release-macos.sh` wraps that build and checks the result: it
+regenerates the icon first (`tool/make_icon.swift` draws the PNG plates
+straight into `AppIcon.appiconset`), then asserts every built `.app` embeds
+`libtom_bridge.dylib` and passes `codesign --verify`. `MainFlutterWindow`
+keeps a 720×560 content minimum and restores the window's size and position
+across launches (frame autosave).
+
+Both entitlement files keep `com.apple.security.app-sandbox` on, so the app's
+`HOME` is its container and the database lives at
+`~/Library/Containers/com.platen.tom/Data/.tom/tom.db` (verified against a
+release run). Un-sandboxed runs (`cargo test`, `flutter test`) stay on
+in-memory databases; `openDefaultTom` from a plain shell would use
+`~/.tom/tom.db`.
 
 One-time Xcode setup on this machine: Xcode is installed but Command Line
 Tools are the active developer directory, and the license is unsigned —
