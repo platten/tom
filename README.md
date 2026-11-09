@@ -85,6 +85,81 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   restore replaces it; the export the user made themselves is the copy that will
   not be replaced, which is what the confirmation tells them.
 
+## Menus & keys
+
+macOS wants a menu bar, and a menu bar is where a user looks for the keys they do
+not know yet — so every command reachable from the keyboard is a menu item too,
+and both halves read one declaration: the `TomCommand` enum in
+`lib/commands.dart` carries the label, the tooltip and the chord, and is
+serialized into the native `PlatformMenuBar` (`Menu.setMenus` over
+`SystemChannels.menu`) *and* handed to the `CallbackShortcuts` bindings that
+answer the same keys wherever there is no native menu — other platforms, and
+every widget test. Writing them out twice is how a menu ends up lying about the
+keys it answers.
+
+| Key      | Command               | Menu |
+| -------- | --------------------- | ---- |
+| `⌘N`     | New Person…           | File |
+| `⌘E`     | Export Backup…        | File |
+| `⌘O`     | Restore from Backup…  | File |
+| —        | Undo Last Restore     | File |
+| `⌘F`     | Search…               | View |
+| `⌘⇧F`    | Calendar Feeds…       | View |
+| `⌘R`     | Refresh Feeds Now     | View |
+
+Undo Last Restore has no key on purpose: ⌘Z belongs to the text being edited, and
+replacing the whole database is not what a person means by it, so it is offered
+greyed out when there is nothing to undo rather than bound to a letter nobody
+would guess. The five menus are TOM, File, Edit, View and Window — the first and
+last of those are the system's own (About, Services, Hide, Quit; Minimize, Zoom,
+Bring All to Front, asked for by type, since that is the only way to get the real
+Services menu and a ⌘Q that works), and there is no Help menu: a Help menu is a
+search field over the app's help book, and there is no help book. The Window menu
+carries no list of open windows, because there is one window and it restores its
+own frame across launches.
+
+The Edit menu is the one place TOM's menu reaches into Flutter rather than out to
+App Kit: it is Undo, Redo, Cut, Copy, Paste and Select All pointed at Flutter's
+own text intents, because App Kit matches a menu item's key equivalent *before*
+the key reaches the Flutter view, so the moment those items exist they are the
+ones answering ⌘X, ⌘C, ⌘V, ⌘A and ⌘Z — drawn without a handler they would take
+those keys away from the field being edited. Nothing else from the stock macOS
+Edit menu is offered (Find, Spelling, Substitutions, Speech): those act on
+responder selectors, and behind a Flutter view there is no responder implementing
+them. See `_editMenu` in `lib/commands.dart`.
+
+Who answers is separate from what the commands are, because a menu bar is not a
+widget tree: it is one flat description handed over whenever it changes, so a
+screen cannot own its items the way it owns its buttons. `TomCommandScope` is that
+description's source — one per run, made in `main`, never disposed, since a scope
+nobody holds would leave every item in the bar dead. `TomCommandLayer` sits above
+`MaterialApp`, provides it below, and rebuilds the description on every change.
+Screens *claim* the commands they can answer better than the screen underneath
+(`ui/search_screen.dart`, `ui/feeds_screen.dart`); claims stack, the last one
+answers, and `dispose` hands the command back. That is what makes ⌘F one command
+with one effect however often it is pressed — on the search screen it moves the
+caret into its own field instead of pushing a second search screen on top of the
+first — and the same for ⌘⇧F and ⌘R once the feeds screen is open. Screens read
+the scope with `TomCommandLayer.maybeOf`, which reads the inherited widget
+*without* registering a dependency: claiming happens in `initState`, where
+registering one is an assertion, and there is nothing to be notified of anyway.
+
+Only Undo Last Restore is ever greyed out. The other reasons a command cannot run
+— a fetch pass already in flight, no URL feed stored — are true for a moment and
+false the next, so those say so when they are reached (a snack bar naming the
+reason) instead of greying an item that would have been worth pressing a second
+later; `TomCommandScope.invoke` therefore ignores availability on purpose, since a
+key cannot be greyed and a key that silently does nothing reads as a broken key.
+
+One thing has to be looked at on a real screen rather than settled from here: the
+runner still has `NSMainNibFile = MainMenu`, so App Kit's stock menu bar is loaded
+at launch, and what the platform does with it once a `PlatformMenuBar` arrives —
+replaces it, or adds these menus to it — cannot be seen from a widget test, which
+never mounts a bar at all (`defaultTargetPlatform` is not macOS under
+`flutter test`). If a second File/Edit/View/Window shows up beside these, the
+remedy is to strip `app/macos/Runner/Base.lproj/MainMenu.xib` down to its
+application menu; the app itself would not change.
+
 ## Dates
 
 Date-only values (`NaiveDate` ↔ `DateTime`) travel as UTC-midnight

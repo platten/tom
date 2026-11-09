@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tom/commands.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
@@ -19,6 +20,41 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   String _query = '';
   SearchResults? _results;
+
+  /// Owned rather than borrowed from the field: a `TextField`'s own state is
+  /// private and does not implement `EditableTextState`, so reaching for the field
+  /// through a typed `GlobalKey` trips that type assertion. A node made here is
+  /// honest, and in a test identifiable by its label.
+  final _queryFocus = FocusNode(debugLabel: 'search query');
+
+  /// ⌘F is already reachable here, so the claim is not about getting this screen
+  /// open — it is about what the key does once it is. Home's handler would push a
+  /// second search screen on top of the one already showing, which is the one
+  /// thing that key must not do; what the user wanted was the caret in the field.
+  /// So the key reads as one command with one effect however many times it is
+  /// pressed, and the screen underneath gets it back on pop.
+  TomClaim? _claims;
+
+  @override
+  void initState() {
+    super.initState();
+    _claims = TomCommandLayer.maybeOf(context)?.claim({
+      TomCommand.search: _answerSearch,
+    });
+  }
+
+  @override
+  void dispose() {
+    // Before the node goes: a claim still held would be a handler bound to a
+    // disposed state, and the screen underneath is waiting for that command back.
+    _claims?.release();
+    _queryFocus.dispose();
+    super.dispose();
+  }
+
+  /// Asks for the caret instead of opening anything. Already focused, this does
+  /// nothing at all, so pressing the key twice costs the same as once.
+  Future<void> _answerSearch() async => _queryFocus.requestFocus();
 
   void _search(String value) {
     setState(() {
@@ -51,6 +87,7 @@ class _SearchScreenState extends State<SearchScreen> {
       appBar: AppBar(
         title: TextField(
           key: const Key('query'),
+          focusNode: _queryFocus,
           autofocus: true,
           onChanged: _search,
           decoration: const InputDecoration(

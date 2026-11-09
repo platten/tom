@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tom/commands.dart';
 import 'package:tom/feed_refresh.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
@@ -38,11 +39,24 @@ class _FeedsScreenState extends State<FeedsScreen> {
   List<CalendarFeed> _feeds = const [];
   List<CalendarEvent> _events = const [];
 
+  /// Owned rather than borrowed from the label field — see the same note in
+  /// `SearchScreen`.
+  final _labelFocus = FocusNode(debugLabel: 'feed label');
+
+  /// The two commands this screen can answer better than home can: it is already
+  /// the feeds screen, and it can see which feeds there are to fetch. Released on
+  /// pop, which is what hands them back to home.
+  TomClaim? _claims;
+
   @override
   void initState() {
     super.initState();
     _ownsRefresher = widget.feeds == null;
     _refresh = widget.feeds ?? FeedRefresher(tom: widget.tom);
+    _claims = TomCommandLayer.maybeOf(context)?.claim({
+      TomCommand.calendarFeeds: _answerCalendarFeeds,
+      TomCommand.refreshFeeds: _refreshFromCommand,
+    });
     // Every attempt the app makes re-reads this screen: an automatic pass changes
     // the very rows and stamps shown here, and there is no other way for the
     // stamps to arrive while the user is looking at them.
@@ -52,6 +66,9 @@ class _FeedsScreenState extends State<FeedsScreen> {
 
   @override
   void dispose() {
+    // First, so nothing is left holding a handler bound to a disposed state.
+    _claims?.release();
+    _labelFocus.dispose();
     _label.dispose();
     _source.dispose();
     _ics.dispose();
@@ -60,6 +77,30 @@ class _FeedsScreenState extends State<FeedsScreen> {
     // client too, so it is closed here and only here.
     if (_ownsRefresher) _refresh.dispose();
     super.dispose();
+  }
+
+  /// ⌘⇧F with this screen already open: the caret goes on to the label of the
+  /// next feed, which is the same intention one menu item further on. Home's
+  /// handler would push a second copy of this screen instead.
+  Future<void> _answerCalendarFeeds() async => _labelFocus.requestFocus();
+
+  /// ⌘R with this screen open, where the spinners and stamps are on hand to show
+  /// the answer.
+  ///
+  /// The toolbar button does none of this reporting because it is only drawn when
+  /// a URL feed exists, and only enabled when no pass is running — so it can
+  /// assume both. A key cannot assume them, and a key that silently does nothing
+  /// reads as a broken key.
+  Future<void> _refreshFromCommand() async {
+    if (_refresh.running) {
+      _report('Already fetching — the spinners say which');
+      return;
+    }
+    if (!_feeds.any(isFetchable)) {
+      _report('No URL feed is stored, so there is nothing to fetch');
+      return;
+    }
+    await _refreshAll();
   }
 
   void _load() {
@@ -156,6 +197,7 @@ class _FeedsScreenState extends State<FeedsScreen> {
         children: [
           TextField(
             key: const Key('feed-label'),
+            focusNode: _labelFocus,
             controller: _label,
             decoration: const InputDecoration(
               labelText: 'Label',

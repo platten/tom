@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:tom/commands.dart';
 import 'package:tom/feed_refresh.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
@@ -38,15 +39,42 @@ class _TomHomeState extends State<TomHome> {
   /// undo card appear.
   String? _backupPath;
 
+  /// The app's commands, when this screen sits under a [TomCommandLayer].
+  ///
+  /// Nullable because the screen-only tests pump this widget straight into a
+  /// [MaterialApp], with no menu bar and nobody answering keys — so every use
+  /// below is a `?.`, and a screen with no scope simply has no commands.
+  late final TomCommandScope? _commands = TomCommandLayer.maybeOf(context);
+
+  /// Held for as long as this screen is the one showing: home is what the seven
+  /// commands mean while it is up, and a screen pushed on top takes the ones it
+  /// has to answer itself.
+  TomClaim? _claims;
+
   @override
   void initState() {
     super.initState();
+    // Claimed before the first read, and for every command: ⌘N has to work the
+    // instant the window opens, before anything on this screen has been tapped.
+    _claims = _commands?.claim({
+      TomCommand.addPerson: _addPerson,
+      TomCommand.exportBackup: _export,
+      TomCommand.restoreBackup: _restoreFromBackup,
+      TomCommand.undoRestore: _undoRestore,
+      TomCommand.search: _openSearch,
+      TomCommand.calendarFeeds: _openFeeds,
+      TomCommand.refreshFeeds: _refreshFeeds,
+    });
     widget.feeds?.addListener(_feedsSettled);
     _refresh();
   }
 
   @override
   void dispose() {
+    // Before anything else: the scope must not be left holding handlers bound to
+    // a dead state, and handing the commands back is what gives them again to the
+    // screen underneath.
+    _claims?.release();
     widget.feeds?.removeListener(_feedsSettled);
     widget.feeds?.dispose();
     widget.tom.dispose();
@@ -93,6 +121,14 @@ class _TomHomeState extends State<TomHome> {
         for (final p in all) p.id: widget.tom.openItemCount(personId: p.id),
       };
     });
+    // The same `stat` that draws the undo card is what tells the menu whether
+    // there is anything to undo, so the item is greyed for the same reason the
+    // card is absent — and a copy deleted by hand takes both away on the next
+    // refresh.
+    _commands?.setAvailable(
+      TomCommand.undoRestore,
+      available: _backupPath != null,
+    );
   }
 
   Future<void> _openPerson(int id) async {
@@ -114,6 +150,16 @@ class _TomHomeState extends State<TomHome> {
     );
     // A feed synced while we were away changes who counts as scheduled.
     if (mounted) _refresh();
+  }
+
+  /// Search reads; it writes nothing, so there is no reason to re-read the queue
+  /// when it closes. Editing through a search result is the one route that can
+  /// leave this screen showing stale counts, and has been able to since search was
+  /// added; the key goes to the same button that always did this.
+  Future<void> _openSearch() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SearchScreen(tom: widget.tom)),
+    );
   }
 
   Future<void> _addPerson() async {
@@ -226,6 +272,48 @@ class _TomHomeState extends State<TomHome> {
         '${path == null ? '' : ' · copy saved to $path'}';
   }
 
+  /// A line the user asked for, said in ordinary colours: [showProblem] is red,
+  /// and "there was nothing to fetch" is not something that went wrong.
+  void _report(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  /// ⌘R — a fetch pass now, from wherever the user happens to be.
+  ///
+  /// The feeds screen's own button cannot carry any of these answers, because it
+  /// is drawn only when a URL feed exists and disabled only while a pass runs.
+  /// Pressing a key gets no such hint to lean on, so each reason a pass would
+  /// produce nothing is said out loud rather than leaving a key that looks broken.
+  Future<void> _refreshFeeds() async {
+    final feeds = widget.feeds;
+    if (feeds == null) {
+      _report('There is no feed schedule here to refresh');
+      return;
+    }
+    if (feeds.running) {
+      _report('Already fetching — open the feeds screen to see which');
+      return;
+    }
+    if (!feeds.tom.listFeeds().any(isFetchable)) {
+      _report('No URL feed is stored, so there is nothing to fetch');
+      return;
+    }
+    final attempts = await feeds.refreshPass(force: true);
+    if (!mounted) return;
+    final failed = attempts.where((a) => a.failed).toList();
+    if (failed.isNotEmpty) {
+      showProblem(context, failed.map((a) => a.line).join(' · '));
+    } else if (attempts.isEmpty) {
+      // Only reachable when the feed list itself could not be read — which the
+      // persistent card on this screen names by itself a moment later.
+      showProblem(context, 'Nothing was fetched — see the card on this screen');
+    } else {
+      _report(attempts.map((a) => a.line).join(' · '));
+    }
+  }
+
   /// The way back after a restore. Deliberately the same one-line shape as the
   /// feed-problem card: an affordance the user can take with one tap, and the
   /// path in its subtitle so the copy can be found outside the app too.
@@ -328,9 +416,7 @@ class _TomHomeState extends State<TomHome> {
             key: const Key('search'),
             icon: const Icon(Icons.search),
             tooltip: 'Search',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => SearchScreen(tom: widget.tom)),
-            ),
+            onPressed: _openSearch,
           ),
         ],
       ),
