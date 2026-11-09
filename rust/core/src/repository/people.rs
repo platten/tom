@@ -17,12 +17,12 @@ pub struct PersonDraft {
     pub notes: String,
 }
 
-const COLS: &str = "id, name, email, team, cadence, cadence_anchor, color_seed, notes, \
+pub(crate) const COLS: &str = "id, name, email, team, cadence, cadence_anchor, color_seed, notes, \
                     is_archived, created_at, updated_at";
 
-type Raw = (i64, String, Option<String>, Option<String>, String, Option<String>, i64, String, i64, String, String);
+pub(crate) type Raw = (i64, String, Option<String>, Option<String>, String, Option<String>, i64, String, i64, String, String);
 
-fn build(r: Raw) -> Result<Person> {
+pub(crate) fn build(r: Raw) -> Result<Person> {
     Ok(Person {
         id: r.0,
         name: r.1,

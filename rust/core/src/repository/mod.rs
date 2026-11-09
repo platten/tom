@@ -5,6 +5,7 @@ pub mod calendar;
 pub mod items;
 pub mod meetings;
 pub mod people;
+pub mod search;
 
 use crate::error::{Result, TomError};
 

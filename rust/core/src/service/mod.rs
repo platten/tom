@@ -9,6 +9,7 @@ pub use ics::parse_ics;
 pub use crate::repository::calendar::ImportReport;
 pub use crate::repository::meetings::MeetingDraft;
 pub use crate::repository::people::PersonDraft;
+pub use crate::repository::search::{ItemHit, MeetingHit, PersonHit, SearchResults};
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,7 +20,7 @@ use rusqlite::Connection;
 use crate::db;
 use crate::domain::{ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting, Person};
 use crate::error::Result;
-use crate::repository::{calendar, items, meetings, people};
+use crate::repository::{calendar, items, meetings, people, search};
 
 #[derive(Clone)]
 pub struct Service {
@@ -182,6 +183,16 @@ impl Service {
 
     pub fn upcoming_events(&self, within_days: i64) -> Result<Vec<CalendarEvent>> {
         calendar::list_upcoming(&self.conn(), Utc::now(), within_days)
+    }
+
+    // Search ------------------------------------------------------------------
+
+    /// Full-text search over people, meetings, and action items in one call;
+    /// `limit` caps each section independently. A blank query is a
+    /// `Validation` error; punctuation in the query is literal text, never
+    /// search syntax, and words match as prefixes ("rev" finds "review").
+    pub fn search(&self, query: &str, limit: i64) -> Result<SearchResults> {
+        search::all(&self.conn(), query, limit)
     }
 
     // Due report --------------------------------------------------------------
@@ -467,5 +478,96 @@ mod tests {
         let svc2 = svc.clone();
         svc2.create_person(&draft("Ada", Cadence::None)).unwrap();
         assert_eq!(svc.list_people(false).unwrap().len(), 1);
+    }
+
+    // --- search ---------------------------------------------------------------
+
+    #[test]
+    fn search_hits_people_meetings_and_items() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::None);
+        d.notes = "loves coffee chats".into();
+        let ada = svc.create_person(&d).unwrap();
+        svc.create_meeting(&MeetingDraft {
+            person_id: ada.id,
+            occurred_at: Utc::now(),
+            duration_min: None,
+            channel: None,
+            summary: "Quarterly review".into(),
+            notes_md: "ship the deck by friday".into(),
+            new_action_items: vec!["send deck to bob".into()],
+        })
+        .unwrap();
+
+        let r = svc.search("deck", 10).unwrap();
+        assert_eq!((r.people.len(), r.meetings.len(), r.items.len()), (0, 1, 1));
+        assert!(r.meetings[0].snippet.contains("<mark>deck</mark>"));
+        assert_eq!(r.items[0].item.text, "send deck to bob");
+
+        // Words match as prefixes, across every indexed column.
+        let r = svc.search("rev", 10).unwrap(); // "review" in the summary
+        assert_eq!(r.meetings.len(), 1);
+        let r = svc.search("cof", 10).unwrap(); // "coffee" in the person notes
+        assert_eq!((r.people.len(), r.meetings.len(), r.items.len()), (1, 0, 0));
+        assert_eq!(r.people[0].person.name, "Ada");
+
+        // AND across words: no single row contains both "ship" and "bob".
+        let r = svc.search("ship bob", 10).unwrap();
+        assert_eq!((r.people.len(), r.meetings.len(), r.items.len()), (0, 0, 0));
+        // A miss is an empty result, not an error.
+        assert!(svc.search("xylophone", 10).unwrap().meetings.is_empty());
+    }
+
+    #[test]
+    fn search_excludes_archived_people_but_keeps_history() {
+        let svc = Service::open_in_memory().unwrap();
+        let zoe = svc.create_person(&draft("Zoe", Cadence::None)).unwrap();
+        svc.create_meeting(&MeetingDraft {
+            person_id: zoe.id,
+            occurred_at: Utc::now(),
+            duration_min: None,
+            channel: None,
+            summary: "zoe wrap-up".into(),
+            notes_md: String::new(),
+            new_action_items: vec![],
+        })
+        .unwrap();
+        svc.set_person_archived(zoe.id, true).unwrap();
+
+        let r = svc.search("zoe", 10).unwrap();
+        assert!(r.people.is_empty(), "archived people drop out of search");
+        assert_eq!(r.meetings.len(), 1, "their history stays searchable");
+    }
+
+    #[test]
+    fn search_query_punctuation_is_literal_text() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        svc.create_meeting(&MeetingDraft {
+            person_id: p.id,
+            occurred_at: Utc::now(),
+            duration_min: None,
+            channel: None,
+            summary: "deploy party".into(),
+            notes_md: "deploy: v2!!".into(),
+            new_action_items: vec![],
+        })
+        .unwrap();
+
+        // Quotes/colons/bangs survive as token text; "deploy" still hits.
+        let r = svc.search("\"deploy\": v2!!", 10).unwrap();
+        assert_eq!(r.meetings.len(), 1);
+        // Bare FTS5 operators are quoted away too — no syntax errors, no hits.
+        let r = svc.search("AND OR NOT", 10).unwrap();
+        assert!((r.people.len() + r.meetings.len() + r.items.len()) == 0);
+    }
+
+    #[test]
+    fn blank_search_is_a_validation_error() {
+        let svc = Service::open_in_memory().unwrap();
+        assert!(matches!(
+            svc.search("   ", 10),
+            Err(crate::TomError::Validation(_))
+        ));
     }
 }

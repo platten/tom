@@ -16,12 +16,12 @@ pub struct MeetingDraft {
     pub new_action_items: Vec<String>,
 }
 
-const COLS: &str = "id, person_id, occurred_at, duration_min, channel, summary, notes_md, \
+pub(crate) const COLS: &str = "id, person_id, occurred_at, duration_min, channel, summary, notes_md, \
                     created_at, updated_at";
 
-type Raw = (i64, i64, String, Option<i64>, Option<String>, String, String, String, String);
+pub(crate) type Raw = (i64, i64, String, Option<i64>, Option<String>, String, String, String, String);
 
-fn build(r: Raw) -> Result<Meeting> {
+pub(crate) fn build(r: Raw) -> Result<Meeting> {
     Ok(Meeting {
         id: r.0,
         person_id: r.1,

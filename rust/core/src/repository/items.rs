@@ -7,12 +7,12 @@ use crate::domain::{ActionItem, ItemStatus, fmt_dt, parse_dt};
 use crate::error::{Result, TomError};
 use crate::repository::{people, required_text};
 
-const COLS: &str = "id, person_id, source_meeting_id, text, status, carried_from_id, carry_count, \
+pub(crate) const COLS: &str = "id, person_id, source_meeting_id, text, status, carried_from_id, carry_count, \
                     pinned, done_at, created_at, updated_at";
 
-type Raw = (i64, i64, Option<i64>, String, String, Option<i64>, i64, i64, Option<String>, String, String);
+pub(crate) type Raw = (i64, i64, Option<i64>, String, String, Option<i64>, i64, i64, Option<String>, String, String);
 
-fn build(r: Raw) -> Result<ActionItem> {
+pub(crate) fn build(r: Raw) -> Result<ActionItem> {
     Ok(ActionItem {
         id: r.0,
         person_id: r.1,
