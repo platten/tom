@@ -21,7 +21,7 @@ pub use tom_core::domain::{
 };
 pub use tom_core::service::{
     DueEntry, ImportReport, ItemHit, MeetingDraft, MeetingHit, PersonDraft, PersonHit,
-    RestorePreview, SearchResults, TableCounts,
+    RestorePreview, RestoreReport, SearchResults, TableCounts,
 };
 
 // Enums ---------------------------------------------------------------------
@@ -202,4 +202,13 @@ pub struct TableCountsDef {
 pub struct RestorePreviewDef {
     pub exported_at: Option<String>,
     pub counts: TableCounts,
+}
+
+/// What a restore did. `backup_path` is where the copy of the replaced database
+/// went — the app reads it back to offer an undo, and shows it so the user knows
+/// the copy exists even after this process is gone.
+#[frb(mirror(RestoreReport))]
+pub struct RestoreReportDef {
+    pub counts: TableCounts,
+    pub backup_path: Option<String>,
 }

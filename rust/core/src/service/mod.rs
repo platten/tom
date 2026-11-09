@@ -18,7 +18,8 @@ pub use crate::repository::people::PersonDraft;
 pub use crate::repository::search::{ItemHit, MeetingHit, PersonHit, SearchResults};
 pub use crate::repository::TableCounts;
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
@@ -31,12 +32,35 @@ use crate::domain::{
     fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting,
     Person,
 };
-use crate::error::Result;
+use crate::error::{Result, TomError};
 use crate::repository::{self, calendar, items, meetings, people, search};
+
+/// What a restore did: the rows it wrote, and where the copy of what it replaced
+/// went. `None` for an in-memory database, which has no directory to keep one in
+/// — and no reason to want one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreReport {
+    pub counts: TableCounts,
+    /// Path of `RESTORE_SLOT`, written *before* the replace, so that the state a
+    /// restore destroyed is one file read away. The app shows it, so the user
+    /// knows where the thing they did not lose is.
+    pub backup_path: Option<String>,
+}
+
+/// Name of the automatic pre-restore snapshot, kept in a `backups` folder beside
+/// the database. Fixed rather than timestamped on purpose: it is the answer to
+/// "what was here before the last replace", always the *last* one, and a fixed
+/// name is what lets the app offer that without a file panel. The *when* lives
+/// inside the file, where `export_json` already stamps it.
+pub const RESTORE_SLOT: &str = "before-restore.json";
 
 #[derive(Clone)]
 pub struct Service {
     conn: Arc<Mutex<Connection>>,
+    /// Where this database lives, when it is a file at all. Only a file database
+    /// can keep a pre-restore snapshot: an in-memory one is gone with the process,
+    /// so a copy written beside it would be a copy of nothing.
+    path: Option<PathBuf>,
 }
 
 impl Service {
@@ -44,6 +68,7 @@ impl Service {
     pub fn open_in_memory() -> Result<Self> {
         Ok(Self {
             conn: Arc::new(Mutex::new(db::open_in_memory()?)),
+            path: None,
         })
     }
 
@@ -51,6 +76,7 @@ impl Service {
     pub fn open_file(path: &Path) -> Result<Self> {
         Ok(Self {
             conn: Arc::new(Mutex::new(db::open_file(path)?)),
+            path: Some(path.to_path_buf()),
         })
     }
 
@@ -382,6 +408,16 @@ impl Service {
         repository::counts(&self.conn())
     }
 
+    /// Where this database keeps its automatic pre-restore snapshot: `Some` only
+    /// when one is sitting there to read back. The app asks this to decide
+    /// whether an "undo the last restore" is on offer at all, so the question is
+    /// one `stat`, not a parse — the stamp inside the file is for the confirmation
+    /// dialog, which reads the file anyway.
+    pub fn restore_backup_path(&self) -> Option<String> {
+        let slot = restore_slot(self.path.as_deref()?);
+        slot.exists().then(|| slot.display().to_string())
+    }
+
     /// Replaces the whole database with a JSON backup — people, meetings, items,
     /// feeds and events, ids and timestamps included, so a restore is a return to
     /// where the export was taken rather than a copy of it. The file is validated
@@ -389,10 +425,81 @@ impl Service {
     /// a half-restored database behind; see `restore` for why this replaces instead
     /// of merging, and `check_restore_json` for the size of the change before
     /// agreeing to it.
-    pub fn restore_json(&self, text: &str) -> Result<TableCounts> {
+    ///
+    /// What it is about to destroy is written out first ([`snapshot`]), so a
+    /// restore is no longer the one operation in the app with no way back — and a
+    /// snapshot that cannot be written stops the restore rather than letting it
+    /// run unprotected.
+    pub fn restore_json(&self, text: &str) -> Result<RestoreReport> {
+        // Validated before the snapshot: a file that cannot restore should not
+        // cost the user a rewritten slot (which would also throw away the record
+        // of the last thing they really did replace).
         let backup = restore::parse(text)?;
-        restore::apply(&self.conn(), &backup)
+        let backup_path = self.snapshot()?;
+        let counts = restore::apply(&self.conn(), &backup)?;
+        Ok(RestoreReport { counts, backup_path })
     }
+
+    /// Writes the current database to `RESTORE_SLOT` and returns its path (
+    /// `None` for an in-memory database). Three details are the point:
+    ///
+    /// - It runs *before* [`restore::apply`], so there is no order in which a
+    ///   restore happened with nothing saved: either the copy exists or the
+    ///   restore did not run.
+    /// - It goes to a `.tmp` name first and is renamed into place. A write that
+    ///   dies half-way — disk full, killed process — would otherwise leave a
+    ///   truncated file wearing the slot's name, which is worse than no slot: it
+    ///   reads as a backup and restores as an error, *after* the real data is gone.
+    ///   A rename within one directory is atomic, so the slot holds either the
+    ///   old copy or the new one, never a mix.
+    /// - It exports through [`export_json`], one document format for both the
+    ///   manual export and this one. So the snapshot carries no `last_checked_at`
+    ///   either, and undoing a restore lets the feeds fetch again by themselves.
+    fn snapshot(&self) -> Result<Option<String>> {
+        let Some(path) = self.path.as_deref() else {
+            return Ok(None);
+        };
+        let dir = restore_dir(path);
+        fs::create_dir_all(&dir).map_err(|e| {
+            TomError::Io(format!(
+                "could not create {} to keep a copy of your database ({e})",
+                dir.display()
+            ))
+        })?;
+        let text = self.export_json()?;
+        let tmp = dir.join(format!("{RESTORE_SLOT}.tmp"));
+        let slot = dir.join(RESTORE_SLOT);
+        fs::write(&tmp, &text).map_err(|e| {
+            TomError::Io(format!(
+                "could not write a copy of your database to {} ({e})",
+                tmp.display()
+            ))
+        })?;
+        fs::rename(&tmp, &slot).map_err(|e| {
+            // The half-written temp file is not worth keeping; its presence or
+            // absence changes nothing for the user either way.
+            let _ = fs::remove_file(&tmp);
+            TomError::Io(format!(
+                "could not put the copy of your database at {} ({e})",
+                slot.display()
+            ))
+        })?;
+        Ok(Some(slot.display().to_string()))
+    }
+}
+
+/// The folder holding `db`'s automatic snapshots — a sibling of the database,
+/// not something inside it: a backup has to survive the thing it is a backup of,
+/// and it has to be reachable without a file panel to name it.
+fn restore_dir(db: &Path) -> PathBuf {
+    // A bare relative name ("tom.db") has no directory of its own; `.` is where
+    // that database actually sits, so the folder is still beside it.
+    db.parent().unwrap_or(Path::new(".")).join("backups")
+}
+
+/// The pre-restore snapshot belonging to a database at `db`.
+fn restore_slot(db: &Path) -> PathBuf {
+    restore_dir(db).join(RESTORE_SLOT)
 }
 
 /// A non-archived person whose next 1:1 is due on or before the queried day.

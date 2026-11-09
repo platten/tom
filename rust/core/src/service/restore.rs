@@ -462,7 +462,7 @@ mod tests {
 
     use super::*;
     use crate::db;
-    use crate::service::{MeetingDraft, PersonDraft, Service};
+    use crate::service::{MeetingDraft, PersonDraft, Service, RESTORE_SLOT};
     use chrono::{TimeZone, Utc};
 
     /// A database with something in every table: two people (one archived, one
@@ -596,7 +596,7 @@ mod tests {
 
         let target = Service::open_in_memory().unwrap();
         junk(&target);
-        let counts = target.restore_json(&backup).unwrap();
+        let counts = target.restore_json(&backup).unwrap().counts;
         assert_eq!(
             counts,
             TableCounts {
@@ -685,7 +685,7 @@ mod tests {
         let preview = svc.check_restore_json(&empty).unwrap();
         assert_eq!(preview.exported_at.as_deref(), Some("2026-11-09T10:00:00Z"));
         assert_eq!(preview.counts, no_rows());
-        assert_eq!(svc.restore_json(&empty).unwrap(), no_rows());
+        assert_eq!(svc.restore_json(&empty).unwrap().counts, no_rows());
         assert_eq!(svc.current_counts().unwrap(), no_rows());
         assert!(svc.list_people(true).unwrap().is_empty());
         assert!(svc.list_recent_meetings(10).unwrap().is_empty());
@@ -887,7 +887,7 @@ mod tests {
         junk(&svc);
         let preview = svc.check_restore_json(&backup).unwrap();
         assert_eq!(preview.counts, expected);
-        assert_eq!(preview.counts, svc.restore_json(&backup).unwrap());
+        assert_eq!(preview.counts, svc.restore_json(&backup).unwrap().counts);
         assert_eq!(svc.current_counts().unwrap(), expected);
         // The preview's stamp came from the file, so the dialog can say when the
         // backup was taken as well as how big it is.
@@ -908,5 +908,143 @@ mod tests {
         );
         // The version the writer stamps is the version the reader demands.
         assert!(svc.export_json().unwrap().contains(&format!("\"version\": {BACKUP_VERSION}")));
+    }
+
+    // --------------------------------------------------------------- snapshots
+
+    /// A document without its stamp: two exports of the same rows differ only
+    /// there, which is the same reason `exported` exists for a live service.
+    fn body(text: &str) -> Value {
+        let mut v: Value = serde_json::from_str(text).unwrap();
+        v.as_object_mut().unwrap().remove("exported_at");
+        v
+    }
+
+    /// A file-backed database with two rows in it, in its own temporary
+    /// directory — the shape the app actually runs in, since a snapshot has to
+    /// live somewhere.
+    fn on_disk(dir: &std::path::Path) -> Service {
+        let svc = Service::open_file(&dir.join("tom.db")).unwrap();
+        let ada = svc
+            .create_person(&PersonDraft {
+                name: "Ada".into(),
+                email: None,
+                team: None,
+                cadence: Cadence::Weekly,
+                cadence_anchor: None,
+                notes: String::new(),
+            })
+            .unwrap();
+        svc.create_item(ada.id, None, "ship it").unwrap();
+        svc
+    }
+
+    #[test]
+    fn a_restore_saves_what_it_is_about_to_replace_before_replacing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = on_disk(dir.path());
+        let was_there = db.export_json().unwrap();
+        assert_eq!(db.restore_backup_path(), None, "nothing replaced yet, nothing saved");
+
+        // Any valid backup will do; this one comes from elsewhere, so the rows it
+        // writes are visibly not the rows it deletes.
+        let report = db.restore_json(&seeded().export_json().unwrap()).unwrap();
+        let slot = dir.path().join("backups").join(RESTORE_SLOT);
+        assert_eq!(report.backup_path, Some(slot.display().to_string()));
+        assert_eq!(report.counts.people, 2);
+
+        // What is in the slot is the database as it was a moment ago — not the
+        // backup that was just applied, and not an empty document.
+        let saved = std::fs::read_to_string(&slot).unwrap();
+        assert_eq!(body(&saved), body(&was_there));
+        // Nothing half-written is left beside it.
+        assert!(!dir.path().join("backups").join(format!("{RESTORE_SLOT}.tmp")).exists());
+
+        // And it is a copy of the *database*, so the preview of it is the state
+        // the user had: one person, one item. That is what an "undo" will promise.
+        let undo = db.check_restore_json(&saved).unwrap();
+        assert_eq!(
+            undo.counts,
+            TableCounts { people: 1, meetings: 0, action_items: 1, calendar_feeds: 0, calendar_events: 0 }
+        );
+    }
+
+    #[test]
+    fn the_snapshot_undoes_a_restore_through_the_ordinary_restore_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("tom.db");
+        let db = on_disk(dir.path());
+        let saved = db.restore_json(&seeded().export_json().unwrap()).unwrap().backup_path.unwrap();
+        let text = std::fs::read_to_string(&saved).unwrap();
+
+        // Re-opened, as a later launch would find it: the copy is on disk and the
+        // database can be asked where it is, with no panel and no remembering.
+        drop(db);
+        let reopened = Service::open_file(&db_path).unwrap();
+        assert_eq!(reopened.list_people(true).unwrap().len(), 2, "the restore took effect");
+        assert_eq!(reopened.restore_backup_path().as_deref(), Some(saved.as_str()));
+
+        let undone = reopened.restore_json(&text).unwrap();
+        assert_eq!(
+            undone.counts,
+            TableCounts { people: 1, meetings: 0, action_items: 1, calendar_feeds: 0, calendar_events: 0 }
+        );
+        let people = reopened.list_people(false).unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0].name, "Ada");
+        let open = reopened.list_open_items().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].text, "ship it");
+        // Undoing is itself a restore, so it saved the state it replaced: the way
+        // back is reversible rather than a one-shot.
+        assert_eq!(body(&std::fs::read_to_string(&saved).unwrap()), body(&seeded().export_json().unwrap()));
+        assert_eq!(reopened.restore_backup_path().as_deref(), Some(saved.as_str()));
+    }
+
+    #[test]
+    fn an_in_memory_restore_saves_nothing_and_offers_no_undo() {
+        // There is no directory beside an in-memory database, and no reason to
+        // want a copy of something that ends with the process.
+        let svc = Service::open_in_memory().unwrap();
+        junk(&svc);
+        let report = svc.restore_json(&seeded().export_json().unwrap()).unwrap();
+        assert_eq!(report.counts.people, 2, "the restore itself still happens");
+        assert_eq!(report.backup_path, None);
+        assert_eq!(svc.restore_backup_path(), None);
+    }
+
+    #[test]
+    fn a_refused_backup_does_not_consume_the_snapshot_slot() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = on_disk(dir.path());
+        db.restore_json(&seeded().export_json().unwrap()).unwrap();
+        let slot = dir.path().join("backups").join(RESTORE_SLOT);
+        let first = std::fs::read_to_string(&slot).unwrap();
+
+        // A file this build cannot restore must not overwrite the record of the
+        // last thing really replaced: parsing comes first, so nothing is written.
+        let bad = json!({"version": 99, "people": [], "meetings": [], "action_items": [],
+                         "calendar_feeds": [], "calendar_events": []})
+        .to_string();
+        assert!(db.restore_json(&bad).unwrap_err().to_string().contains("version"));
+        assert_eq!(std::fs::read_to_string(&slot).unwrap(), first);
+        assert_eq!(db.list_people(true).unwrap().len(), 2, "still the restored rows");
+    }
+
+    #[test]
+    fn a_snapshot_that_cannot_be_written_stops_the_restore() {
+        // The whole point of writing first: if the copy cannot be made, the
+        // destructive step never runs. Here the backups folder is a *file*, so
+        // there is nowhere to put the slot.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("backups"), "not a folder").unwrap();
+        let db = on_disk(dir.path());
+        let err = db.restore_json(&seeded().export_json().unwrap()).unwrap_err().to_string();
+        assert!(err.contains("keep a copy of your database"), "{err}");
+        let people = db.list_people(false).unwrap();
+        assert_eq!(people.len(), 1, "untouched");
+        assert_eq!(people[0].name, "Ada");
+        assert_eq!(db.list_open_items().unwrap().len(), 1);
+        assert_eq!(db.restore_backup_path(), None, "no half-snapshot was left");
     }
 }

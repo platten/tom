@@ -5,6 +5,11 @@
 // mocked exactly as the save panel is in `export_test.dart` (only the macOS
 // runner implements it, and an unmocked channel never replies inside the
 // fake-async zone), and the backup files are real exports read off disk.
+//
+// The second half is the way back: what a restore is about to destroy is written
+// out first, and home offers that copy without asking for a file. Those tests run
+// against a database on disk, because a copy has to be written *somewhere* — an
+// in-memory database reports no slot, which is asserted too.
 import 'dart:convert';
 import 'dart:io';
 
@@ -52,6 +57,45 @@ Tom unwanted() {
   return tom;
 }
 
+/// Databases on disk, made by the tests below and removed afterwards.
+final tempDirs = <Directory>[];
+
+/// A database on disk — the only kind that can keep a copy of itself, since an
+/// in-memory one has no folder beside it for the snapshot to sit in.
+(Tom, Directory) onDisk(String tag) {
+  final dir = Directory.systemTemp.createTempSync('tom-restore-$tag');
+  tempDirs.add(dir);
+  return (Tom.openFile(path: '${dir.path}/tom.db'), dir);
+}
+
+/// Where a restore writes its copy of `dir`'s database, spelled out rather than
+/// taken from the report — so a test checks that the app *found* the file the
+/// core put there instead of echoing back a string it was handed.
+String slotOf(Directory dir) => '${dir.path}/backups/before-restore.json';
+
+/// The people named in a backup document, so a test can read the copy off disk
+/// and see whose state it holds.
+List<String> namesInBackup(String text) {
+  final doc = jsonDecode(text) as Map<String, dynamic>;
+  return [for (final p in doc['people'] as List) p['name'] as String];
+}
+
+/// One person, so that a restore has something to erase and the copy something
+/// to hold — and the two are distinguishable by name.
+Tom withPerson(Tom tom, String name) {
+  tom.createPerson(
+    draft: PersonDraft(name: name, cadence: Cadence.none, notes: ''),
+  );
+  return tom;
+}
+
+/// Snack bars are queued, not replaced, so a message asserted after an earlier
+/// one is only unambiguous once the earlier one is gone.
+Future<void> dismissSnackBars(WidgetTester tester) async {
+  ScaffoldMessenger.of(tester.element(find.byType(TomHome))).clearSnackBars();
+  await tester.pumpAndSettle();
+}
+
 List<String> names(Tom tom) => [
   for (final p in tom.listPeople(includeArchived: true)) p.name,
 ];
@@ -81,12 +125,25 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(openPanelChannel, null);
+    for (final dir in tempDirs) {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+    tempDirs.clear();
   });
 
   Future<void> tapRestore(WidgetTester tester, Tom tom) async {
     await tester.pumpWidget(MaterialApp(home: TomHome(tom: tom)));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('restore-backup')));
+    await tester.pumpAndSettle();
+  }
+
+  /// The whole destructive gesture: the panel answers with `path`, the
+  /// confirmation is accepted, the write runs, the screen settles again.
+  Future<void> restoreByPanel(WidgetTester tester, Tom tom, String path) async {
+    mockPanel(() => {'status': 'opened', 'path': path});
+    await tapRestore(tester, tom);
+    await tester.tap(find.byKey(const Key('restore-confirm')));
     await tester.pumpAndSettle();
   }
 
@@ -147,10 +204,9 @@ void main() {
     expect(find.text('This database'), findsOneWidget);
     expect(find.text('people'), findsOneWidget);
     expect(find.text('2'), findsOneWidget); // Bob and Carol, live now
-    expect(
-      find.textContaining('Export the current database first'),
-      findsOneWidget,
-    );
+    // The warning says what is replaced and that there is a way back — once.
+    expect(find.textContaining('can be undone from home'), findsOneWidget);
+    expect(find.textContaining('Export your own copy'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('restore-confirm')));
     await tester.pumpAndSettle();
@@ -159,6 +215,10 @@ void main() {
     expect(names(target), ['Alice']);
     expect(target.currentCounts().actionItems, 1);
     expect(target.search(query: 'ship', limit: 10).items, hasLength(1));
+    // An in-memory database has no folder beside it, so there is no copy to
+    // name and nothing to offer back.
+    expect(find.textContaining('copy saved'), findsNothing);
+    expect(find.byKey(const Key('undo-restore')), findsNothing);
   });
 
   testWidgets('refusing the confirmation writes nothing', (tester) async {
@@ -232,5 +292,115 @@ void main() {
     );
     expect(find.byKey(const Key('restore-dialog')), findsNothing);
     expect(names(target), ['Bob', 'Carol']);
+  });
+
+  // ------------------------------------------------------------------ undo
+
+  testWidgets(
+    'a restore saves what it is about to replace, and offers it back',
+    (tester) async {
+      final (tom, dir) = onDisk('undo');
+      withPerson(tom, 'Bob');
+      final file = writeBackup('undo-round-trip.json', seeded().exportJson());
+
+      await restoreByPanel(tester, tom, file.path);
+
+      // The message names the copy, because that file is the way back.
+      expect(
+        find.text(
+          'Restored 1 person · 1 meeting · 1 item · '
+          'copy saved to ${slotOf(dir)}',
+        ),
+        findsOneWidget,
+      );
+      expect(names(tom), ['Alice']);
+      // What the copy holds is the state the restore destroyed — read off disk, so
+      // the claim is the file's, not the report's.
+      expect(namesInBackup(File(slotOf(dir)).readAsStringSync()), ['Bob']);
+      // No half-written temp file left wearing the slot's neighbour's name.
+      expect(File('${slotOf(dir)}.tmp').existsSync(), isFalse);
+
+      await dismissSnackBars(tester);
+      final card = find.byKey(const Key('undo-restore'));
+      expect(card, findsOneWidget);
+      // The path is on screen, so the copy can be found outside the app too.
+      expect(
+        find.descendant(of: card, matching: find.text(slotOf(dir))),
+        findsOneWidget,
+      );
+
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      // The same confirmation a restore gets, in undo's words — the copy is an
+      // ordinary backup file being put back over everything.
+      expect(find.byKey(const Key('restore-dialog')), findsOneWidget);
+      expect(find.text('Undo the last restore?'), findsOneWidget);
+      expect(find.textContaining('just before that restore'), findsOneWidget);
+      expect(find.textContaining('can be undone from home'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('restore-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(names(tom), ['Bob']);
+      // Undoing *is* a restore, so the slot now holds what that one replaced — and
+      // the card is still there, offering the way back again.
+      expect(namesInBackup(File(slotOf(dir)).readAsStringSync()), ['Alice']);
+      expect(find.byKey(const Key('undo-restore')), findsOneWidget);
+    },
+  );
+
+  testWidgets('refusing the undo leaves the restored database alone', (
+    tester,
+  ) async {
+    final (tom, dir) = onDisk('undo-refused');
+    withPerson(tom, 'Bob');
+    final file = writeBackup('undo-refused.json', seeded().exportJson());
+
+    await restoreByPanel(tester, tom, file.path);
+    await dismissSnackBars(tester);
+
+    await tester.tap(find.byKey(const Key('undo-restore')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Undo cancelled'), findsOneWidget);
+    expect(names(tom), ['Alice']);
+    // The copy is untouched, so the undo is still on offer.
+    expect(namesInBackup(File(slotOf(dir)).readAsStringSync()), ['Bob']);
+    expect(find.byKey(const Key('undo-restore')), findsOneWidget);
+  });
+
+  testWidgets('a copy deleted by hand is said to be gone, not restored', (
+    tester,
+  ) async {
+    final (tom, dir) = onDisk('undo-gone');
+    withPerson(tom, 'Bob');
+    final file = writeBackup('undo-gone.json', seeded().exportJson());
+
+    await restoreByPanel(tester, tom, file.path);
+    // The card came from a `stat`; the file can be gone before it is tapped.
+    File(slotOf(dir)).deleteSync();
+    await dismissSnackBars(tester);
+
+    await tester.tap(find.byKey(const Key('undo-restore')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('restore-dialog')), findsNothing);
+    expect(find.textContaining('nothing to undo'), findsOneWidget);
+    // And the refresh takes the dead affordance away rather than leaving a card
+    // that can only fail.
+    expect(find.byKey(const Key('undo-restore')), findsNothing);
+    expect(names(tom), ['Alice']);
+  });
+
+  testWidgets('an in-memory database never offers an undo', (tester) async {
+    final target = unwanted();
+    await tester.pumpWidget(MaterialApp(home: TomHome(tom: target)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('undo-restore')), findsNothing);
+    expect(target.restoreBackupPath(), isNull);
   });
 }

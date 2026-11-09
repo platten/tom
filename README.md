@@ -68,7 +68,22 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   refused before the dialog appears rather than half-restored. The picker is a
   second tagged channel (`tom/open_panel`, an `NSOpenPanel` restricted to
   `.json`); unlike the save panel it has no temp-directory fallback, since
-  with no panel there is no file to read.
+  with no panel there is no file to read. A restore also no longer needs the
+  user to have remembered to export: before it replaces anything it writes the
+  current database to `backups/before-restore.json` beside it
+  (`Service::snapshot`, through the same `export_json`) — to a `.tmp` name first,
+  renamed into place, so that file either is the whole copy or is not there at
+  all, since a truncated one wearing that name would read as a backup and restore
+  as an error *after* the real data was gone. The order is parse, snapshot, apply:
+  a file that cannot restore costs no copy, and a copy that cannot be written
+  stops the restore rather than letting it run unprotected. An in-memory database
+  has no folder to write into and reports no copy. Home shows an "Undo the last
+  restore" card whenever that file exists (`restore_backup_path`, one `stat`,
+  re-read on every refresh), and tapping it restores the copy through the same
+  two-call confirmation — so the undo is an ordinary restore, writes its own copy
+  of what *it* replaced, and stays undoable itself. One copy deep, and the next
+  restore replaces it; the export the user made themselves is the copy that will
+  not be replaced, which is what the confirmation tells them.
 
 ## Dates
 

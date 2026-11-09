@@ -22,7 +22,7 @@ pub use tom_core::domain::{
 };
 pub use tom_core::service::{
     DueEntry, ImportReport, ItemHit, MeetingDraft, MeetingHit, PersonDraft, PersonHit,
-    RestorePreview, SearchResults, TableCounts,
+    RestorePreview, RestoreReport, SearchResults, TableCounts,
 };
 
 use chrono::NaiveDate;
@@ -271,8 +271,16 @@ impl Tom {
     }
 
     /// Replaces every row with the backup's, in one transaction — either the
-    /// database becomes what the file says, or it stays exactly as it was.
-    pub fn restore_json(&self, text: String) -> Result<TableCounts, anyhow::Error> {
+    /// database becomes what the file says, or it stays exactly as it was. What it
+    /// was is written out first, and the report says where; a copy that cannot be
+    /// written stops the restore.
+    pub fn restore_json(&self, text: String) -> Result<RestoreReport, anyhow::Error> {
         Ok(self.inner.restore_json(&text)?)
+    }
+
+    /// Where the automatic pre-restore copy lives, when there is one to read back:
+    /// the answer is one `stat`, so the home screen can ask on every refresh.
+    pub fn restore_backup_path(&self) -> Option<String> {
+        self.inner.restore_backup_path()
     }
 }

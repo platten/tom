@@ -33,6 +33,11 @@ class _TomHomeState extends State<TomHome> {
   Map<int, CalendarEvent> _nextEvents = const {};
   bool _showArchived = false;
 
+  /// The copy the last restore wrote of what it replaced, when there is one to
+  /// read back — the address of the way back, and the only thing that makes the
+  /// undo card appear.
+  String? _backupPath;
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +78,9 @@ class _TomHomeState extends State<TomHome> {
     setState(() {
       _due = due;
       _nextEvents = nextEvents;
+      // One `stat`, so this can ride along with every other read: a restore
+      // elsewhere, or the copy deleted by hand, shows up on the next refresh.
+      _backupPath = widget.tom.restoreBackupPath();
       _people = [
         for (final p in all)
           if (!p.isArchived) p,
@@ -158,11 +166,13 @@ class _TomHomeState extends State<TomHome> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(switch (outcome.status) {
-            RestoreStatus.restored =>
-              'Restored ${countsSummary(outcome.counts!)}',
-            RestoreStatus.cancelled => 'Restore cancelled',
+            RestoreStatus.restored => _restoredLine('Restored', outcome),
             RestoreStatus.noPanel =>
               'There is no file panel here to pick a backup with',
+            // A refused confirmation. (`nothingToUndo` belongs to the undo path,
+            // which has a file by construction — anything it reports here means
+            // the same to the user: nothing was written.)
+            _ => 'Restore cancelled',
           }),
         ),
       );
@@ -170,6 +180,68 @@ class _TomHomeState extends State<TomHome> {
     } on Object catch (e) {
       showError(context, e);
     }
+  }
+
+  /// Reading the app's own copy back is a restore of it, so the same
+  /// confirmation and the same refresh apply. The difference is that the user had
+  /// no file to find — which is the whole reason the copy sits at a fixed name
+  /// beside the database.
+  Future<void> _undoRestore() async {
+    try {
+      final outcome = await restoreLastBackup(context, widget.tom);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(switch (outcome.status) {
+            RestoreStatus.restored => _restoredLine(
+              'Undid the last restore',
+              outcome,
+            ),
+            RestoreStatus.nothingToUndo =>
+              'That copy is no longer there — nothing to undo',
+            // A refused confirmation. (`noPanel` cannot happen here: the undo
+            // reads a path the app chose, it never asks for a file.)
+            _ => 'Undo cancelled',
+          }),
+        ),
+      );
+      // Also on `nothingToUndo`: the card was drawn from a file that has gone, so
+      // this is what takes the dead affordance off screen.
+      if (outcome.status == RestoreStatus.restored ||
+          outcome.status == RestoreStatus.nothingToUndo) {
+        _refresh();
+      }
+    } on Object catch (e) {
+      showError(context, e);
+    }
+  }
+
+  /// "Restored 2 people · 1 meeting · copy saved to …" — the counts the
+  /// confirmation promised, then where the replaced state went. The copy is the
+  /// reason there is a way back, so naming it is the point; an in-memory database
+  /// cannot write one, and the sentence stays short.
+  String _restoredLine(String what, RestoreOutcome outcome) {
+    final path = outcome.backupPath;
+    return '$what ${countsSummary(outcome.counts!)}'
+        '${path == null ? '' : ' · copy saved to $path'}';
+  }
+
+  /// The way back after a restore. Deliberately the same one-line shape as the
+  /// feed-problem card: an affordance the user can take with one tap, and the
+  /// path in its subtitle so the copy can be found outside the app too.
+  Widget? _undoRestoreCard() {
+    final path = _backupPath;
+    if (path == null) return null;
+    return Card(
+      key: const Key('undo-restore'),
+      color: Colors.amber.shade50,
+      child: ListTile(
+        leading: const Icon(Icons.undo),
+        title: const Text('Undo the last restore'),
+        subtitle: Text(path),
+        onTap: _undoRestore,
+      ),
+    );
   }
 
   /// A feed that could not be fetched is not an error to dismiss: the queue on
@@ -183,7 +255,7 @@ class _TomHomeState extends State<TomHome> {
     final headline = problems.length == 1
         ? '${problems.single.label} did not refresh: ${problems.single.message}'
         : '${problems.length} feeds did not refresh · '
-            '${problems.map((p) => p.label).join(', ')}';
+              '${problems.map((p) => p.label).join(', ')}';
     return Card(
       // Not `feed-<id>`: those keys belong to the feed rows on the other screen.
       key: const Key('feed-problem'),
@@ -196,9 +268,7 @@ class _TomHomeState extends State<TomHome> {
                 'The events behind this list are the last ones fetched. '
                 'Tap to try again.',
               )
-            : Text(
-                problems.map((p) => '${p.label}: ${p.message}').join('\n'),
-              ),
+            : Text(problems.map((p) => '${p.label}: ${p.message}').join('\n')),
         onTap: _openFeeds,
       ),
     );
@@ -274,6 +344,10 @@ class _TomHomeState extends State<TomHome> {
         children: [
           if (_feedProblems() case final trouble?) ...[
             trouble,
+            const SizedBox(height: 20),
+          ],
+          if (_undoRestoreCard() case final undoable?) ...[
+            undoable,
             const SizedBox(height: 20),
           ],
           Text(

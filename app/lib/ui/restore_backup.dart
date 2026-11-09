@@ -22,22 +22,42 @@ enum RestoreStatus {
 
   /// No file panel on this host, so there was nothing to pick.
   noPanel,
+
+  /// The app's own copy was there when the screen looked and gone by the time it
+  /// was tapped. The card comes from a `stat`, so anything can happen in between:
+  /// that folder is an ordinary folder in the user's container, and nothing stops
+  /// them clearing it out. Nothing is written, and the copy is said to be missing
+  /// rather than a read error thrown for a file that is simply not there.
+  nothingToUndo,
 }
 
 class RestoreOutcome {
-  const RestoreOutcome.restored(this.counts) : status = RestoreStatus.restored;
+  const RestoreOutcome.restored(this.counts, this.backupPath)
+    : status = RestoreStatus.restored;
   const RestoreOutcome.cancelled()
     : status = RestoreStatus.cancelled,
-      counts = null;
+      counts = null,
+      backupPath = null;
   const RestoreOutcome.noPanel()
     : status = RestoreStatus.noPanel,
-      counts = null;
+      counts = null,
+      backupPath = null;
+  const RestoreOutcome.nothingToUndo()
+    : status = RestoreStatus.nothingToUndo,
+      counts = null,
+      backupPath = null;
 
   final RestoreStatus status;
 
   /// Rows written, in the same shape the preview showed — the snack bar can
   /// read out exactly what the confirmation promised.
   final TableCounts? counts;
+
+  /// Where the copy of the replaced database went, when one could be written: a
+  /// file-backed database always writes it, an in-memory one has no folder to
+  /// write it into. It is the address of the way back, so it belongs in the
+  /// message and on the screen.
+  final String? backupPath;
 }
 
 /// "2 people · 1 meeting · 3 items · 1 feed · 1 event", skipping empty tables.
@@ -78,7 +98,38 @@ Future<RestoreOutcome> restoreDatabaseJson(
   final (path, hasPanel) = await _pickWithPanel();
   if (!hasPanel) return const RestoreOutcome.noPanel();
   if (path == null) return const RestoreOutcome.cancelled();
+  return _restoreFrom(context, tom, path);
+}
 
+/// Undoing the last restore from the copy the app wrote of what it replaced.
+///
+/// This is an ordinary restore of that file, which buys two things: no new core
+/// logic at all, and an undo that re-snapshots like any other restore — so a
+/// wrong undo is itself undoable, and the card stays on screen offering the way
+/// back each time.
+Future<RestoreOutcome> restoreLastBackup(BuildContext context, Tom tom) async {
+  final path = tom.restoreBackupPath();
+  // The card was drawn from a `stat`; the file can be gone by the time it is
+  // tapped. Then there is nothing to restore, and saying so beats throwing at a
+  // file that is simply not there.
+  if (path == null || !File(path).existsSync()) {
+    return const RestoreOutcome.nothingToUndo();
+  }
+  return _restoreFrom(context, tom, path, undo: true);
+}
+
+/// What the two entry points share: the file is read and checked before any
+/// dialog, the dialog compares it against what is live, and only an explicit
+/// confirm writes.
+///
+/// `undo` changes the words, not the mechanics — the app's own copy is still a
+/// backup file being restored over everything, and the confirmation says so.
+Future<RestoreOutcome> _restoreFrom(
+  BuildContext context,
+  Tom tom,
+  String path, {
+  bool undo = false,
+}) async {
   final text = File(path).readAsStringSync();
   final backup = tom.checkRestoreJson(text: text);
   final live = tom.currentCounts();
@@ -88,10 +139,11 @@ Future<RestoreOutcome> restoreDatabaseJson(
     context: context,
     // The dialog's own context: popping it is how the answer comes back.
     builder: (dialogContext) =>
-        _restoreDialog(dialogContext, preview: backup, live: live),
+        _restoreDialog(dialogContext, preview: backup, live: live, undo: undo),
   );
   if (confirmed != true) return const RestoreOutcome.cancelled();
-  return RestoreOutcome.restored(tom.restoreJson(text: text));
+  final report = tom.restoreJson(text: text);
+  return RestoreOutcome.restored(report.counts, report.backupPath);
 }
 
 /// (the path chosen, whether a panel answered at all). Those two are separate
@@ -117,13 +169,15 @@ AlertDialog _restoreDialog(
   BuildContext context, {
   required RestorePreview preview,
   required TableCounts live,
+  required bool undo,
 }) {
   const labelStyle = TextStyle(fontWeight: FontWeight.bold);
   return AlertDialog(
     key: const Key('restore-dialog'),
-    title: const Text('Restore this backup?'),
+    title: Text(undo ? 'Undo the last restore?' : 'Restore this backup?'),
     // Scrollable because a short window must still show the whole warning
-    // rather than clipping the sentence that says this is unrecoverable.
+    // rather than clipping the sentences that say what is being replaced and
+    // where the copy of it went.
     content: SizedBox(
       width: 380,
       child: SingleChildScrollView(
@@ -132,7 +186,12 @@ AlertDialog _restoreDialog(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Taken ${backupStamp(preview.exportedAt)}.',
+              undo
+                  // The copy is an export like any other, so it carries the
+                  // stamp of the moment it was taken — which is the moment the
+                  // restore it is undoing happened.
+                  ? 'Saved ${backupStamp(preview.exportedAt)}, just before that restore.'
+                  : 'Taken ${backupStamp(preview.exportedAt)}.',
               style: const TextStyle(color: Colors.blueGrey),
             ),
             const SizedBox(height: 12),
@@ -163,12 +222,21 @@ AlertDialog _restoreDialog(
             const SizedBox(height: 12),
             const Text(
               'Restoring replaces every row. A person, meeting, item or feed '
-              'the file does not mention is deleted — this cannot be undone '
-              'from inside the app.',
+              'the file does not mention is deleted.',
+            ),
+            const SizedBox(height: 8),
+            // True in both modes, because the copy is written by every restore
+            // including this one — so an undo is as undoable as the restore it
+            // undoes. The limit is honest too: one deep, and the next restore
+            // overwrites it.
+            const Text(
+              'What is here now is written to a copy beside your database '
+              'first, so this can be undone from home — once, until the next '
+              'restore replaces that copy.',
             ),
             const SizedBox(height: 8),
             const Text(
-              'Export the current database first if you are not sure.',
+              'Export your own copy if you want one that will not be replaced.',
               style: TextStyle(color: Colors.blueGrey),
             ),
           ],
