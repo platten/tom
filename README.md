@@ -45,11 +45,10 @@ crate does not compile without it.
 
 The Runner target has an *Embed Rust bridge* Run Script phase (last phase in
 `app/macos/Runner.xcodeproj`): it runs the bridge crate's release build,
-embeds the dylib into the bundle as `tom_bridge.framework`, and ad-hoc signs
-it. flutter_rust_bridge's default loader dlopens
-`tom_bridge.framework/tom_bridge` relative to the app, which dyld resolves
-via the bundle's `@executable_path/../Frameworks` rpath — so the bundle is
-self-contained:
+copies `libtom_bridge.dylib` into the bundle's `Contents/Frameworks`, and
+ad-hoc signs it. `main.dart` opens exactly that bundle-relative path (derived
+from `Platform.resolvedExecutable`); the default flutter_rust_bridge loader
+only applies when running without a bundle — so the bundle is self-contained:
 
 ```sh
 (cd app && flutter run -d macos)          # cargo runs inside the Xcode build
@@ -57,9 +56,9 @@ self-contained:
 ```
 
 Nothing to symlink and no env vars; the cargo step is incremental. The app
-and the embedded framework are signed ad-hoc (`CODE_SIGN_IDENTITY = -`),
-which is fine for local runs; notarized distribution would need a real
-signing identity.
+and the embedded dylib are signed ad-hoc (`CODE_SIGN_IDENTITY = -`), which is
+fine for local runs; notarized distribution would need a real signing
+identity.
 
 One-time Xcode setup on this machine: Xcode is installed but Command Line
 Tools are the active developer directory, and the license is unsigned —
