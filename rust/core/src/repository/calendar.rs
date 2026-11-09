@@ -83,6 +83,47 @@ pub fn upsert_feed(
     )?)
 }
 
+/// Re-inserting a backed-up feed at its original id, etag and sync stamp:
+/// `upsert_feed` keys on `(source_kind, source)` and clears neither, so it
+/// cannot reproduce a file's row. See `people::restore` for the shape contract.
+pub fn restore_feed(conn: &Connection, feed: &CalendarFeed) -> Result<()> {
+    conn.execute(
+        "INSERT INTO calendar_feeds (id, label, source_kind, source, etag, last_sync_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            feed.id,
+            feed.label,
+            feed.source_kind.as_str(),
+            feed.source,
+            feed.etag,
+            feed.last_sync_at.map(fmt_dt)
+        ],
+    )?;
+    Ok(())
+}
+
+/// Re-inserting a backed-up event, person match and all — the matching the
+/// import pipeline does from attendees has already been done, and the answer is
+/// in the file.
+pub fn restore_event(conn: &Connection, event: &CalendarEvent) -> Result<()> {
+    conn.execute(
+        "INSERT INTO calendar_events (id, feed_id, uid, person_id, summary, attendees, start_at,
+                                      end_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            event.id,
+            event.feed_id,
+            event.uid,
+            event.person_id,
+            event.summary,
+            attendees_to_db(&event.attendees),
+            fmt_dt(event.start_at),
+            event.end_at.map(fmt_dt)
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
     let raw: (String, String, String, Option<String>, Option<String>) = conn
         .query_row(

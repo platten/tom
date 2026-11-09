@@ -39,7 +39,20 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   file lands in the temp directory instead. Replies are tagged
   (`saved`/`cancelled`) because a bare `nil` is indistinguishable from an
   unimplemented channel, and "user cancelled" must not fall through to a
-  surprise file.
+  surprise file. That document is also what `restore_json` reads back
+  (`service/restore.rs`); because a restore *replaces* every row — a row the
+  file does not mention is a row the user had deleted — it is two service
+  calls with the user between them: `check_restore_json` previews the file's
+  counts without writing a byte, `current_counts` reports what is live now,
+  and the dialog in `ui/restore_backup.dart` puts the two side by side before
+  the write, which is one transaction, search indexes rebuilt inside it. Rows
+  land back at their original ids, so exporting a restored database gives the
+  same document bar its stamp. A file of another version, one that leaves a
+  table out, duplicates an id or refers to a row it does not contain is
+  refused before the dialog appears rather than half-restored. The picker is a
+  second tagged channel (`tom/open_panel`, an `NSOpenPanel` restricted to
+  `.json`); unlike the save panel it has no temp-directory fallback, since
+  with no panel there is no file to read.
 
 ## Dates
 
@@ -100,9 +113,10 @@ release run). Un-sandboxed runs (`cargo test`, `flutter test`) stay on
 in-memory databases; `openDefaultTom` from a plain shell would use
 `~/.tom/tom.db`. The same files grant
 `com.apple.security.files.user-selected.read-write`, which is what lets the
-export save panel write wherever the user chose — the sandbox allows exactly
-that URL, no more — and `com.apple.security.network.client`, without which a
-URL calendar feed could not be fetched over HTTP.
+export save panel write wherever the user chose and the restore open panel
+read the file picked there — the sandbox allows exactly those URLs, no more —
+and `com.apple.security.network.client`, without which a URL calendar feed
+could not be fetched over HTTP.
 
 ## Signing & notarization
 

@@ -98,6 +98,29 @@ pub fn create_with_items(conn: &Connection, draft: &MeetingDraft) -> Result<Meet
     get(conn, meeting_id)
 }
 
+/// Re-inserting a backed-up meeting at its original id, timestamps included
+/// (`create_with_items` stamps those fresh; a backup carries them). See
+/// `people::restore` — the reference checks happened in `service::restore`.
+pub fn restore(conn: &Connection, m: &Meeting) -> Result<()> {
+    conn.execute(
+        "INSERT INTO meetings (id, person_id, occurred_at, duration_min, channel, summary,
+                               notes_md, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            m.id,
+            m.person_id,
+            fmt_dt(m.occurred_at),
+            m.duration_min,
+            m.channel,
+            m.summary,
+            m.notes_md,
+            fmt_dt(m.created_at),
+            fmt_dt(m.updated_at)
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn get(conn: &Connection, id: i64) -> Result<Meeting> {
     let sql = format!("SELECT {COLS} FROM meetings WHERE id = ?1");
     fetch_all(conn, &sql, &[&id])?

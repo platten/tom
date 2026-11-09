@@ -21,7 +21,7 @@ pub use tom_core::domain::{
 };
 pub use tom_core::service::{
     DueEntry, ImportReport, ItemHit, MeetingDraft, MeetingHit, PersonDraft, PersonHit,
-    SearchResults,
+    RestorePreview, SearchResults, TableCounts,
 };
 
 // Enums ---------------------------------------------------------------------
@@ -176,4 +176,26 @@ pub struct SearchResultsDef {
     pub people: Vec<PersonHit>,
     pub meetings: Vec<MeetingHit>,
     pub items: Vec<ItemHit>,
+}
+
+// Backup ---------------------------------------------------------------------
+
+/// One table-by-table row count, used both for "what this file would write"
+/// and "what is here now", which is why the restore confirmation can show the
+/// two side by side.
+#[frb(mirror(TableCounts))]
+pub struct TableCountsDef {
+    pub people: i64,
+    pub meetings: i64,
+    pub action_items: i64,
+    pub calendar_feeds: i64,
+    pub calendar_events: i64,
+}
+
+/// A restore preview: `exported_at` is the file's own stamp, as text — the
+/// dialog formats it, and `None` means the file carried no stamp.
+#[frb(mirror(RestorePreview))]
+pub struct RestorePreviewDef {
+    pub exported_at: Option<String>,
+    pub counts: TableCounts,
 }

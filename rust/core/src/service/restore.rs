@@ -1,0 +1,893 @@
+//! Reading a JSON backup back into a database — the counterpart to
+//! `Service::export_json`.
+//!
+//! Restore *replaces*, it does not merge. An export is a snapshot of a whole
+//! database, so a row the file does not mention is a row the user had deleted,
+//! and merging by id would quietly resurrect it. That makes restoring
+//! destructive, which is why it arrives as two calls: [`parse`] reports what a
+//! file holds without writing a byte, and [`apply`] — after the UI has put those
+//! counts beside the live database's — does the swap inside one transaction. A
+//! file that fails anywhere in here leaves the database exactly as it was.
+//!
+//! Reading is strict: `deny_unknown_fields`, all five tables required, every
+//! enum and timestamp parsed with the same wire formats `export_json` wrote. A
+//! truncated, hand-edited or future-version file should fail here with a
+//! sentence, not restore half of itself; requiring the tables rather than
+//! defaulting them to empty is deliberate, since a section missing from a
+//! hand-edited file would otherwise read as "delete everything in it".
+
+use std::collections::HashSet;
+use std::str::FromStr;
+
+use rusqlite::Connection;
+use serde::Deserialize;
+
+use crate::domain::{
+    parse_date, parse_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind,
+    ItemStatus, Meeting, Person,
+};
+use crate::error::{Result, TomError};
+use crate::repository::{self, calendar, items, meetings, people, TableCounts};
+
+/// The backup format this build understands. `export_json` stamps it, so one
+/// number governs both directions.
+pub const BACKUP_VERSION: i64 = 1;
+
+/// A backup's contents as reported *before* anything is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestorePreview {
+    /// When the backup was taken, as its export stamped it — `None` only for a
+    /// hand-written file that left the field out.
+    pub exported_at: Option<String>,
+    /// What restoring would write.
+    pub counts: TableCounts,
+}
+
+// ---------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------
+
+/// Shapes the document in, field for field, as `export_json` wrote it out.
+/// Timestamps and dates stay wire strings here on purpose: `domain`'s parsers
+/// own those formats, and this reads them with the same code as everywhere else.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Doc {
+    version: i64,
+    #[serde(default)]
+    exported_at: Option<String>,
+    people: Vec<PersonRow>,
+    meetings: Vec<MeetingRow>,
+    action_items: Vec<ItemRow>,
+    calendar_feeds: Vec<FeedRow>,
+    calendar_events: Vec<EventRow>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersonRow {
+    id: i64,
+    name: String,
+    email: Option<String>,
+    team: Option<String>,
+    cadence: String,
+    cadence_anchor: Option<String>,
+    color_seed: i64,
+    notes: String,
+    is_archived: bool,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MeetingRow {
+    id: i64,
+    person_id: i64,
+    occurred_at: String,
+    duration_min: Option<i64>,
+    channel: Option<String>,
+    summary: String,
+    notes_md: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemRow {
+    id: i64,
+    person_id: i64,
+    source_meeting_id: Option<i64>,
+    text: String,
+    status: String,
+    carried_from_id: Option<i64>,
+    carry_count: i64,
+    pinned: bool,
+    done_at: Option<String>,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FeedRow {
+    id: i64,
+    label: String,
+    source_kind: String,
+    source: String,
+    etag: Option<String>,
+    last_sync_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EventRow {
+    id: i64,
+    feed_id: i64,
+    uid: String,
+    person_id: Option<i64>,
+    summary: String,
+    attendees: Vec<String>,
+    start_at: String,
+    end_at: Option<String>,
+}
+
+/// A backup, decoded: rows as domain values, so writing them reuses the
+/// repository's own formatting rather than a second copy of it.
+pub(crate) struct Backup {
+    pub exported_at: Option<String>,
+    pub people: Vec<Person>,
+    pub meetings: Vec<Meeting>,
+    pub items: Vec<ActionItem>,
+    pub feeds: Vec<CalendarFeed>,
+    pub events: Vec<CalendarEvent>,
+}
+
+impl Backup {
+    fn counts(&self) -> TableCounts {
+        TableCounts {
+            people: self.people.len() as i64,
+            meetings: self.meetings.len() as i64,
+            action_items: self.items.len() as i64,
+            calendar_feeds: self.feeds.len() as i64,
+            calendar_events: self.events.len() as i64,
+        }
+    }
+
+    /// `pub(crate)` because the caller is the parent module: `Service` is the
+    /// only thing allowed to hand a preview out.
+    pub(crate) fn preview(&self) -> RestorePreview {
+        RestorePreview { exported_at: self.exported_at.clone(), counts: self.counts() }
+    }
+}
+
+/// Where a complaint came from: JSON position, since that is what someone
+/// reading the file can find.
+fn at(table: &str, index: usize, error: TomError) -> TomError {
+    TomError::Restore(format!("{table}[{index}]: {error}"))
+}
+
+/// Reads and checks a backup without touching a database.
+pub(crate) fn parse(text: &str) -> Result<Backup> {
+    let doc: Doc = serde_json::from_str(text)
+        .map_err(|e| TomError::Restore(format!("this file is not a readable TOM backup: {e}")))?;
+    if doc.version != BACKUP_VERSION {
+        return Err(TomError::Restore(format!(
+            "this backup is version {}, and this build only understands version {BACKUP_VERSION}",
+            doc.version
+        )));
+    }
+
+    let mut people = Vec::with_capacity(doc.people.len());
+    for (i, row) in doc.people.into_iter().enumerate() {
+        people.push(row.into_person().map_err(|e| at("people", i, e))?);
+    }
+    let mut meetings = Vec::with_capacity(doc.meetings.len());
+    for (i, row) in doc.meetings.into_iter().enumerate() {
+        meetings.push(row.into_meeting().map_err(|e| at("meetings", i, e))?);
+    }
+    let mut items = Vec::with_capacity(doc.action_items.len());
+    for (i, row) in doc.action_items.into_iter().enumerate() {
+        items.push(row.into_item().map_err(|e| at("action_items", i, e))?);
+    }
+    let mut feeds = Vec::with_capacity(doc.calendar_feeds.len());
+    for (i, row) in doc.calendar_feeds.into_iter().enumerate() {
+        feeds.push(row.into_feed().map_err(|e| at("calendar_feeds", i, e))?);
+    }
+    let mut events = Vec::with_capacity(doc.calendar_events.len());
+    for (i, row) in doc.calendar_events.into_iter().enumerate() {
+        events.push(row.into_event().map_err(|e| at("calendar_events", i, e))?);
+    }
+
+    let backup = Backup { exported_at: doc.exported_at, people, meetings, items, feeds, events };
+    backup.check()?;
+    Ok(backup)
+}
+
+impl PersonRow {
+    fn into_person(self) -> Result<Person> {
+        Ok(Person {
+            id: self.id,
+            name: self.name,
+            email: self.email,
+            team: self.team,
+            cadence: Cadence::from_str(&self.cadence)?,
+            cadence_anchor: self.cadence_anchor.as_deref().map(parse_date).transpose()?,
+            color_seed: self.color_seed,
+            notes: self.notes,
+            is_archived: self.is_archived,
+            created_at: parse_dt(&self.created_at)?,
+            updated_at: parse_dt(&self.updated_at)?,
+        })
+    }
+}
+
+impl MeetingRow {
+    fn into_meeting(self) -> Result<Meeting> {
+        Ok(Meeting {
+            id: self.id,
+            person_id: self.person_id,
+            occurred_at: parse_dt(&self.occurred_at)?,
+            duration_min: self.duration_min,
+            channel: self.channel,
+            summary: self.summary,
+            notes_md: self.notes_md,
+            created_at: parse_dt(&self.created_at)?,
+            updated_at: parse_dt(&self.updated_at)?,
+        })
+    }
+}
+
+impl ItemRow {
+    fn into_item(self) -> Result<ActionItem> {
+        Ok(ActionItem {
+            id: self.id,
+            person_id: self.person_id,
+            source_meeting_id: self.source_meeting_id,
+            text: self.text,
+            status: ItemStatus::from_str(&self.status)?,
+            carried_from_id: self.carried_from_id,
+            carry_count: self.carry_count,
+            pinned: self.pinned,
+            done_at: self.done_at.as_deref().map(parse_dt).transpose()?,
+            created_at: parse_dt(&self.created_at)?,
+            updated_at: parse_dt(&self.updated_at)?,
+        })
+    }
+}
+
+impl FeedRow {
+    fn into_feed(self) -> Result<CalendarFeed> {
+        Ok(CalendarFeed {
+            id: self.id,
+            label: self.label,
+            source_kind: FeedSourceKind::from_str(&self.source_kind)?,
+            source: self.source,
+            etag: self.etag,
+            last_sync_at: self.last_sync_at.as_deref().map(parse_dt).transpose()?,
+        })
+    }
+}
+
+impl EventRow {
+    fn into_event(self) -> Result<CalendarEvent> {
+        Ok(CalendarEvent {
+            id: self.id,
+            feed_id: self.feed_id,
+            uid: self.uid,
+            person_id: self.person_id,
+            summary: self.summary,
+            attendees: self.attendees,
+            start_at: parse_dt(&self.start_at)?,
+            end_at: self.end_at.as_deref().map(parse_dt).transpose()?,
+        })
+    }
+}
+
+/// Positive, unique ids. SQLite would accept `0` and duplicates happily, and
+/// then a reference in a later row could mean whichever copy it happened to land
+/// on — a backup whose ids are ambiguous is not a snapshot of anything.
+fn ids(table: &str, row_ids: &[i64]) -> Result<()> {
+    let mut seen = HashSet::with_capacity(row_ids.len());
+    for (i, id) in row_ids.iter().enumerate() {
+        if *id <= 0 {
+            return Err(TomError::Restore(format!(
+                "{table}[{i}]: ids come from a database and must be positive, found {id}"
+            )));
+        }
+        if !seen.insert(*id) {
+            return Err(TomError::Restore(format!("{table}[{i}]: id {id} appears twice")));
+        }
+    }
+    Ok(())
+}
+
+impl Backup {
+    /// Everything the database would reject later, checked now: id hygiene, the
+    /// two `UNIQUE` constraints, references pointing at rows the file does not
+    /// contain, and the text the app assumes exists (an avatar reads the first
+    /// letter of a name). SQLite would catch the references too, but only
+    /// mid-write and with a message about foreign keys — and the point of reading
+    /// first is to be able to say "this file" and mean it.
+    fn check(&self) -> Result<()> {
+        ids("people", &self.people.iter().map(|p| p.id).collect::<Vec<_>>())?;
+        ids("meetings", &self.meetings.iter().map(|m| m.id).collect::<Vec<_>>())?;
+        ids("action_items", &self.items.iter().map(|i| i.id).collect::<Vec<_>>())?;
+        ids("calendar_feeds", &self.feeds.iter().map(|f| f.id).collect::<Vec<_>>())?;
+        ids("calendar_events", &self.events.iter().map(|e| e.id).collect::<Vec<_>>())?;
+
+        for (i, p) in self.people.iter().enumerate() {
+            if p.name.trim().is_empty() {
+                return Err(TomError::Restore(format!("people[{i}]: a person needs a name")));
+            }
+        }
+        for (i, m) in self.meetings.iter().enumerate() {
+            if m.duration_min.is_some_and(|d| d < 0) {
+                return Err(TomError::Restore(format!("meetings[{i}]: duration cannot be negative")));
+            }
+        }
+        for (i, item) in self.items.iter().enumerate() {
+            if item.text.trim().is_empty() {
+                return Err(TomError::Restore(format!("action_items[{i}]: an item needs text")));
+            }
+            if item.carry_count < 0 {
+                return Err(TomError::Restore(format!(
+                    "action_items[{i}]: carry_count cannot be negative"
+                )));
+            }
+        }
+
+        // The database's own unique keys, checked here so the message can name
+        // the offending row rather than reporting a constraint failure.
+        let mut feed_keys = HashSet::with_capacity(self.feeds.len());
+        for (i, f) in self.feeds.iter().enumerate() {
+            if f.label.trim().is_empty() {
+                return Err(TomError::Restore(format!("calendar_feeds[{i}]: a feed needs a label")));
+            }
+            if f.source.trim().is_empty() {
+                return Err(TomError::Restore(format!(
+                    "calendar_feeds[{i}]: a feed needs a URL or a file path"
+                )));
+            }
+            if !feed_keys.insert((f.source_kind.as_str(), f.source.as_str())) {
+                return Err(TomError::Restore(format!(
+                    "calendar_feeds[{i}]: another feed already reads {} {}",
+                    f.source_kind.as_str(),
+                    f.source
+                )));
+            }
+        }
+        let mut event_keys = HashSet::with_capacity(self.events.len());
+        for (i, e) in self.events.iter().enumerate() {
+            if !event_keys.insert((e.feed_id, e.uid.as_str())) {
+                return Err(TomError::Restore(format!(
+                    "calendar_events[{i}]: feed {} already holds an event with uid {}",
+                    e.feed_id, e.uid
+                )));
+            }
+        }
+
+        let people_ids: HashSet<i64> = self.people.iter().map(|p| p.id).collect();
+        let meeting_ids: HashSet<i64> = self.meetings.iter().map(|m| m.id).collect();
+        let item_ids: HashSet<i64> = self.items.iter().map(|i| i.id).collect();
+        let feed_ids: HashSet<i64> = self.feeds.iter().map(|f| f.id).collect();
+
+        let dangling = |table: &str, index: usize, entity: &str, id: i64| -> TomError {
+            TomError::Restore(format!(
+                "{table}[{index}] refers to {entity} {id}, which the backup does not contain"
+            ))
+        };
+        for (i, m) in self.meetings.iter().enumerate() {
+            if !people_ids.contains(&m.person_id) {
+                return Err(dangling("meetings", i, "person", m.person_id));
+            }
+        }
+        for (i, item) in self.items.iter().enumerate() {
+            if !people_ids.contains(&item.person_id) {
+                return Err(dangling("action_items", i, "person", item.person_id));
+            }
+            if let Some(id) = item.source_meeting_id
+                && !meeting_ids.contains(&id)
+            {
+                return Err(dangling("action_items", i, "meeting", id));
+            }
+            if let Some(id) = item.carried_from_id
+                && !item_ids.contains(&id)
+            {
+                return Err(dangling("action_items", i, "the item it was carried from", id));
+            }
+        }
+        for (i, e) in self.events.iter().enumerate() {
+            if !feed_ids.contains(&e.feed_id) {
+                return Err(dangling("calendar_events", i, "calendar feed", e.feed_id));
+            }
+            if let Some(id) = e.person_id
+                && !people_ids.contains(&id)
+            {
+                return Err(dangling("calendar_events", i, "person", id));
+            }
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
+
+/// Replaces the database with a backup, in one transaction: either every row is
+/// the file's, or the database is untouched.
+pub(crate) fn apply(conn: &Connection, backup: &Backup) -> Result<TableCounts> {
+    let counts = backup.counts();
+    let tx = conn.unchecked_transaction()?;
+    // Rows land in file order, which need not respect the foreign keys — a
+    // carried item can be listed before the item it was carried from. Deferring
+    // for this transaction means that order does not matter, while `check` has
+    // already guaranteed that everything referenced is in here somewhere.
+    tx.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
+    repository::clear_all(&tx)?;
+    for p in &backup.people {
+        people::restore(&tx, p)?;
+    }
+    for m in &backup.meetings {
+        meetings::restore(&tx, m)?;
+    }
+    for item in &backup.items {
+        items::restore(&tx, item)?;
+    }
+    for f in &backup.feeds {
+        calendar::restore_feed(&tx, f)?;
+    }
+    for e in &backup.events {
+        calendar::restore_event(&tx, e)?;
+    }
+    // Both the deletes and the inserts went through the FTS triggers, so the
+    // index should already be right — and "search works on whatever was just
+    // restored" is the promise worth making outright rather than inferring, so
+    // the index is rebuilt from these rows before the commit. Inside the
+    // transaction, a rebuild that failed would abandon the restore whole.
+    repository::rebuild_search_indexes(&tx)?;
+    tx.commit()?;
+    Ok(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::db;
+    use crate::service::{MeetingDraft, PersonDraft, Service};
+    use chrono::{TimeZone, Utc};
+
+    /// A database with something in every table: two people (one archived, one
+    /// with a cadence anchor), a meeting whose items include a carry chain, and a
+    /// feed holding an event matched to a person.
+    fn seeded() -> Service {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc
+            .create_person(&PersonDraft {
+                name: "Ada".into(),
+                email: Some("ada@example.com".into()),
+                team: Some("platform".into()),
+                cadence: Cadence::Weekly,
+                cadence_anchor: chrono::NaiveDate::from_ymd_opt(2026, 11, 1),
+                notes: "likes rust".into(),
+            })
+            .unwrap();
+        svc.create_person(&PersonDraft {
+            name: "Old".into(),
+            email: None,
+            team: None,
+            cadence: Cadence::None,
+            cadence_anchor: None,
+            notes: String::new(),
+        })
+        .unwrap();
+        svc.set_person_archived(svc.find_person_by_name("Old").unwrap().unwrap(), true).unwrap();
+
+        let meeting = svc
+            .create_meeting(&MeetingDraft {
+                person_id: ada.id,
+                occurred_at: Utc.with_ymd_and_hms(2026, 10, 20, 10, 0, 0).unwrap(),
+                duration_min: Some(30),
+                channel: Some("meet".into()),
+                summary: "sync".into(),
+                notes_md: "went well".into(),
+                new_action_items: vec!["ship it".into(), "document it".into()],
+            })
+            .unwrap();
+        // Find by text, not index: the open listing sorts by pin and carry count,
+        // which says nothing about which row was created first.
+        let open = svc.list_open_items_for_person(ada.id).unwrap();
+        let id_of = |wanted: &str| {
+            open.iter()
+                .find(|i| i.text == wanted)
+                .unwrap_or_else(|| panic!("no {wanted:?} item among open rows"))
+                .id
+        };
+        svc.complete_item(id_of("ship it")).unwrap();
+        // Carrying leaves a `carried` original plus an open clone linking back to
+        // it: a self-reference inside one table, which a restore has to survive.
+        svc.carry_item(id_of("document it")).unwrap();
+        assert_eq!(meeting.id, 1);
+
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:e1@restore",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270601T140000Z",
+            "DTEND:20270601T143000Z",
+            "ATTENDEE:mailto:ada@example.com",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, Some("etag-1"))
+            .unwrap();
+        svc
+    }
+
+    /// What a database's export says, minus the one field two exports of
+    /// identical data cannot agree on. Rows restored anywhere other than where
+    /// they came from show up here as a diff.
+    fn exported(svc: &Service) -> Value {
+        let mut v: Value = serde_json::from_str(&svc.export_json().unwrap()).unwrap();
+        v.as_object_mut().unwrap().remove("exported_at");
+        v
+    }
+
+    fn junk(svc: &Service) -> Person {
+        svc.create_person(&PersonDraft {
+            name: "Junk".into(),
+            email: None,
+            team: None,
+            cadence: Cadence::Monthly,
+            cadence_anchor: None,
+            notes: String::new(),
+        })
+        .unwrap()
+    }
+
+    /// One field of the first row of a table, changed — how a file gets mangled,
+    /// and cheaper than hand-writing a whole document.
+    fn edited(doc: &Value, path: &str, value: Value) -> String {
+        let mut copy: Value = serde_json::from_str(&doc.to_string()).unwrap();
+        let (table, key) = path.split_once('.').unwrap();
+        copy[table][0][key] = value;
+        copy.to_string()
+    }
+
+    /// A second row in a table, copied from the first with a few fields changed.
+    /// What a duplicated row looks like when someone pastes one in by hand — and
+    /// `push` is the only way to make it here, since these exports hold a single
+    /// row each, so assigning to index 1 would panic on the test rather than
+    /// exercise the code.
+    fn duplicated(doc: &Value, table: &str, edits: &[(&str, Value)]) -> String {
+        let mut copy: Value = serde_json::from_str(&doc.to_string()).unwrap();
+        let mut row = copy[table][0].clone();
+        for (key, value) in edits {
+            row[key] = value.clone();
+        }
+        copy[table].as_array_mut().unwrap().push(row);
+        copy.to_string()
+    }
+
+    fn no_rows() -> TableCounts {
+        TableCounts { people: 0, meetings: 0, action_items: 0, calendar_feeds: 0, calendar_events: 0 }
+    }
+
+    #[test]
+    fn a_backup_restores_into_an_identical_database() {
+        let source = seeded();
+        let backup = source.export_json().unwrap();
+
+        let target = Service::open_in_memory().unwrap();
+        junk(&target);
+        let counts = target.restore_json(&backup).unwrap();
+        assert_eq!(
+            counts,
+            TableCounts {
+                people: 2,
+                meetings: 1,
+                action_items: 3,
+                calendar_feeds: 1,
+                calendar_events: 1
+            }
+        );
+        assert_eq!(exported(&target), exported(&source));
+        // Every id is the file's, so the meeting belongs to the person it always
+        // belonged to, and the archive survived instead of being re-derived.
+        // `find_person_by_name` answers with the id itself, which is the point
+        // here: it is the same id in both databases.
+        let ada = target.find_person_by_name("Ada").unwrap().unwrap();
+        let old = target.find_person_by_name("Old").unwrap().unwrap();
+        assert!(target.get_person(old).unwrap().is_archived);
+        assert_eq!(target.list_meetings(ada, 0, 10).unwrap()[0].person_id, ada);
+        assert_eq!(target.get_person(ada).unwrap().color_seed, source.get_person(ada).unwrap().color_seed);
+        assert_eq!(
+            target.get_person(ada).unwrap().cadence_anchor,
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 1)
+        );
+        db::fts_integrity_check(&target.conn()).unwrap();
+    }
+
+    #[test]
+    fn restoring_replaces_rows_and_leaves_search_and_ids_working() {
+        let source = seeded();
+        let backup = source.export_json().unwrap();
+        let target = Service::open_in_memory().unwrap();
+        let unwanted = junk(&target);
+        target.restore_json(&backup).unwrap();
+
+        // Search reads the restored rows and has forgotten the erased one: the
+        // index is rebuilt from the rows as they were written, so it holds
+        // exactly what is stored now — nothing restored, nothing erased.
+        assert_eq!(target.search("ship", 10).unwrap().items.len(), 1);
+        assert_eq!(target.search("Ada", 10).unwrap().people.len(), 1);
+        assert!(target.search(&unwanted.name, 10).unwrap().people.is_empty());
+
+        // A person restored archived stays out of the live list.
+        assert_eq!(target.list_people(false).unwrap().len(), 1);
+        assert_eq!(target.list_people(true).unwrap().len(), 2);
+
+        // Ids are plain rowids, so the next row continues from the restored
+        // maximum instead of colliding with it.
+        let max = target.list_people(true).unwrap().iter().map(|p| p.id).max().unwrap();
+        let next = junk(&target);
+        assert!(next.id > max, "expected an id above {max}, got {}", next.id);
+
+        // The feed came back usable rather than merely present: etag, matched
+        // person and the attendee list that produced the match.
+        assert_eq!(target.list_feeds().unwrap()[0].etag.as_deref(), Some("etag-1"));
+        let ada = target.find_person_by_name("Ada").unwrap().unwrap();
+        let events = target.upcoming_events(3650).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].person_id, Some(ada));
+        // The parser strips the `mailto:` before storing, so what the file holds
+        // is what comes back — the round trip copies, it does not re-parse.
+        assert_eq!(events[0].attendees, vec!["ada@example.com".to_string()]);
+    }
+
+    #[test]
+    fn an_empty_backup_empties_the_database() {
+        // Legal, and worth stating out loud: an empty backup is the snapshot of an
+        // empty database. The confirmation dialog shows it the zeros.
+        let svc = seeded();
+        let empty = json!({
+            "version": 1, "exported_at": "2026-11-09T10:00:00Z",
+            "people": [], "meetings": [], "action_items": [],
+            "calendar_feeds": [], "calendar_events": []
+        })
+        .to_string();
+
+        let preview = svc.check_restore_json(&empty).unwrap();
+        assert_eq!(preview.exported_at.as_deref(), Some("2026-11-09T10:00:00Z"));
+        assert_eq!(preview.counts, no_rows());
+        assert_eq!(svc.restore_json(&empty).unwrap(), no_rows());
+        assert_eq!(svc.current_counts().unwrap(), no_rows());
+        assert!(svc.list_people(true).unwrap().is_empty());
+        assert!(svc.list_recent_meetings(10).unwrap().is_empty());
+        assert!(svc.list_open_items().unwrap().is_empty());
+        assert!(svc.list_feeds().unwrap().is_empty());
+        assert!(svc.upcoming_events(3650).unwrap().is_empty());
+        // An emptied database searches to nothing rather than erroring on index
+        // entries that point at rows which are gone.
+        assert!(svc.search("Ada", 10).unwrap().people.is_empty());
+        assert!(svc.search("ship", 10).unwrap().items.is_empty());
+        db::fts_integrity_check(&svc.conn()).unwrap();
+    }
+
+    #[test]
+    fn a_preview_writes_nothing() {
+        let svc = seeded();
+        let before = exported(&svc);
+        let other = json!({
+            "version": 1,
+            "exported_at": "2026-11-09T10:00:00Z",
+            "people": [{"id": 7, "name": "Someone", "email": null, "team": null,
+                        "cadence": "monthly", "cadence_anchor": null, "color_seed": 12,
+                        "notes": "", "is_archived": false,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "updated_at": "2026-01-01T00:00:00Z"}],
+            "meetings": [], "action_items": [], "calendar_feeds": [], "calendar_events": []
+        })
+        .to_string();
+
+        let preview = svc.check_restore_json(&other).unwrap();
+        assert_eq!(preview.counts.people, 1);
+        assert_eq!(preview.counts.meetings, 0);
+        // Nothing was written, and the live database reports its own numbers the
+        // other way round: these two are what the confirmation shows side by side.
+        assert_eq!(svc.current_counts().unwrap().people, 2);
+        assert_eq!(svc.current_counts().unwrap().meetings, 1);
+        assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn a_dangling_reference_is_refused_before_anything_is_written() {
+        let svc = seeded();
+        let before = exported(&svc);
+        let live: Value = serde_json::from_str(&svc.export_json().unwrap()).unwrap();
+
+        let cases = [
+            ("meetings.person_id", json!(999), "meetings[0] refers to person 999"),
+            ("action_items.person_id", json!(998), "action_items[0] refers to person 998"),
+            ("action_items.source_meeting_id", json!(404), "action_items[0] refers to meeting 404"),
+            ("action_items.carried_from_id", json!(4242), "action_items[0] refers to the item it was carried from 4242"),
+            ("calendar_events.feed_id", json!(77), "calendar_events[0] refers to calendar feed 77"),
+            ("calendar_events.person_id", json!(55), "calendar_events[0] refers to person 55"),
+        ];
+        for (path, value, expected) in cases {
+            let err = svc.restore_json(&edited(&live, path, value)).unwrap_err().to_string();
+            assert!(err.contains(expected), "wanted {expected:?} in {err}");
+            assert!(err.contains("does not contain"), "{err}");
+            assert_eq!(exported(&svc), before, "{path} was written anyway");
+        }
+    }
+
+    #[test]
+    fn other_versions_are_refused() {
+        let svc = seeded();
+        let before = exported(&svc);
+        for version in [0, 2, 99] {
+            let mut doc: Value = serde_json::from_str(&svc.export_json().unwrap()).unwrap();
+            doc["version"] = json!(version);
+            let err = svc.restore_json(&doc.to_string()).unwrap_err().to_string();
+            assert!(err.contains(&format!("version {version}")), "{err}");
+            assert!(err.contains("version 1"), "{err}");
+        }
+        assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn garbage_and_mangled_rows_are_refused() {
+        let svc = seeded();
+        let before = exported(&svc);
+        let live: Value = serde_json::from_str(&svc.export_json().unwrap()).unwrap();
+
+        let cases: Vec<(String, &str)> = vec![
+            ("not json at all".into(), "not a readable TOM backup"),
+            (String::new(), "not a readable TOM backup"),
+            ("[]".into(), "not a readable TOM backup"),
+            (r#"{"version":1}"#.into(), "missing field `people`"),
+            (r#"{"version":1,"generated_by":"hand","people":[],"meetings":[],
+               "action_items":[],"calendar_feeds":[],"calendar_events":[]}"#
+                .into(),
+             "unknown field `generated_by`"),
+            (edited(&live, "people.cadence", json!("daily")), "people[0]"),
+            (edited(&live, "people.cadence", json!("daily")), "unknown cadence: daily"),
+            (edited(&live, "people.name", json!("   ")), "a person needs a name"),
+            (edited(&live, "people.created_at", json!("2026-01-01")), "invalid date/time"),
+            (edited(&live, "people.is_archived", json!("yes")), "not a readable TOM backup"),
+            (edited(&live, "action_items.status", json!("finished")), "unknown item status"),
+            (edited(&live, "action_items.carry_count", json!(-1)), "cannot be negative"),
+            (edited(&live, "meetings.duration_min", json!(-5)), "duration cannot be negative"),
+            (edited(&live, "calendar_feeds.source", json!("")), "a URL or a file path"),
+        ];
+        for (text, expected) in cases {
+            let err = svc.restore_json(&text).unwrap_err().to_string();
+            assert!(err.contains(expected), "wanted {expected:?} in {err}");
+        }
+        assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn duplicate_or_nonpositive_ids_are_refused() {
+        let svc = seeded();
+        let before = exported(&svc);
+        let two_people = |row_ids: [i64; 2]| {
+            let rows: Vec<Value> = row_ids
+                .iter()
+                .map(|id| {
+                    json!({"id": id, "name": "Ada", "email": null, "team": null,
+                           "cadence": "none", "cadence_anchor": null, "color_seed": 0,
+                           "notes": "", "is_archived": false,
+                           "created_at": "2026-01-01T00:00:00Z",
+                           "updated_at": "2026-01-01T00:00:00Z"})
+                })
+                .collect();
+            json!({"version": 1, "people": rows, "meetings": [], "action_items": [],
+                   "calendar_feeds": [], "calendar_events": []})
+            .to_string()
+        };
+        let err = svc.restore_json(&two_people([1, 1])).unwrap_err().to_string();
+        assert!(err.contains("id 1 appears twice"), "{err}");
+        let err = svc.restore_json(&two_people([1, 0])).unwrap_err().to_string();
+        assert!(err.contains("must be positive"), "{err}");
+        assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn a_duplicated_feed_or_event_uid_is_refused() {
+        let svc = seeded();
+        let before = exported(&svc);
+        let live: Value = serde_json::from_str(&svc.export_json().unwrap()).unwrap();
+
+        // Two feeds reading the same source: the database's `UNIQUE` key would
+        // refuse the second one mid-transaction.
+        let text = duplicated(&live, "calendar_feeds", &[("id", json!(2)), ("label", json!("Work again"))]);
+        let err = svc.restore_json(&text).unwrap_err().to_string();
+        assert!(err.contains("calendar_feeds[1]"), "{err}");
+        assert!(err.contains("already reads url"), "{err}");
+
+        let text = duplicated(&live, "calendar_events", &[("id", json!(2))]);
+        let err = svc.restore_json(&text).unwrap_err().to_string();
+        assert!(err.contains("calendar_events[1]"), "{err}");
+        assert!(err.contains("already holds an event with uid"), "{err}");
+
+        assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn a_self_reference_written_out_of_order_still_restores() {
+        // Put the carried clone *before* the item it was carried from: the one
+        // ordering a check-at-every-insert would refuse. Foreign keys are deferred
+        // for the restore transaction and every referenced row is in the file, so
+        // it lands — and lands back in place, since export orders by id.
+        let source = seeded();
+        let mut backup: Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        let items = backup["action_items"].as_array().unwrap().clone();
+        assert!(items.iter().any(|i| i["carried_from_id"].is_number()));
+        backup["action_items"] = Value::Array(items.into_iter().rev().collect());
+
+        let target = Service::open_in_memory().unwrap();
+        target.restore_json(&backup.to_string()).unwrap();
+        assert_eq!(exported(&target), exported(&source));
+
+        // The chain still behaves: the clone is open, its original is carried.
+        let clone = target
+            .list_open_items()
+            .unwrap()
+            .into_iter()
+            .find(|i| i.carried_from_id.is_some())
+            .expect("the carried clone came back open");
+        assert_eq!(clone.carry_count, 1);
+        assert_eq!(target.get_item(clone.carried_from_id.unwrap()).unwrap().status, ItemStatus::Carried);
+    }
+
+    #[test]
+    fn a_preview_reports_exactly_what_a_restore_writes() {
+        let source = seeded();
+        let backup = source.export_json().unwrap();
+        let expected = source.current_counts().unwrap();
+        assert_eq!(
+            expected,
+            TableCounts {
+                people: 2,
+                meetings: 1,
+                action_items: 3,
+                calendar_feeds: 1,
+                calendar_events: 1
+            }
+        );
+
+        let svc = Service::open_in_memory().unwrap();
+        junk(&svc);
+        let preview = svc.check_restore_json(&backup).unwrap();
+        assert_eq!(preview.counts, expected);
+        assert_eq!(preview.counts, svc.restore_json(&backup).unwrap());
+        assert_eq!(svc.current_counts().unwrap(), expected);
+        // The preview's stamp came from the file, so the dialog can say when the
+        // backup was taken as well as how big it is.
+        assert!(preview.exported_at.is_some());
+    }
+
+    #[test]
+    fn a_missing_stamp_is_reported_as_missing() {
+        // `exported_at` is the one field a hand-written file might leave out; the
+        // preview says so rather than inventing a date.
+        let svc = Service::open_in_memory().unwrap();
+        let bare = json!({"version": 1, "people": [], "meetings": [], "action_items": [],
+                          "calendar_feeds": [], "calendar_events": []})
+        .to_string();
+        assert_eq!(
+            svc.check_restore_json(&bare).unwrap(),
+            RestorePreview { exported_at: None, counts: no_rows() }
+        );
+        // The version the writer stamps is the version the reader demands.
+        assert!(svc.export_json().unwrap().contains(&format!("\"version\": {BACKUP_VERSION}")));
+    }
+}

@@ -1,15 +1,22 @@
 //! The service layer: owns the connection, runs the ICS ingestion pipeline,
-//! and answers cadence questions ("who is due for a 1:1?"). This is the
-//! surface the M3 flutter_rust_bridge crate will wrap; the repository modules
-//! stay thin data access, and everything user-facing passes through here.
+//! answers cadence questions ("who is due for a 1:1?"), and takes the whole
+//! database out and back in again as JSON. This is the surface the M3
+//! flutter_rust_bridge crate will wrap; the repository modules stay thin data
+//! access, and everything user-facing passes through here.
 
 pub mod ics;
+/// Not `pub mod`: a backup is read and applied only through the two service
+/// calls below, so that "validated before anything is written" cannot be bypassed
+/// by a caller that forgot to check first.
+mod restore;
 
 pub use ics::parse_ics;
+pub use restore::{BACKUP_VERSION, RestorePreview};
 pub use crate::repository::calendar::ImportReport;
 pub use crate::repository::meetings::MeetingDraft;
 pub use crate::repository::people::PersonDraft;
 pub use crate::repository::search::{ItemHit, MeetingHit, PersonHit, SearchResults};
+pub use crate::repository::TableCounts;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -25,7 +32,7 @@ use crate::domain::{
     Person,
 };
 use crate::error::Result;
-use crate::repository::{calendar, items, meetings, people, search};
+use crate::repository::{self, calendar, items, meetings, people, search};
 
 #[derive(Clone)]
 pub struct Service {
@@ -238,7 +245,7 @@ impl Service {
         Ok(entries)
     }
 
-    // Export ------------------------------------------------------------------
+    // Backup ------------------------------------------------------------------
 
     /// The whole database as one pretty-printed JSON document — the
     /// local-first escape hatch: every row in plain text, readable by a
@@ -329,7 +336,8 @@ impl Service {
             })
             .collect();
         let doc = json!({
-            "version": 1,
+            // One number governs both directions: `restore` refuses any other.
+            "version": BACKUP_VERSION,
             "exported_at": fmt_dt(Utc::now()),
             "people": people_rows,
             "meetings": meeting_rows,
@@ -338,6 +346,35 @@ impl Service {
             "calendar_events": event_rows,
         });
         Ok(serde_json::to_string_pretty(&doc)?)
+    }
+
+    /// What a JSON backup would write, without writing a byte: row counts per
+    /// table, plus the stamp the export put on it. Everything a human or a
+    /// different build could have left behind in the file — a version this build
+    /// does not know, a row referring to a row that is not in the file, an enum
+    /// spelled wrong — is reported here instead of halfway through a write. The
+    /// message is written to be shown as it is.
+    pub fn check_restore_json(&self, text: &str) -> Result<RestorePreview> {
+        Ok(restore::parse(text)?.preview())
+    }
+
+    /// Row counts of the live database: the other half of the restore
+    /// confirmation, since "this replaces every row" lands harder next to the
+    /// numbers it would replace.
+    pub fn current_counts(&self) -> Result<TableCounts> {
+        repository::counts(&self.conn())
+    }
+
+    /// Replaces the whole database with a JSON backup — people, meetings, items,
+    /// feeds and events, ids and timestamps included, so a restore is a return to
+    /// where the export was taken rather than a copy of it. The file is validated
+    /// first and everything happens in one transaction, so a bad file cannot leave
+    /// a half-restored database behind; see `restore` for why this replaces instead
+    /// of merging, and `check_restore_json` for the size of the change before
+    /// agreeing to it.
+    pub fn restore_json(&self, text: &str) -> Result<TableCounts> {
+        let backup = restore::parse(text)?;
+        restore::apply(&self.conn(), &backup)
     }
 }
 

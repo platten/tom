@@ -22,7 +22,7 @@ pub use tom_core::domain::{
 };
 pub use tom_core::service::{
     DueEntry, ImportReport, ItemHit, MeetingDraft, MeetingHit, PersonDraft, PersonHit,
-    SearchResults,
+    RestorePreview, SearchResults, TableCounts,
 };
 
 use chrono::NaiveDate;
@@ -234,12 +234,32 @@ impl Tom {
         Ok(self.inner.due_report(today)?)
     }
 
-    // Export ------------------------------------------------------------------
+    // Backup ------------------------------------------------------------------
 
     /// The whole database as one JSON string. Returning text rather than a
     /// path keeps the bridge synchronous: the UI hands the string to a native
     /// save panel, which is where the user's file-system choice belongs.
     pub fn export_json(&self) -> Result<String, anyhow::Error> {
         Ok(self.inner.export_json()?)
+    }
+
+    /// What a backup file *would* write — counts and the stamp inside it — with
+    /// nothing written anywhere. A file that is malformed, of another version,
+    /// or refers to rows it does not contain fails here, so the user is never
+    /// asked to confirm a restore that cannot happen.
+    pub fn check_restore_json(&self, text: String) -> Result<RestorePreview, anyhow::Error> {
+        Ok(self.inner.check_restore_json(&text)?)
+    }
+
+    /// What the live database holds right now: the other half of the
+    /// confirmation, i.e. the rows a restore would erase.
+    pub fn current_counts(&self) -> Result<TableCounts, anyhow::Error> {
+        Ok(self.inner.current_counts()?)
+    }
+
+    /// Replaces every row with the backup's, in one transaction — either the
+    /// database becomes what the file says, or it stays exactly as it was.
+    pub fn restore_json(&self, text: String) -> Result<TableCounts, anyhow::Error> {
+        Ok(self.inner.restore_json(&text)?)
     }
 }

@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow {
   override func awakeFromNib() {
@@ -17,8 +18,8 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
-    // One NSSavePanel does not justify a plugin dependency, so the runner owns
-    // this channel directly: Dart hands over text plus a suggested name, the
+    // Neither panel justifies a plugin dependency, so the runner owns these
+    // channels directly: Dart hands over text plus a suggested name, the
     // panel picks the path, and we write it ourselves — a user-selected URL is
     // precisely what the sandbox allows us to write to.
     let savePanelChannel = FlutterMethodChannel(
@@ -48,6 +49,36 @@ class MainFlutterWindow: NSWindow {
         } catch {
           reply(FlutterError(code: "write_failed", message: error.localizedDescription, details: nil))
         }
+      }
+    }
+
+    // The restore's counterpart: a backup starts as a file the user picks. Only
+    // the path comes back — Dart reads it, so the same code path runs under a
+    // test with a temp file and no panel at all. Restricting the content types
+    // is what keeps a stray double-click on some other JSON from becoming a
+    // database the app then refuses; a backup's `.json` passes either way.
+    let openPanelChannel = FlutterMethodChannel(
+      name: "tom/open_panel",
+      binaryMessenger: flutterViewController.engine.binaryMessenger)
+    openPanelChannel.setMethodCallHandler { call, reply in
+      guard call.method == "open" else {
+        reply(FlutterError(code: "unknown_method", message: call.method, details: nil))
+        return
+      }
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = true
+      panel.canChooseDirectories = false
+      panel.allowsMultipleSelection = false
+      panel.allowedContentTypes = [.json]
+      panel.prompt = "Restore from this file"
+      // Tagged replies again: a nil reply is also what an unimplemented channel
+      // gives back, and "cancelled" must not read as "there is no panel here".
+      panel.begin { response in
+        guard response == .OK, let url = panel.url else {
+          reply(["status": "cancelled"])
+          return
+        }
+        reply(["status": "opened", "path": url.path])
       }
     }
 

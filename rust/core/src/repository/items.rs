@@ -69,6 +69,31 @@ pub fn create(
     get(conn, conn.last_insert_rowid())
 }
 
+/// Re-inserting a backed-up item: status, `done_at`, carry chain and pin all
+/// come from the file, where `create` would have started a fresh open item.
+/// See `people::restore`.
+pub fn restore(conn: &Connection, item: &ActionItem) -> Result<()> {
+    conn.execute(
+        "INSERT INTO action_items (id, person_id, source_meeting_id, text, status, carried_from_id,
+                                   carry_count, pinned, done_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            item.id,
+            item.person_id,
+            item.source_meeting_id,
+            item.text,
+            item.status.as_str(),
+            item.carried_from_id,
+            item.carry_count,
+            i64::from(item.pinned),
+            item.done_at.map(fmt_dt),
+            fmt_dt(item.created_at),
+            fmt_dt(item.updated_at)
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn get(conn: &Connection, id: i64) -> Result<ActionItem> {
     let sql = format!("SELECT {COLS} FROM action_items WHERE id = ?1");
     fetch_all(conn, &sql, &[&id])?

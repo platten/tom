@@ -6,6 +6,7 @@ import 'package:tom/ui/export_backup.dart';
 import 'package:tom/ui/feeds_screen.dart';
 import 'package:tom/ui/person_form.dart';
 import 'package:tom/ui/person_screen.dart';
+import 'package:tom/ui/restore_backup.dart';
 import 'package:tom/ui/search_screen.dart';
 
 class TomHome extends StatefulWidget {
@@ -53,8 +54,14 @@ class _TomHomeState extends State<TomHome> {
     setState(() {
       _due = due;
       _nextEvents = nextEvents;
-      _people = [for (final p in all) if (!p.isArchived) p];
-      _archived = [for (final p in all) if (p.isArchived) p];
+      _people = [
+        for (final p in all)
+          if (!p.isArchived) p,
+      ];
+      _archived = [
+        for (final p in all)
+          if (p.isArchived) p,
+      ];
       _openCounts = {
         for (final p in all) p.id: widget.tom.openItemCount(personId: p.id),
       };
@@ -71,9 +78,8 @@ class _TomHomeState extends State<TomHome> {
   }
 
   Future<void> _openFeeds() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => FeedsScreen(tom: widget.tom)),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => FeedsScreen(tom: widget.tom)));
     // A feed synced while we were away changes who counts as scheduled.
     if (mounted) _refresh();
   }
@@ -84,9 +90,8 @@ class _TomHomeState extends State<TomHome> {
     try {
       final created = widget.tom.createPerson(draft: draft);
       _refresh();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Added ${created.name}')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Added ${created.name}')));
     } on Object catch (e) {
       showError(context, e);
     }
@@ -96,9 +101,8 @@ class _TomHomeState extends State<TomHome> {
     try {
       widget.tom.setPersonArchived(id: p.id, archived: false);
       _refresh();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Restored ${p.name}')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Restored ${p.name}')));
     } on Object catch (e) {
       showError(context, e);
     }
@@ -116,6 +120,29 @@ class _TomHomeState extends State<TomHome> {
           ),
         ),
       );
+    } on Object catch (e) {
+      showError(context, e);
+    }
+  }
+
+  /// A restore replaces the whole database, so the queue, the people and the
+  /// counts on screen are all stale afterwards — hence the refresh.
+  Future<void> _restoreFromBackup() async {
+    try {
+      final outcome = await restoreDatabaseJson(context, widget.tom);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(switch (outcome.status) {
+            RestoreStatus.restored =>
+              'Restored ${countsSummary(outcome.counts!)}',
+            RestoreStatus.cancelled => 'Restore cancelled',
+            RestoreStatus.noPanel =>
+              'There is no file panel here to pick a backup with',
+          }),
+        ),
+      );
+      if (outcome.status == RestoreStatus.restored) _refresh();
     } on Object catch (e) {
       showError(context, e);
     }
@@ -157,6 +184,14 @@ class _TomHomeState extends State<TomHome> {
             tooltip: 'Export JSON backup',
             onPressed: _export,
           ),
+          // Named apart from the archived people's `restore-<id>` buttons,
+          // which un-archive one person and write nothing else.
+          IconButton(
+            key: const Key('restore-backup'),
+            icon: const Icon(Icons.upload),
+            tooltip: 'Restore from JSON backup',
+            onPressed: _restoreFromBackup,
+          ),
           IconButton(
             key: const Key('feeds'),
             icon: const Icon(Icons.calendar_month),
@@ -168,9 +203,7 @@ class _TomHomeState extends State<TomHome> {
             icon: const Icon(Icons.search),
             tooltip: 'Search',
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => SearchScreen(tom: widget.tom),
-              ),
+              MaterialPageRoute(builder: (_) => SearchScreen(tom: widget.tom)),
             ),
           ),
         ],
@@ -243,9 +276,7 @@ class _TomHomeState extends State<TomHome> {
                 IconButton(
                   key: const Key('toggle-archived'),
                   icon: Icon(
-                    _showArchived
-                        ? Icons.expand_less
-                        : Icons.expand_more,
+                    _showArchived ? Icons.expand_less : Icons.expand_more,
                   ),
                   tooltip: _showArchived ? 'Hide archived' : 'Show archived',
                   onPressed: () =>
@@ -256,8 +287,10 @@ class _TomHomeState extends State<TomHome> {
             if (!_showArchived)
               const Padding(
                 padding: EdgeInsets.all(12),
-                child: Text('Out of the queue, but every meeting and item '
-                    'stays searchable. Open the list to restore someone.'),
+                child: Text(
+                  'Out of the queue, but every meeting and item '
+                  'stays searchable. Open the list to restore someone.',
+                ),
               ),
             for (final p in _showArchived ? _archived : const <Person>[])
               Card(
@@ -286,4 +319,3 @@ class _TomHomeState extends State<TomHome> {
     );
   }
 }
-

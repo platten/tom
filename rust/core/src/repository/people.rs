@@ -118,6 +118,32 @@ pub fn update(conn: &Connection, id: i64, draft: &PersonDraft) -> Result<Person>
     get(conn, id)
 }
 
+/// Re-inserting a backed-up row: its own id, its own colour seed, its own
+/// timestamps — everything `create` *derives* (seed from the name, `now` for
+/// both timestamps) is taken as given, because a backup carries history rather
+/// than creating it. Shape checking is `service::restore`'s job.
+pub fn restore(conn: &Connection, p: &Person) -> Result<()> {
+    conn.execute(
+        "INSERT INTO people (id, name, email, team, cadence, cadence_anchor, color_seed, notes,
+                             is_archived, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            p.id,
+            p.name,
+            p.email,
+            p.team,
+            p.cadence.as_str(),
+            p.cadence_anchor.map(fmt_date),
+            p.color_seed,
+            p.notes,
+            i64::from(p.is_archived),
+            fmt_dt(p.created_at),
+            fmt_dt(p.updated_at)
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn set_archived(conn: &Connection, id: i64, archived: bool) -> Result<()> {
     let n = conn.execute(
         "UPDATE people SET is_archived = ?1, updated_at = ?2 WHERE id = ?3",
