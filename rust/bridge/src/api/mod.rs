@@ -1,0 +1,222 @@
+//! The API surface the Flutter app consumes.
+//!
+//! `Tom` is an opaque handle around `tom_core::Service`: Dart holds a pointer
+//! and calls methods; the connection never crosses the wire. Everything is
+//! `#[frb(sync)]` on purpose — every operation is a local SQLite transaction,
+//! so blocking the platform thread costs microseconds and keeps the bridge
+//! free of async-runtime plumbing.
+//!
+//! Errors come back as Dart exceptions carrying the anyhow message.
+//!
+//! DATE CONVENTION (chrono `NaiveDate` ↔ Dart `DateTime`): a date-only value
+//! travels as UTC-midnight microseconds. Dart must *build* such values with
+//! `DateTime.utc(y, m, d)` (encoding uses raw microseconds, so a local
+//! midnight would land on the previous day in UTC+ zones); received date-only
+//! values arrive at UTC midnight and read back correctly via their
+//! `year/month/day` fields.
+
+// Wire types are re-exported so the generated glue (`use crate::api::*`) can
+// name them; codegen emits their codecs into `frb_generated.rs`.
+pub use tom_core::domain::{
+    ActionItem, Cadence, CalendarEvent, CalendarFeed, FeedSourceKind, ItemStatus, Meeting, Person,
+};
+pub use tom_core::service::{
+    DueEntry, ImportReport, ItemHit, MeetingDraft, MeetingHit, PersonDraft, PersonHit,
+    SearchResults,
+};
+
+use chrono::NaiveDate;
+use flutter_rust_bridge::frb;
+
+use tom_core::service::Service;
+
+pub mod mirrors;
+
+/// One feed's result from [`Tom::sync_feed`].
+pub struct SyncOutcome {
+    pub feed_id: i64,
+    pub report: ImportReport,
+}
+
+#[frb(init)]
+pub fn init_app() {
+    flutter_rust_bridge::setup_default_user_utils();
+}
+
+/// Handle to an open TOM database. Dispose it when done (dropping in Rust).
+#[frb(opaque)]
+pub struct Tom {
+    inner: Service,
+}
+
+#[frb(sync)]
+impl Tom {
+    /// In-memory database (tests, previews).
+    pub fn open_in_memory() -> Result<Self, anyhow::Error> {
+        Ok(Self {
+            inner: Service::open_in_memory()?,
+        })
+    }
+
+    /// File-backed database at `path` (created and migrated if missing).
+    pub fn open_file(path: String) -> Result<Self, anyhow::Error> {
+        Ok(Self {
+            inner: Service::open_file(std::path::Path::new(&path))?,
+        })
+    }
+
+    // People ----------------------------------------------------------------
+
+    pub fn create_person(&self, draft: PersonDraft) -> Result<Person, anyhow::Error> {
+        Ok(self.inner.create_person(&draft)?)
+    }
+
+    pub fn update_person(&self, id: i64, draft: PersonDraft) -> Result<Person, anyhow::Error> {
+        Ok(self.inner.update_person(id, &draft)?)
+    }
+
+    pub fn get_person(&self, id: i64) -> Result<Person, anyhow::Error> {
+        Ok(self.inner.get_person(id)?)
+    }
+
+    pub fn list_people(&self, include_archived: bool) -> Result<Vec<Person>, anyhow::Error> {
+        Ok(self.inner.list_people(include_archived)?)
+    }
+
+    /// Id of a person by exact case-insensitive name, if any.
+    pub fn find_person_by_name(&self, name: String) -> Result<Option<i64>, anyhow::Error> {
+        Ok(self.inner.find_person_by_name(&name)?)
+    }
+
+    pub fn set_person_archived(&self, id: i64, archived: bool) -> Result<(), anyhow::Error> {
+        Ok(self.inner.set_person_archived(id, archived)?)
+    }
+
+    // Meetings ----------------------------------------------------------------
+
+    pub fn create_meeting(&self, draft: MeetingDraft) -> Result<Meeting, anyhow::Error> {
+        Ok(self.inner.create_meeting(&draft)?)
+    }
+
+    pub fn get_meeting(&self, id: i64) -> Result<Meeting, anyhow::Error> {
+        Ok(self.inner.get_meeting(id)?)
+    }
+
+    pub fn update_meeting(&self, meeting: Meeting) -> Result<Meeting, anyhow::Error> {
+        Ok(self.inner.update_meeting(&meeting)?)
+    }
+
+    pub fn delete_meeting(&self, id: i64) -> Result<(), anyhow::Error> {
+        Ok(self.inner.delete_meeting(id)?)
+    }
+
+    pub fn list_meetings(
+        &self,
+        person_id: i64,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Vec<Meeting>, anyhow::Error> {
+        Ok(self.inner.list_meetings(person_id, offset, limit)?)
+    }
+
+    pub fn list_recent_meetings(&self, limit: i64) -> Result<Vec<Meeting>, anyhow::Error> {
+        Ok(self.inner.list_recent_meetings(limit)?)
+    }
+
+    pub fn last_meeting_date(&self, person_id: i64) -> Result<Option<NaiveDate>, anyhow::Error> {
+        Ok(self.inner.last_meeting_date(person_id)?)
+    }
+
+    // Action items ------------------------------------------------------------
+
+    pub fn create_item(
+        &self,
+        person_id: i64,
+        source_meeting_id: Option<i64>,
+        text: String,
+    ) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.create_item(person_id, source_meeting_id, &text)?)
+    }
+
+    pub fn get_item(&self, id: i64) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.get_item(id)?)
+    }
+
+    pub fn list_open_items(&self) -> Result<Vec<ActionItem>, anyhow::Error> {
+        Ok(self.inner.list_open_items()?)
+    }
+
+    pub fn list_open_items_for_person(
+        &self,
+        person_id: i64,
+    ) -> Result<Vec<ActionItem>, anyhow::Error> {
+        Ok(self.inner.list_open_items_for_person(person_id)?)
+    }
+
+    pub fn open_item_count(&self, person_id: i64) -> Result<i64, anyhow::Error> {
+        Ok(self.inner.open_item_count(person_id)?)
+    }
+
+    pub fn complete_item(&self, id: i64) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.complete_item(id)?)
+    }
+
+    pub fn reopen_item(&self, id: i64) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.reopen_item(id)?)
+    }
+
+    pub fn carry_item(&self, id: i64) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.carry_item(id)?)
+    }
+
+    pub fn set_item_pinned(&self, id: i64, pinned: bool) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.set_item_pinned(id, pinned)?)
+    }
+
+    pub fn edit_item_text(&self, id: i64, text: String) -> Result<ActionItem, anyhow::Error> {
+        Ok(self.inner.edit_item_text(id, &text)?)
+    }
+
+    // Calendar ----------------------------------------------------------------
+
+    /// Parse `ics_text` and upsert it under `(kind, source)`; throws if the
+    /// ICS is invalid (nothing is written in that case).
+    pub fn sync_feed(
+        &self,
+        label: String,
+        kind: FeedSourceKind,
+        source: String,
+        ics_text: String,
+        etag: Option<String>,
+    ) -> Result<SyncOutcome, anyhow::Error> {
+        let (feed_id, report) =
+            self.inner.sync_feed(&label, kind, &source, &ics_text, etag.as_deref())?;
+        Ok(SyncOutcome { feed_id, report })
+    }
+
+    pub fn get_feed(&self, id: i64) -> Result<CalendarFeed, anyhow::Error> {
+        Ok(self.inner.get_feed(id)?)
+    }
+
+    pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>, anyhow::Error> {
+        Ok(self.inner.next_event_for_person(person_id)?)
+    }
+
+    pub fn upcoming_events(&self, within_days: i64) -> Result<Vec<CalendarEvent>, anyhow::Error> {
+        Ok(self.inner.upcoming_events(within_days)?)
+    }
+
+    // Search ------------------------------------------------------------------
+
+    pub fn search(&self, query: String, limit: i64) -> Result<SearchResults, anyhow::Error> {
+        Ok(self.inner.search(&query, limit)?)
+    }
+
+    // Due report --------------------------------------------------------------
+
+    /// People due (or overdue) for a 1:1 as of `today` (a date-only value,
+    /// see module docs). Soonest first.
+    pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>, anyhow::Error> {
+        Ok(self.inner.due_report(today)?)
+    }
+}

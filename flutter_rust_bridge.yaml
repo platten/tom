@@ -1,0 +1,4 @@
+# flutter_rust_bridge_codegen generate — run from the repo root.
+rust_input: crate::api
+rust_root: rust/bridge/
+dart_output: app/lib/src/rust/

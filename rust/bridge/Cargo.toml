@@ -1,0 +1,16 @@
+[package]
+name = "tom-bridge"
+description = "flutter_rust_bridge surface over tom-core (M3)"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+tom-core = { path = "../core" }
+# Pinned to match the installed flutter_rust_bridge_codegen 2.13.0: the Rust
+# runtime, the pub.dev Dart package, and the codegen must agree on the wire.
+flutter_rust_bridge = { version = "=2.13.0", features = ["chrono"] }
+anyhow = { workspace = true }
+chrono = { workspace = true }

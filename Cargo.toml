@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
-# rust/bridge joins the workspace in M3, once FRB codegen generates frb_generated.rs.
-members = ["rust/core"]
+members = ["rust/core", "rust/bridge"]
 
 [workspace.package]
 version = "0.1.0"
