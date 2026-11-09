@@ -211,9 +211,20 @@ class TomClaim {
 /// The macOS menu bar: what only the system can provide, plus this app's own
 /// commands in the menus macOS users look in.
 ///
-/// Five menus, and no Help: a Help menu is a search field over the app's
-/// help book, and there is none (`CFBundleHelpBookName` is unset), so the menu
-/// would hold nothing to search.
+/// Installing this *replaces* the whole bar rather than adding to whatever is
+/// there. App Kit loads the runner's nib first, whose stock bar is the app menu,
+/// Edit, View, Window and an empty Help — the template has no File menu at all —
+/// and the engine then installs a bar of its own built from this list. Measured
+/// against the release bundle, with a debugger attached to the running app: the
+/// five nib items become these five, and each submenu holds item for item what is
+/// declared here — so the nib's Edit, View and Window go away along with its Help,
+/// and File takes their place. There is no Help here to bring one back: a Help
+/// menu is a search field over the app's help book, and there is none
+/// (`CFBundleHelpBookName` is unset).
+///
+/// The nib still has to exist regardless: besides that menu it carries the
+/// `MainFlutterWindow` object, wired to the app delegate's outlet, which is what
+/// `NSMainNibFile` loads.
 ///
 /// Only ever build this on macOS — [PlatformProvidedMenuItem] throws when
 /// serialized on a platform that has no such item, and `defaultTargetPlatform` is
@@ -228,8 +239,10 @@ List<PlatformMenu> tomMenus(TomCommandScope scope) => [
 ];
 
 /// About, Services, Hide, Hide Others, Show All, Quit — asked for by type rather
-/// than built here, which is the only way to get the system's own versions: the
-/// Services item becomes the real services menu, Quit answers ⌘Q.
+/// than built here, which is the only way to get the system's own versions. On a
+/// real run they arrive named and keyed by the system rather than by this file:
+/// About TOM, Services, Hide TOM ⌘H, Hide Others, Show All, Quit TOM ⌘Q — the app
+/// name in those titles is the bundle's own, written by the system.
 ///
 /// The application's own commands are *not* here: macOS keeps this menu for the
 /// application as a thing, and puts the work under File and View.
@@ -309,11 +322,21 @@ PlatformMenu _viewMenu(TomCommandScope scope) => PlatformMenu(
 /// invoke the same intents `DefaultTextEditingShortcuts` binds, so the field
 /// cannot tell the two routes apart.
 ///
-/// The five are all of it. The runner's `MainMenu.xib` ships App Kit's whole Edit
-/// menu — Find, Spelling and Grammar, Substitutions, Speech, Transformations —
-/// and every one of those acts on a responder selector, which means on whatever
-/// App Kit view has focus; in this app that is always the Flutter view, and there
-/// is no responder behind it implementing them.
+/// Those five keys are all of the Edit menu this app has to answer itself. The
+/// runner's `MainMenu.xib` does ship App Kit's whole Edit menu — Find, Spelling
+/// and Grammar, Substitutions, Speech, Transformations — and every one of those
+/// acts on a responder selector, on whatever App Kit view has focus; in this app
+/// that is always the Flutter view, with no responder behind it implementing them.
+/// Installing this list replaces that menu along with the rest of the nib's bar
+/// (see [tomMenus]), so none of it is on screen to be inert.
+///
+/// App Kit does append a tail of its own below these six: Writing Tools, AutoFill,
+/// Start Dictation… and Emoji & Symbols — measured, and the same set a stock Edit
+/// menu shows. Those reach the field through the text input context, which the
+/// engine's own text input plugin implements (`insertText:replacementRange:` and
+/// friends), rather than through the responder selectors the nib's items needed,
+/// which is why they work over a Flutter field. Not asked for here, and nothing
+/// here draws them.
 PlatformMenu _editMenu() => PlatformMenu(
   label: 'Edit',
   menus: [
@@ -365,7 +388,9 @@ const SelectionChangedCause _editCause = SelectionChangedCause.keyboard;
 /// No list of open windows below them, which is what App Kit's Window menu
 /// usually keeps: this app has one window, and it restores its own size and
 /// position across launches (`MainFlutterWindow`'s frame autosave), so there is
-/// nothing to choose from.
+/// nothing to choose from. Nothing gets appended either — a live run leaves the
+/// application's windows-menu ivar nil, so App Kit's own window list is never
+/// attached to this menu; it holds three items and a separator and no more.
 PlatformMenu _windowMenu() => const PlatformMenu(
   label: 'Window',
   menus: [

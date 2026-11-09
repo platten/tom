@@ -123,10 +123,14 @@ App Kit: it is Undo, Redo, Cut, Copy, Paste and Select All pointed at Flutter's
 own text intents, because App Kit matches a menu item's key equivalent *before*
 the key reaches the Flutter view, so the moment those items exist they are the
 ones answering ⌘X, ⌘C, ⌘V, ⌘A and ⌘Z — drawn without a handler they would take
-those keys away from the field being edited. Nothing else from the stock macOS
-Edit menu is offered (Find, Spelling, Substitutions, Speech): those act on
-responder selectors, and behind a Flutter view there is no responder implementing
-them. See `_editMenu` in `lib/commands.dart`.
+those keys away from the field being edited. Nothing else is offered (Find,
+Spelling, Substitutions, Speech): those act on responder selectors, and behind a
+Flutter view there is no responder implementing them — and they are not on screen
+to be inert anyway, because the whole nib menu bar is replaced. What does appear
+under the six is a tail App Kit adds to that menu itself — Writing Tools, AutoFill,
+Start Dictation… and Emoji & Symbols, the same set a stock Edit menu shows, and
+ones that reach the field through the text input context rather than through the
+responder chain, so they work here. See `_editMenu` in `lib/commands.dart`.
 
 Who answers is separate from what the commands are, because a menu bar is not a
 widget tree: it is one flat description handed over whenever it changes, so a
@@ -151,14 +155,28 @@ reason) instead of greying an item that would have been worth pressing a second
 later; `TomCommandScope.invoke` therefore ignores availability on purpose, since a
 key cannot be greyed and a key that silently does nothing reads as a broken key.
 
-One thing has to be looked at on a real screen rather than settled from here: the
-runner still has `NSMainNibFile = MainMenu`, so App Kit's stock menu bar is loaded
-at launch, and what the platform does with it once a `PlatformMenuBar` arrives —
-replaces it, or adds these menus to it — cannot be seen from a widget test, which
-never mounts a bar at all (`defaultTargetPlatform` is not macOS under
-`flutter test`). If a second File/Edit/View/Window shows up beside these, the
-remedy is to strip `app/macos/Runner/Base.lproj/MainMenu.xib` down to its
-application menu; the app itself would not change.
+What the bar actually holds was checked against the release bundle rather than
+assumed, because a widget test never mounts one (`defaultTargetPlatform` is not
+macOS under `flutter test`). `NSMainNibFile = MainMenu` does load a stock bar at
+launch — app menu, Edit, View, Window and an empty Help, the template having no
+File menu of its own — and the engine then puts its own bar over it: attaching a
+debugger to the running app finds five top-level items, TOM, File, Edit, View and
+Window — the same count with different contents, the nib's Help gone and File
+arrived — and each submenu holds exactly what `tomMenus` declares, separators
+included. The application menu comes back as About TOM, Services, Hide TOM ⌘H,
+Hide Others, Show All and Quit TOM ⌘Q, and the Window menu holds its three items
+and a separator and nothing more: the application's windows-menu ivar is nil, so
+App Kit's own window list is never attached to a menu the engine built. Nothing
+from the nib survives to be inert, so `Base.lproj/MainMenu.xib` stays untouched —
+and it has to stay anyway, since besides that menu it carries the
+`MainFlutterWindow` object wired to the app delegate's outlet.
+
+A debugger is how this was seen because the two easier routes are closed on this
+machine: `screencapture` is refused, and the accessibility API answers `-1719` for
+anything driving another application's menus. One thing looks worse in a dump than
+it is: the Edit menu reports two "Start Dictation…" and three "Emoji & Symbols"
+rows, and the extras are hidden alternates, which is why the menu draws the
+standard single pair.
 
 ## Dates
 
