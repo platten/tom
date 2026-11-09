@@ -62,11 +62,14 @@ void main() {
     expect(find.text('Book offsite'), findsOneWidget);
     expect(find.text('Sync'), findsOneWidget);
 
-    // Complete the first open item.
+    // Complete the first open item: only Book offsite keeps open-item
+    // action buttons, and Review deck shows up under "Recently done".
     await tester.tap(find.byIcon(Icons.check_circle_outline).first);
     await tester.pumpAndSettle();
-    expect(find.text('Review deck'), findsNothing);
+    expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
     expect(find.text('Book offsite'), findsOneWidget);
+    expect(find.text('Review deck'), findsOneWidget);
+    expect(find.text('Nothing completed yet.'), findsNothing);
 
     // Home: meeting happened today, so Alice drops off the due list.
     await tester.tap(find.byIcon(Icons.arrow_back));

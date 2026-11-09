@@ -127,6 +127,10 @@ impl Service {
         items::list_open_for_person(&self.conn(), person_id)
     }
 
+    pub fn list_done_items_for_person(&self, person_id: i64) -> Result<Vec<ActionItem>> {
+        items::list_done_for_person(&self.conn(), person_id)
+    }
+
     pub fn open_item_count(&self, person_id: i64) -> Result<i64> {
         items::open_count_for_person(&self.conn(), person_id)
     }
@@ -470,6 +474,116 @@ mod tests {
         let carried = svc.carry_item(items[0].id).unwrap();
         assert_eq!(carried.carry_count, 1);
         assert!(carried.carried_from_id.is_some());
+    }
+
+    #[test]
+    fn done_items_are_listable_and_reopenable() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        let a = svc.create_item(p.id, None, "fix bug").unwrap();
+        let b = svc.create_item(p.id, None, "write post").unwrap();
+        assert!(svc.list_done_items_for_person(p.id).unwrap().is_empty());
+
+        svc.complete_item(a.id).unwrap();
+        svc.complete_item(b.id).unwrap();
+        // Most recently completed first (ties break on id DESC).
+        let done_ids: Vec<i64> = svc
+            .list_done_items_for_person(p.id)
+            .unwrap()
+            .iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(done_ids, vec![b.id, a.id]);
+
+        // Reopening leaves the done view and re-enters the open one.
+        let reopened = svc.reopen_item(b.id).unwrap();
+        assert_eq!(reopened.status.as_str(), "open");
+        assert!(reopened.done_at.is_none());
+        assert_eq!(
+            svc.list_done_items_for_person(p.id)
+                .unwrap()
+                .iter()
+                .map(|i| i.id)
+                .collect::<Vec<_>>(),
+            vec![a.id]
+        );
+        assert!(
+            svc.list_open_items_for_person(p.id)
+                .unwrap()
+                .iter()
+                .any(|i| i.id == b.id)
+        );
+
+        // Text edits round-trip; blank text is rejected.
+        let edited = svc.edit_item_text(b.id, "write blog post").unwrap();
+        assert_eq!(edited.text, "write blog post");
+        assert!(matches!(
+            svc.edit_item_text(b.id, "   "),
+            Err(crate::TomError::Validation(_))
+        ));
+        // State guards: reopen needs done, complete needs open.
+        assert!(matches!(
+            svc.reopen_item(b.id),
+            Err(crate::TomError::Validation(_))
+        ));
+        assert!(matches!(
+            svc.complete_item(b.id).and_then(|_| svc.complete_item(b.id)),
+            Err(crate::TomError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn meeting_update_and_delete() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        let m = svc
+            .create_meeting(&MeetingDraft {
+                person_id: p.id,
+                occurred_at: Utc::now(),
+                duration_min: None,
+                channel: Some("meet".into()),
+                summary: "kickoff".into(),
+                notes_md: "notes".into(),
+                new_action_items: vec!["ship it".into()],
+            })
+            .unwrap();
+
+        let mut edited = m.clone();
+        edited.summary = "renamed".into();
+        edited.duration_min = Some(45);
+        edited.channel = None;
+        let after = svc.update_meeting(&edited).unwrap();
+        assert_eq!(after.summary, "renamed");
+        assert_eq!(after.duration_min, Some(45));
+        assert_eq!(after.channel, None);
+        assert_eq!(svc.get_meeting(m.id).unwrap().summary, "renamed");
+
+        // A blank summary cannot be written back; an unknown id is a miss,
+        // not a silent no-op.
+        let mut blank = m.clone();
+        blank.summary = "   ".into();
+        assert!(matches!(
+            svc.update_meeting(&blank),
+            Err(crate::TomError::Validation(_))
+        ));
+        let mut ghost = m.clone();
+        ghost.id = 999;
+        assert!(matches!(
+            svc.update_meeting(&ghost),
+            Err(crate::TomError::NotFound { .. })
+        ));
+
+        svc.delete_meeting(m.id).unwrap();
+        assert!(matches!(
+            svc.get_meeting(m.id),
+            Err(crate::TomError::NotFound { .. })
+        ));
+        assert!(matches!(
+            svc.delete_meeting(m.id),
+            Err(crate::TomError::NotFound { .. })
+        ));
+        // The item the meeting spawned outlives the meeting itself.
+        assert_eq!(svc.open_item_count(p.id).unwrap(), 1);
     }
 
     #[test]

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
+import 'package:tom/ui/meeting_edit_screen.dart';
 import 'package:tom/ui/record_screen.dart';
 
 class PersonScreen extends StatefulWidget {
@@ -17,6 +18,7 @@ class PersonScreen extends StatefulWidget {
 class _PersonScreenState extends State<PersonScreen> {
   late Person _person;
   List<ActionItem> _openItems = const [];
+  List<ActionItem> _doneItems = const [];
   List<Meeting> _meetings = const [];
 
   @override
@@ -29,6 +31,7 @@ class _PersonScreenState extends State<PersonScreen> {
     setState(() {
       _person = widget.tom.getPerson(id: widget.personId);
       _openItems = widget.tom.listOpenItemsForPerson(personId: widget.personId);
+      _doneItems = widget.tom.listDoneItemsForPerson(personId: widget.personId);
       _meetings = widget.tom.listMeetings(
         personId: widget.personId,
         offset: 0,
@@ -53,6 +56,36 @@ class _PersonScreenState extends State<PersonScreen> {
       ),
     );
     if (recorded == true && mounted) _load();
+  }
+
+  Future<void> _editMeeting(Meeting meeting) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => MeetingEditScreen(
+          tom: widget.tom,
+          person: _person,
+          meeting: meeting,
+        ),
+      ),
+    );
+    if (changed == true && mounted) _load();
+  }
+
+  Future<void> _editItem(ActionItem item) async {
+    // The dialog owns its TextEditingController — disposing one here would
+    // yank it out from under the still-animating exit transition.
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => _ItemEditDialog(initialText: item.text),
+    );
+    if (text == null || !mounted) return;
+    if (text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('An item needs text')),
+      );
+      return;
+    }
+    _mutate(() => widget.tom.editItemText(id: item.id, text: text));
   }
 
   @override
@@ -144,6 +177,12 @@ class _PersonScreenState extends State<PersonScreen> {
                         ),
                       ),
                     ),
+                    IconButton(
+                      key: Key('edit-item-${item.id}'),
+                      icon: const Icon(Icons.edit_outlined),
+                      tooltip: 'Edit text',
+                      onPressed: () => _editItem(item),
+                    ),
                   ],
                 ),
               ),
@@ -162,6 +201,7 @@ class _PersonScreenState extends State<PersonScreen> {
           for (final m in _meetings)
             Card(
               child: ListTile(
+                key: Key('meeting-${m.id}'),
                 leading: const Icon(Icons.handshake),
                 title: Text(m.summary),
                 subtitle: Text(
@@ -169,10 +209,85 @@ class _PersonScreenState extends State<PersonScreen> {
                       (m.durationMin == null ? '' : ' · ${m.durationMin} min') +
                       (m.channel == null ? '' : ' · ${m.channel}'),
                 ),
+                trailing: const Icon(Icons.edit_outlined),
+                onTap: () => _editMeeting(m),
+              ),
+            ),
+          const SizedBox(height: 24),
+          Text(
+            'Recently done',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          if (_doneItems.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Nothing completed yet.'),
+            ),
+          for (final item in _doneItems.take(20))
+            Card(
+              child: ListTile(
+                title: Text(
+                  item.text,
+                  style: const TextStyle(decoration: TextDecoration.lineThrough),
+                ),
+                subtitle: Text(
+                  item.doneAt == null ? 'done' : 'done ${ymdHm(item.doneAt!)}',
+                ),
+                trailing: IconButton(
+                  key: Key('reopen-${item.id}'),
+                  icon: const Icon(Icons.replay),
+                  tooltip: 'Reopen',
+                  onPressed: () =>
+                      _mutate(() => widget.tom.reopenItem(id: item.id)),
+                ),
               ),
             ),
         ],
       ),
+    );
+  }
+}
+
+class _ItemEditDialog extends StatefulWidget {
+  const _ItemEditDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_ItemEditDialog> createState() => _ItemEditDialogState();
+}
+
+class _ItemEditDialogState extends State<_ItemEditDialog> {
+  late final TextEditingController _text =
+      TextEditingController(text: widget.initialText);
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Edit item'),
+      content: TextField(
+        key: const Key('item-edit'),
+        controller: _text,
+        autofocus: true,
+        decoration: const InputDecoration(hintText: 'Who does what by when?'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const Key('item-edit-save'),
+          onPressed: () => Navigator.pop(context, _text.text.trim()),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }

@@ -153,6 +153,15 @@ impl Tom {
         Ok(self.inner.list_open_items_for_person(person_id)?)
     }
 
+    /// Completed items, most recently done first — what the UI needs to show
+    /// a reopen affordance.
+    pub fn list_done_items_for_person(
+        &self,
+        person_id: i64,
+    ) -> Result<Vec<ActionItem>, anyhow::Error> {
+        Ok(self.inner.list_done_items_for_person(person_id)?)
+    }
+
     pub fn open_item_count(&self, person_id: i64) -> Result<i64, anyhow::Error> {
         Ok(self.inner.open_item_count(person_id)?)
     }

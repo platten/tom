@@ -93,6 +93,16 @@ pub fn list_open_for_person(conn: &Connection, person_id: i64) -> Result<Vec<Act
     fetch_all(conn, &sql, &[&person_id])
 }
 
+/// Completed items, most recently done first — the view a "reopen" affordance
+/// needs; open listings deliberately hide them.
+pub fn list_done_for_person(conn: &Connection, person_id: i64) -> Result<Vec<ActionItem>> {
+    let sql = format!(
+        "SELECT {COLS} FROM action_items WHERE status = 'done' AND person_id = ?1
+         ORDER BY done_at DESC, id DESC"
+    );
+    fetch_all(conn, &sql, &[&person_id])
+}
+
 pub fn open_count_for_person(conn: &Connection, person_id: i64) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM action_items WHERE status = 'open' AND person_id = ?1",
