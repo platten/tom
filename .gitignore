@@ -19,6 +19,12 @@ app/lib/src/rust/
 coverage/
 *.lcov
 *.dmg
+dist/
+
+# Signing: tool/signing.example.env is the template; the real file holds the
+# identity name and a keychain profile name, never a secret.
+tool/signing.env
+tool/AuthKey*.p8
 
 # Misc
 .DS_Store

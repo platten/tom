@@ -79,17 +79,19 @@ only applies when running without a bundle — so the bundle is self-contained:
 (cd app && flutter build macos --release) # .app under build/macos/.../Release/
 ```
 
-Nothing to symlink and no env vars; the cargo step is incremental. The app
-and the embedded dylib are signed ad-hoc (`CODE_SIGN_IDENTITY = -`), which is
-fine for local runs; notarized distribution would need a real signing
-identity.
+Nothing to symlink and no env vars; the cargo step is incremental. Xcode signs
+the app and the embedded dylib ad-hoc (`CODE_SIGN_IDENTITY = -`), which is all
+a local run needs; what a *shipped* bundle looks like is decided afterwards by
+`tool/sign-macos.sh`, so the Xcode project never has to change when signing
+becomes real.
 
 `./tool/release-macos.sh` wraps that build and checks the result: it
 regenerates the icon first (`tool/make_icon.swift` draws the PNG plates
-straight into `AppIcon.appiconset`), then asserts every built `.app` embeds
-`libtom_bridge.dylib` and passes `codesign --verify`. `MainFlutterWindow`
-keeps a 720×560 content minimum and restores the window's size and position
-across launches (frame autosave).
+straight into `AppIcon.appiconset`), asserts every built `.app` embeds
+`libtom_bridge.dylib`, and hands each bundle to `tool/sign-macos.sh` — so a
+release build always leaves in shippable shape rather than in whatever Xcode's
+ad-hoc signature left it. `MainFlutterWindow` keeps a 720×560 content minimum
+and restores the window's size and position across launches (frame autosave).
 
 Both entitlement files keep `com.apple.security.app-sandbox` on, so the app's
 `HOME` is its container and the database lives at
@@ -101,6 +103,49 @@ in-memory databases; `openDefaultTom` from a plain shell would use
 export save panel write wherever the user chose — the sandbox allows exactly
 that URL, no more — and `com.apple.security.network.client`, without which a
 URL calendar feed could not be fetched over HTTP.
+
+## Signing & notarization
+
+`tool/sign-macos.sh` decides what a finished bundle looks like, and it has two
+modes because this machine has no Apple Developer account yet. **Without an
+identity** it re-signs nothing — an ad-hoc signature cannot carry the hardened
+runtime, because the library validation that comes with it would reject the
+ad-hoc dylib the same bundle seals — and instead proves every Mach-O in the
+bundle has a signature owner (`Contents/MacOS` by the bundle's seal,
+frameworks and top-level dylibs by their own), verifies it, and reports who
+signed what plus Gatekeeper's verdict. **With one** it re-signs every nested
+binary innermost first, switches the hardened runtime on, takes a secure
+timestamp and applies `Release.entitlements` to the bundle — the shape
+notarization inspects for — then asserts the configured `TOM_TEAM_ID` came out
+the other side.
+
+Configuration is `tool/signing.env` (gitignored; `tool/signing.example.env` is
+the template, meant to sit half-filled until an account exists). A variable set
+on the command line beats the file, and `TOM_DRY_RUN=1` prints every signing
+and network command instead of running it — how the identity path was exercised
+here, there being nothing to sign with.
+
+```sh
+./tool/sign-macos.sh status    # what is configured, what is still missing
+./tool/release-macos.sh        # build, sign or check, verify
+./tool/notarize-macos.sh       # submit, wait for Apple, staple the ticket
+./tool/distribute-macos.sh     # all of it, then dist/tom-<version>.zip
+```
+
+Once a Developer ID Application certificate is in the keychain and `xcrun
+notarytool store-credentials` has saved a profile, filling those two keys in
+`tool/signing.env` is the entire upgrade: the same commands start signing,
+notarizing and stapling. Stapling is what lets a first launch pass Gatekeeper
+with no network. Until then `distribute-macos.sh` labels its zip an ad-hoc,
+local-only artifact — `spctl --assess` answers `rejected` for such a bundle,
+which is the honest verdict — rather than handing over something that will fail
+on someone else's Mac. What is *not* verified here is the identity and
+notarization exchange itself; that needs the account. Everything around it is:
+target enumeration and innermost-first ordering, the uncovered-Mach-O check
+(fails the build rather than shipping a binary nothing signed), packaging via
+`ditto` — which keeps framework symlinks and signature metadata that Info-Zip
+would flatten — and a zip that round-trips back into a bundle passing
+`codesign --verify --strict`.
 
 One-time Xcode setup on this machine: Xcode is installed but Command Line
 Tools are the active developer directory, and the license is unsigned —
