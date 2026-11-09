@@ -5,10 +5,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tom/main.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/src/rust/frb_generated.dart';
+import 'package:tom/ui/home_screen.dart';
 
 void main() {
   setUpAll(() async {

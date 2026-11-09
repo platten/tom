@@ -13,7 +13,9 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   `rust/bridge/src/api/mirrors.rs` — when you change a wire type there,
   update its dummy there too; generated static checks turn drift into a
   compile error.
-- `app/` — Flutter app (due list, people, add-person).
+- `app/` — Flutter app: due list, people, add-person, per-person screen
+  (open items with complete/carry/pin, recent meetings) and a
+  record-a-1:1 screen that logs the meeting plus its new action items.
 
 ## Dates
 
