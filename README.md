@@ -14,8 +14,9 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   update its dummy there too; generated static checks turn drift into a
   compile error.
 - `app/` — Flutter app: due list, people, add-person, per-person screen
-  (open items with complete/carry/pin, recent meetings) and a
-  record-a-1:1 screen that logs the meeting plus its new action items.
+  (open items with complete/carry/pin, recent meetings), a record-a-1:1
+  screen that logs the meeting plus its new action items, and full-text
+  search with highlighted snippets.
 
 ## Dates
 
