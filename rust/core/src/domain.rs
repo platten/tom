@@ -1,0 +1,289 @@
+//! Domain types. Timestamps cross FFI as ISO-8601 UTC strings
+//! (`YYYY-MM-DDTHH:MM:SSZ`); dates as `YYYY-MM-DD`.
+
+use std::str::FromStr;
+
+use chrono::{DateTime, NaiveDate, Utc};
+
+use crate::error::{Result, TomError};
+
+pub const DATETIME_FMT: &str = "%Y-%m-%dT%H:%M:%SZ";
+pub const DATE_FMT: &str = "%Y-%m-%d";
+
+pub fn fmt_dt(dt: DateTime<Utc>) -> String {
+    dt.format(DATETIME_FMT).to_string()
+}
+
+pub fn fmt_date(d: NaiveDate) -> String {
+    d.format(DATE_FMT).to_string()
+}
+
+pub fn parse_dt(s: &str) -> Result<DateTime<Utc>> {
+    Ok(DateTime::parse_from_rfc3339(s)?.with_timezone(&Utc))
+}
+
+pub fn parse_date(s: &str) -> Result<NaiveDate> {
+    Ok(NaiveDate::parse_from_str(s, DATE_FMT)?)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cadence {
+    None,
+    Weekly,
+    Biweekly,
+    Monthly,
+}
+
+impl Cadence {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Cadence::None => "none",
+            Cadence::Weekly => "weekly",
+            Cadence::Biweekly => "biweekly",
+            Cadence::Monthly => "monthly",
+        }
+    }
+
+    /// Interval in days for week-based cadences; `None` for weekly-granularity
+    /// cadences (monthly handled by calendar arithmetic) and `None` cadence.
+    pub fn interval_days(self) -> Option<i64> {
+        match self {
+            Cadence::Weekly => Some(7),
+            Cadence::Biweekly => Some(14),
+            _ => None,
+        }
+    }
+}
+
+impl FromStr for Cadence {
+    type Err = TomError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "none" => Ok(Cadence::None),
+            "weekly" => Ok(Cadence::Weekly),
+            "biweekly" => Ok(Cadence::Biweekly),
+            "monthly" => Ok(Cadence::Monthly),
+            other => Err(TomError::Validation(format!("unknown cadence: {other}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemStatus {
+    Open,
+    Done,
+    Carried,
+}
+
+impl ItemStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ItemStatus::Open => "open",
+            ItemStatus::Done => "done",
+            ItemStatus::Carried => "carried",
+        }
+    }
+
+}
+
+impl FromStr for ItemStatus {
+    type Err = TomError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "open" => Ok(ItemStatus::Open),
+            "done" => Ok(ItemStatus::Done),
+            "carried" => Ok(ItemStatus::Carried),
+            other => Err(TomError::Validation(format!("unknown item status: {other}"))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedSourceKind {
+    Url,
+    File,
+}
+
+impl FeedSourceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FeedSourceKind::Url => "url",
+            FeedSourceKind::File => "file",
+        }
+    }
+
+}
+
+impl FromStr for FeedSourceKind {
+    type Err = TomError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "url" => Ok(FeedSourceKind::Url),
+            "file" => Ok(FeedSourceKind::File),
+            other => Err(TomError::Validation(format!("unknown feed source kind: {other}"))),
+        }
+    }
+}
+
+/// A deterministic 0..360 hue seed derived from a name, used by the UI to
+/// colour avatars consistently across restarts.
+pub fn color_seed_for(name: &str) -> i64 {
+    let mut acc: i64 = 0;
+    for ch in name.chars() {
+        acc = (acc * 31 + i64::from(ch as u32)) % 360;
+    }
+    acc
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub id: i64,
+    pub name: String,
+    pub email: Option<String>,
+    pub team: Option<String>,
+    pub cadence: Cadence,
+    pub cadence_anchor: Option<NaiveDate>,
+    pub color_seed: i64,
+    pub notes: String,
+    pub is_archived: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Meeting {
+    pub id: i64,
+    pub person_id: i64,
+    pub occurred_at: DateTime<Utc>,
+    pub duration_min: Option<i64>,
+    pub channel: Option<String>,
+    pub summary: String,
+    pub notes_md: String,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionItem {
+    pub id: i64,
+    pub person_id: i64,
+    pub source_meeting_id: Option<i64>,
+    pub text: String,
+    pub status: ItemStatus,
+    pub carried_from_id: Option<i64>,
+    pub carry_count: i64,
+    pub pinned: bool,
+    pub done_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarFeed {
+    pub id: i64,
+    pub label: String,
+    pub source_kind: FeedSourceKind,
+    pub source: String,
+    pub etag: Option<String>,
+    pub last_sync_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalendarEvent {
+    pub id: i64,
+    pub feed_id: i64,
+    pub uid: String,
+    pub person_id: Option<i64>,
+    pub summary: String,
+    /// All attendee identifiers (emails or plain names), lower-cased.
+    pub attendees: Vec<String>,
+    pub start_at: DateTime<Utc>,
+    pub end_at: Option<DateTime<Utc>>,
+}
+
+/// An event as produced by the ICS parser, before persistence and person matching.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedEvent {
+    pub uid: String,
+    pub summary: String,
+    pub attendees: Vec<String>,
+    pub start_at: DateTime<Utc>,
+    pub end_at: Option<DateTime<Utc>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fmt_parse_roundtrip_datetime_and_date() {
+        let now = chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 11, 9, 14, 30, 0)
+            .unwrap();
+        assert_eq!(fmt_dt(now), "2026-11-09T14:30:00Z");
+        assert_eq!(parse_dt("2026-11-09T14:30:00Z").unwrap(), now);
+
+        let d = chrono::NaiveDate::from_ymd_opt(2026, 2, 28).unwrap();
+        assert_eq!(fmt_date(d), "2026-02-28");
+        assert_eq!(parse_date("2026-02-28").unwrap(), d);
+    }
+
+    #[test]
+    fn parse_rejects_garbage() {
+        assert!(matches!(
+            parse_dt("not-a-date"),
+            Err(TomError::Time(_))
+        ));
+        assert!(matches!(
+            parse_date("28/02/2026"),
+            Err(TomError::Time(_))
+        ));
+    }
+
+    #[test]
+    fn cadence_str_roundtrip_and_interval() {
+        for c in [Cadence::None, Cadence::Weekly, Cadence::Biweekly, Cadence::Monthly] {
+            assert_eq!(Cadence::from_str(c.as_str()).unwrap(), c);
+        }
+        assert_eq!(Cadence::Weekly.interval_days(), Some(7));
+        assert_eq!(Cadence::Biweekly.interval_days(), Some(14));
+        assert_eq!(Cadence::Monthly.interval_days(), None);
+        assert_eq!(Cadence::None.interval_days(), None);
+        assert!(matches!(Cadence::from_str("daily"), Err(TomError::Validation(_))));
+    }
+
+    #[test]
+    fn status_str_roundtrip() {
+        for s in [ItemStatus::Open, ItemStatus::Done, ItemStatus::Carried] {
+            assert_eq!(ItemStatus::from_str(s.as_str()).unwrap(), s);
+        }
+        assert!(matches!(
+            ItemStatus::from_str("wip"),
+            Err(TomError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn feed_kind_str_roundtrip() {
+        for k in [FeedSourceKind::Url, FeedSourceKind::File] {
+            assert_eq!(FeedSourceKind::from_str(k.as_str()).unwrap(), k);
+        }
+        assert!(matches!(
+            FeedSourceKind::from_str("ftp"),
+            Err(TomError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn color_seed_deterministic_and_bounded() {
+        let a = color_seed_for("Alice");
+        let b = color_seed_for("Alice");
+        assert_eq!(a, b);
+        assert!((0..360).contains(&a));
+        assert_ne!(a, color_seed_for("Bob"));
+        // empty name must not panic
+        assert_eq!(color_seed_for(""), 0);
+    }
+}

@@ -1,0 +1,25 @@
+# Rust
+/target/
+**/*.rs.bk
+rust/bridge/src/frb_generated.rs
+
+# Flutter / Dart (app/)
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/**/DerivedData/
+app/macos/Pods/
+app/macos/.symlinks/
+app/windows/flutter/ephemeral/
+app/linux/flutter/ephemeral/
+app/lib/src/rust/
+
+# Coverage & artifacts
+coverage/
+*.lcov
+*.dmg
+
+# Misc
+.DS_Store
+.env

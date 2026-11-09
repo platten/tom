@@ -1,0 +1,471 @@
+//! The service layer: owns the connection, runs the ICS ingestion pipeline,
+//! and answers cadence questions ("who is due for a 1:1?"). This is the
+//! surface the M3 flutter_rust_bridge crate will wrap; the repository modules
+//! stay thin data access, and everything user-facing passes through here.
+
+pub mod ics;
+
+pub use ics::parse_ics;
+pub use crate::repository::calendar::ImportReport;
+pub use crate::repository::meetings::MeetingDraft;
+pub use crate::repository::people::PersonDraft;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use chrono::{Duration, Months, NaiveDate, Utc};
+use rusqlite::Connection;
+
+use crate::db;
+use crate::domain::{ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting, Person};
+use crate::error::Result;
+use crate::repository::{calendar, items, meetings, people};
+
+#[derive(Clone)]
+pub struct Service {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl Service {
+    /// Open (and migrate) an in-memory database; tests run through this.
+    pub fn open_in_memory() -> Result<Self> {
+        Ok(Self {
+            conn: Arc::new(Mutex::new(db::open_in_memory()?)),
+        })
+    }
+
+    /// Open (and migrate) a file-backed database at `path`.
+    pub fn open_file(path: &Path) -> Result<Self> {
+        Ok(Self {
+            conn: Arc::new(Mutex::new(db::open_file(path)?)),
+        })
+    }
+
+    /// A panic inside one call must not brick the database: SQLite rolls any
+    /// open transaction back when the guard drops, so keep serving.
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    // People ----------------------------------------------------------------
+
+    pub fn create_person(&self, draft: &PersonDraft) -> Result<Person> {
+        people::create(&self.conn(), draft)
+    }
+
+    pub fn update_person(&self, id: i64, draft: &PersonDraft) -> Result<Person> {
+        people::update(&self.conn(), id, draft)
+    }
+
+    pub fn get_person(&self, id: i64) -> Result<Person> {
+        people::get(&self.conn(), id)
+    }
+
+    pub fn list_people(&self, include_archived: bool) -> Result<Vec<Person>> {
+        people::list(&self.conn(), include_archived)
+    }
+
+    pub fn find_person_by_name(&self, name: &str) -> Result<Option<i64>> {
+        people::find_by_name(&self.conn(), name)
+    }
+
+    pub fn set_person_archived(&self, id: i64, archived: bool) -> Result<()> {
+        people::set_archived(&self.conn(), id, archived)
+    }
+
+    // Meetings ----------------------------------------------------------------
+
+    pub fn create_meeting(&self, draft: &MeetingDraft) -> Result<Meeting> {
+        meetings::create_with_items(&self.conn(), draft)
+    }
+
+    pub fn get_meeting(&self, id: i64) -> Result<Meeting> {
+        meetings::get(&self.conn(), id)
+    }
+
+    pub fn update_meeting(&self, meeting: &Meeting) -> Result<Meeting> {
+        meetings::update(&self.conn(), meeting)
+    }
+
+    pub fn delete_meeting(&self, id: i64) -> Result<()> {
+        meetings::delete(&self.conn(), id)
+    }
+
+    pub fn list_meetings(&self, person_id: i64, offset: i64, limit: i64) -> Result<Vec<Meeting>> {
+        meetings::list_for_person(&self.conn(), person_id, offset, limit)
+    }
+
+    pub fn list_recent_meetings(&self, limit: i64) -> Result<Vec<Meeting>> {
+        meetings::list_recent(&self.conn(), limit)
+    }
+
+    pub fn last_meeting_date(&self, person_id: i64) -> Result<Option<NaiveDate>> {
+        meetings::last_meeting_date(&self.conn(), person_id)
+    }
+
+    // Action items ------------------------------------------------------------
+
+    pub fn create_item(
+        &self,
+        person_id: i64,
+        source_meeting_id: Option<i64>,
+        text: &str,
+    ) -> Result<ActionItem> {
+        items::create(&self.conn(), person_id, source_meeting_id, text)
+    }
+
+    pub fn get_item(&self, id: i64) -> Result<ActionItem> {
+        items::get(&self.conn(), id)
+    }
+
+    pub fn list_open_items(&self) -> Result<Vec<ActionItem>> {
+        items::list_open_all(&self.conn())
+    }
+
+    pub fn list_open_items_for_person(&self, person_id: i64) -> Result<Vec<ActionItem>> {
+        items::list_open_for_person(&self.conn(), person_id)
+    }
+
+    pub fn open_item_count(&self, person_id: i64) -> Result<i64> {
+        items::open_count_for_person(&self.conn(), person_id)
+    }
+
+    pub fn complete_item(&self, id: i64) -> Result<ActionItem> {
+        items::complete(&self.conn(), id)
+    }
+
+    pub fn reopen_item(&self, id: i64) -> Result<ActionItem> {
+        items::reopen(&self.conn(), id)
+    }
+
+    pub fn carry_item(&self, id: i64) -> Result<ActionItem> {
+        items::carry(&self.conn(), id)
+    }
+
+    pub fn set_item_pinned(&self, id: i64, pinned: bool) -> Result<ActionItem> {
+        items::set_pinned(&self.conn(), id, pinned)
+    }
+
+    pub fn edit_item_text(&self, id: i64, text: &str) -> Result<ActionItem> {
+        items::edit_text(&self.conn(), id, text)
+    }
+
+    // Calendar ----------------------------------------------------------------
+
+    /// Parse `ics_text` and upsert it under the feed identified by
+    /// `(kind, source)`; `label` is updated on re-sync. Parsing happens
+    /// *before* any database write so a bad feed cannot half-sync. The etag
+    /// (when the caller tracks one) is stored for the next conditional fetch.
+    pub fn sync_feed(
+        &self,
+        label: &str,
+        kind: FeedSourceKind,
+        source: &str,
+        ics_text: &str,
+        etag: Option<&str>,
+    ) -> Result<(i64, ImportReport)> {
+        let events = parse_ics(ics_text)?;
+        let conn = self.conn();
+        let feed_id = calendar::upsert_feed(&conn, label, kind, source)?;
+        let report = calendar::upsert_events(&conn, feed_id, &events)?;
+        calendar::set_feed_etag(&conn, feed_id, etag)?;
+        Ok((feed_id, report))
+    }
+
+    pub fn get_feed(&self, id: i64) -> Result<CalendarFeed> {
+        calendar::get_feed(&self.conn(), id)
+    }
+
+    pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
+        calendar::next_event_for_person(&self.conn(), person_id, Utc::now())
+    }
+
+    pub fn upcoming_events(&self, within_days: i64) -> Result<Vec<CalendarEvent>> {
+        calendar::list_upcoming(&self.conn(), Utc::now(), within_days)
+    }
+
+    // Due report --------------------------------------------------------------
+
+    /// People due (or overdue) for their next 1:1 as of `today`, soonest
+    /// first. Persons with `Cadence::None` and archived persons are excluded.
+    pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>> {
+        let conn = self.conn();
+        let mut entries = Vec::new();
+        for p in people::list(&conn, false)? {
+            let last_met = meetings::last_meeting_date(&conn, p.id)?;
+            let created = p.created_at.date_naive();
+            if let Some(due_on) = next_due_date(p.cadence, p.cadence_anchor, last_met, created)
+                && due_on <= today
+            {
+                entries.push(DueEntry {
+                    person_id: p.id,
+                    name: p.name,
+                    last_met,
+                    due_on,
+                });
+            }
+        }
+        // Mirrors the NOCASE ordering the repository lists use.
+        entries.sort_by(|a, b| {
+            a.due_on
+                .cmp(&b.due_on)
+                .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(entries)
+    }
+}
+
+/// A non-archived person whose next 1:1 is due on or before the queried day.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueEntry {
+    pub person_id: i64,
+    pub name: String,
+    pub last_met: Option<NaiveDate>,
+    pub due_on: NaiveDate,
+}
+
+/// First day a meeting is due under `cadence`, or `None` for `Cadence::None`.
+/// The baseline is the later of last-meeting and the user-set anchor (an
+/// anchor in the future means "don't nag me before then"), falling back to
+/// last-meeting, then the anchor, then the person's creation day.
+pub(crate) fn next_due_date(
+    cadence: Cadence,
+    anchor: Option<NaiveDate>,
+    last_met: Option<NaiveDate>,
+    created: NaiveDate,
+) -> Option<NaiveDate> {
+    let base = match (last_met, anchor) {
+        (Some(last), Some(anchor)) => last.max(anchor),
+        (Some(last), None) => last,
+        (None, Some(anchor)) => anchor,
+        (None, None) => created,
+    };
+    match cadence {
+        Cadence::None => None,
+        Cadence::Monthly => base.checked_add_months(Months::new(1)),
+        _ => cadence
+            .interval_days()
+            .and_then(|days| base.checked_add_signed(Duration::days(days))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::Cadence;
+
+    fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
+
+    fn draft(name: &str, cadence: Cadence) -> PersonDraft {
+        PersonDraft {
+            name: name.into(),
+            email: None,
+            team: None,
+            cadence,
+            cadence_anchor: None,
+            notes: String::new(),
+        }
+    }
+
+    // --- next_due_date (pure) ---------------------------------------------
+
+    #[test]
+    fn none_cadence_is_never_due() {
+        assert_eq!(
+            next_due_date(Cadence::None, Some(date(2020, 1, 1)), None, date(2020, 1, 1)),
+            None
+        );
+    }
+
+    #[test]
+    fn never_met_falls_back_to_anchor_then_creation() {
+        assert_eq!(
+            next_due_date(Cadence::Weekly, Some(date(2026, 11, 8)), None, date(2026, 1, 1)),
+            Some(date(2026, 11, 15))
+        );
+        assert_eq!(
+            next_due_date(Cadence::Biweekly, None, None, date(2026, 11, 1)),
+            Some(date(2026, 11, 15))
+        );
+    }
+
+    #[test]
+    fn future_anchor_beats_last_meeting() {
+        // Met on the 1st, but the user said "start counting from the 8th".
+        assert_eq!(
+            next_due_date(
+                Cadence::Weekly,
+                Some(date(2026, 11, 8)),
+                Some(date(2026, 11, 1)),
+                date(2026, 1, 1)
+            ),
+            Some(date(2026, 11, 15))
+        );
+        // A past anchor does not drag the date backwards.
+        assert_eq!(
+            next_due_date(
+                Cadence::Weekly,
+                Some(date(2026, 11, 1)),
+                Some(date(2026, 11, 8)),
+                date(2026, 1, 1)
+            ),
+            Some(date(2026, 11, 15))
+        );
+    }
+
+    #[test]
+    fn monthly_adds_calendar_month_saturating() {
+        assert_eq!(
+            next_due_date(Cadence::Monthly, None, Some(date(2026, 10, 20)), date(2026, 1, 1)),
+            Some(date(2026, 11, 20))
+        );
+        // Jan 31 + 1 month saturates to Feb 28 (2026 is not a leap year).
+        assert_eq!(
+            next_due_date(Cadence::Monthly, None, Some(date(2026, 1, 31)), date(2026, 1, 1)),
+            Some(date(2026, 2, 28))
+        );
+    }
+
+    // --- Service integration ------------------------------------------------
+
+    #[test]
+    fn fresh_weekly_person_is_not_due_yet() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+        let today = Utc::now().date_naive();
+        assert!(svc.due_report(today).unwrap().is_empty());
+        // …and exactly seven days later they are.
+        assert_eq!(svc.due_report(today + Duration::days(7)).unwrap().len(), 1);
+        assert_eq!(svc.last_meeting_date(p.id).unwrap(), None);
+    }
+
+    #[test]
+    fn overdue_person_appears_with_last_met() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+        svc.create_meeting(&MeetingDraft {
+            person_id: p.id,
+            occurred_at: Utc::now() - Duration::days(10),
+            duration_min: Some(30),
+            channel: None,
+            summary: "check-in".into(),
+            notes_md: String::new(),
+            new_action_items: vec![],
+        })
+        .unwrap();
+
+        let today = Utc::now().date_naive();
+        let report = svc.due_report(today).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].person_id, p.id);
+        assert_eq!(report[0].last_met, Some(today - Duration::days(10)));
+        assert_eq!(report[0].due_on, today - Duration::days(3));
+    }
+
+    #[test]
+    fn archived_and_none_cadence_people_are_excluded() {
+        let svc = Service::open_in_memory().unwrap();
+        let archived = svc.create_person(&draft("Old", Cadence::Weekly)).unwrap();
+        svc.set_person_archived(archived.id, true).unwrap();
+        svc.create_person(&draft("Casual", Cadence::None)).unwrap();
+        let today = Utc::now().date_naive();
+        assert!(svc.due_report(today + Duration::days(30)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sync_feed_matches_attendees_and_resyncs() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::None);
+        d.email = Some(" Ada@Example.com ".into()); // validated, trimmed, kept
+        let ada = svc.create_person(&d).unwrap();
+
+        let feed = |summary: &str| {
+            [
+                "BEGIN:VCALENDAR",
+                "BEGIN:VEVENT",
+                "UID:e1@feed",
+                &format!("SUMMARY:{summary}"),
+                "DTSTART:20270601T140000Z",
+                "ATTENDEE:mailto:ada@example.com",
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ]
+            .join("\r\n")
+        };
+
+        let (feed_id, report) = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &feed("1:1 Ada"), Some("etag-1"))
+            .unwrap();
+        assert_eq!(report.inserted, 1);
+        assert_eq!(report.updated, 0);
+
+        let f = svc.get_feed(feed_id).unwrap();
+        assert_eq!(f.etag.as_deref(), Some("etag-1"));
+        assert!(f.last_sync_at.is_some());
+
+        // Attendee email matched the (trimmed, case-insensitively stored) person email.
+        let next = svc.next_event_for_person(ada.id).unwrap();
+        assert!(next.is_some());
+        let next = next.unwrap();
+        assert_eq!(next.summary, "1:1 Ada");
+        assert_eq!(next.person_id, Some(ada.id));
+
+        // Re-sync the same uid: counts as an update, and label follows the caller.
+        let (_, report2) = svc
+            .sync_feed("Work Calendar", FeedSourceKind::Url, "https://x/feed.ics", &feed("1:1 Ada — moved"), Some("etag-2"))
+            .unwrap();
+        assert_eq!((report2.inserted, report2.updated), (0, 1));
+        assert_eq!(svc.get_feed(feed_id).unwrap().label, "Work Calendar");
+        assert_eq!(
+            svc.next_event_for_person(ada.id).unwrap().unwrap().summary,
+            "1:1 Ada — moved"
+        );
+    }
+
+    #[test]
+    fn sync_feed_rejects_bad_ics_without_writing() {
+        let svc = Service::open_in_memory().unwrap();
+        let bad = ["BEGIN:VEVENT", "SUMMARY:no uid or start", "END:VEVENT"].join("\r\n");
+        let err = svc.sync_feed("X", FeedSourceKind::File, "bad.ics", &bad, None);
+        assert!(matches!(err, Err(crate::TomError::Calendar(_))));
+        // No feed row was created for the failed feed.
+        let missing = svc.get_feed(1);
+        assert!(matches!(missing, Err(crate::TomError::NotFound { .. })));
+    }
+
+    #[test]
+    fn meeting_create_pulls_new_action_items() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+        let m = svc
+            .create_meeting(&MeetingDraft {
+                person_id: p.id,
+                occurred_at: Utc::now(),
+                duration_min: None,
+                channel: Some("meet".into()),
+                summary: "first".into(),
+                notes_md: "notes".into(),
+                new_action_items: vec!["ship M2".into(), "   ".into()], // blank skipped
+            })
+            .unwrap();
+        assert_eq!(svc.open_item_count(p.id).unwrap(), 1);
+        let items = svc.list_open_items_for_person(p.id).unwrap();
+        assert_eq!(items[0].text, "ship M2");
+        assert_eq!(items[0].source_meeting_id, Some(m.id));
+
+        // Carry increments the count and links the clone.
+        let carried = svc.carry_item(items[0].id).unwrap();
+        assert_eq!(carried.carry_count, 1);
+        assert!(carried.carried_from_id.is_some());
+    }
+
+    #[test]
+    fn service_is_cloneable_and_shares_state() {
+        let svc = Service::open_in_memory().unwrap();
+        let svc2 = svc.clone();
+        svc2.create_person(&draft("Ada", Cadence::None)).unwrap();
+        assert_eq!(svc.list_people(false).unwrap().len(), 1);
+    }
+}

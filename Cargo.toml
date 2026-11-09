@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+# rust/bridge joins the workspace in M3, once FRB codegen generates frb_generated.rs.
+members = ["rust/core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["clock"] }
+chrono-tz = "0.10"
+# Pinned to match rusqlite_migration's direct dependency: both crates link
+# libsqlite3-sys (cargo `links` allows only one copy), so the versions must unify.
+rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite_migration = "2"
+thiserror = "2"
