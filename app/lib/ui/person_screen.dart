@@ -3,6 +3,7 @@ import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
 import 'package:tom/ui/meeting_edit_screen.dart';
+import 'package:tom/ui/person_form.dart';
 import 'package:tom/ui/record_screen.dart';
 
 class PersonScreen extends StatefulWidget {
@@ -73,6 +74,51 @@ class _PersonScreenState extends State<PersonScreen> {
     if (changed == true && mounted) _load();
   }
 
+  Future<void> _editPerson() async {
+    final draft = await PersonFormDialog.show(context, initial: _person);
+    if (draft == null || !mounted) return;
+    _mutate(() => widget.tom.updatePerson(id: _person.id, draft: draft));
+  }
+
+  Future<void> _archive() async {
+    final p = _person;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Archive ${p.name}?'),
+        content: const Text(
+          'They leave the due queue and the people list, but every meeting, '
+          'item and note stays — and stays searchable.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('confirm-archive'),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Archive'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    try {
+      widget.tom.setPersonArchived(id: p.id, archived: true);
+    } on Object catch (e) {
+      showError(context, e);
+      return;
+    }
+    // The screen's subject just left the list it came from; go home, where
+    // _openPerson's refresh will show the Archived section.
+    Navigator.of(context).pop();
+  }
+
+  void _unarchive() {
+    _mutate(() => widget.tom.setPersonArchived(id: _person.id, archived: false));
+  }
+
   Future<void> _editItem(ActionItem item) async {
     // The dialog owns its TextEditingController — disposing one here would
     // yank it out from under the still-animating exit transition.
@@ -103,11 +149,40 @@ class _PersonScreenState extends State<PersonScreen> {
             tooltip: 'Record meeting',
             onPressed: _recordMeeting,
           ),
+          IconButton(
+            key: const Key('edit-person'),
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: 'Edit person',
+            onPressed: _editPerson,
+          ),
+          if (!p.isArchived)
+            IconButton(
+              key: const Key('archive-person'),
+              icon: const Icon(Icons.archive_outlined),
+              tooltip: 'Archive',
+              onPressed: _archive,
+            ),
         ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (p.isArchived)
+            Card(
+              color: Colors.blueGrey.shade50,
+              child: ListTile(
+                leading: const Icon(Icons.archive),
+                title: const Text('Archived — out of the queue'),
+                subtitle: const Text(
+                  'History stays intact. Restore to put them back in the list.',
+                ),
+                trailing: TextButton(
+                  key: const Key('unarchive-person'),
+                  onPressed: _unarchive,
+                  child: const Text('Restore'),
+                ),
+              ),
+            ),
           Card(
             child: Padding(
               padding: const EdgeInsets.all(12),

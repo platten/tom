@@ -19,7 +19,11 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   the person's next matched calendar event), a record-a-1:1 screen that logs
   the meeting plus its new action items, full-text search with highlighted
   snippets, and a calendar-feeds screen that syncs pasted ICS text (re-syncs
-  update events in place by UID) and lists what is upcoming.
+  update events in place by UID) and lists what is upcoming. One person form
+  (`ui/person_form.dart`) serves both add and edit — the edit draft carries
+  the cadence anchor through, because `update_person` overwrites that column.
+  People can be archived (with confirmation) from their screen; home keeps a
+  collapsed Archived section to reopen someone from.
 
 ## Dates
 
