@@ -43,26 +43,32 @@ crate does not compile without it.
 
 ## Running the macOS app
 
-`flutter run -d macos` builds a bundle, but nothing copies the Rust dylib
-into it yet, so the default loader must find it on disk. Codegen hardcodes
-`../rust/bridge/target/release/` (relative to `app/`), ignoring that this
-workspace emits to `target/` — so either build release and symlink once:
+The Runner target has an *Embed Rust bridge* Run Script phase (last phase in
+`app/macos/Runner.xcodeproj`): it runs the bridge crate's release build,
+embeds the dylib into the bundle as `tom_bridge.framework`, and ad-hoc signs
+it. flutter_rust_bridge's default loader dlopens
+`tom_bridge.framework/tom_bridge` relative to the app, which dyld resolves
+via the bundle's `@executable_path/../Frameworks` rpath — so the bundle is
+self-contained:
 
 ```sh
-cargo build -p tom-bridge --release
-mkdir -p rust/bridge/target \
-  && ln -sfn ../../../target/release rust/bridge/target/release
-(cd app && flutter run -d macos)
+(cd app && flutter run -d macos)          # cargo runs inside the Xcode build
+(cd app && flutter build macos --release) # .app under build/macos/.../Release/
 ```
 
-or point the loader explicitly at any built directory:
+Nothing to symlink and no env vars; the cargo step is incremental. The app
+and the embedded framework are signed ad-hoc (`CODE_SIGN_IDENTITY = -`),
+which is fine for local runs; notarized distribution would need a real
+signing identity.
+
+One-time Xcode setup on this machine: Xcode is installed but Command Line
+Tools are the active developer directory, and the license is unsigned —
 
 ```sh
-(cd app && FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR=$PWD/../target/debug \
-  flutter run -d macos)
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch
 ```
 
-Follow-up (production path): add an Xcode *Run Script* phase to
-`app/macos/Runner.xcodeproj` that runs `cargo build -p tom-bridge --release`
-and copies `libtom_bridge.dylib` into the bundle's Frameworks, so packaged
-apps are self-contained.
+(or, without touching the system, prefix build commands with
+`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` — but `xcodebuild`
+still refuses to build until the license is accepted).

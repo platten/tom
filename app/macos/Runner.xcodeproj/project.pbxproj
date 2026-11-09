@@ -213,6 +213,7 @@
 				33CC10EB2044A3C60003C045 /* Resources */,
 				33CC110E2044A8840003C045 /* Bundle Framework */,
 				3399D490228B24CF009A79C7 /* ShellScript */,
+				AA100000000000000000000001 /* Embed Rust bridge */,
 			);
 			buildRules = (
 			);
@@ -338,6 +339,25 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"$FLUTTER_ROOT\"/packages/flutter_tools/bin/macos_assemble.sh && touch Flutter/ephemeral/tripwire";
+		};
+		AA100000000000000000000001 /* Embed Rust bridge */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Rust bridge";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n# Build the Rust bridge (workspace root is two levels above app/macos)\n# and embed the cdylib as tom_bridge.framework in Contents/Frameworks.\n# flutter_rust_bridge's default loader dlopens 'tom_bridge.framework/tom_bridge'\n# relative, which dyld resolves via the @executable_path/../Frameworks rpath.\nWORKSPACE=\"$SRCROOT/../..\"\nCARGO=\"$(command -v cargo || echo \"$HOME/.cargo/bin/cargo\")\"\ntest -x \"$CARGO\" || { echo \"error: cargo not found; install Rust first\"; exit 1; }\n\"$CARGO\" build --release --manifest-path \"$WORKSPACE/rust/bridge/Cargo.toml\"\nFW=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/tom_bridge.framework\"\nrm -rf \"$FW\"\nmkdir -p \"$FW/Versions/A\"\ncp \"$WORKSPACE/target/release/libtom_bridge.dylib\" \"$FW/Versions/A/tom_bridge\"\nln -sfn A \"$FW/Versions/Current\"\nln -sfn Versions/Current/tom_bridge \"$FW/tom_bridge\"\ncodesign --force --sign - \"$FW/Versions/A/tom_bridge\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
