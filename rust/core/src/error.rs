@@ -19,6 +19,9 @@ pub enum TomError {
 
     #[error("invalid calendar data: {0}")]
     Calendar(String),
+
+    #[error("serialization error: {0}")]
+    Serialization(#[from] serde_json::Error),
 }
 
 pub type Result<T> = std::result::Result<T, TomError>;

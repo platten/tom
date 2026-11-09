@@ -149,6 +149,12 @@ pub fn list_recent(conn: &Connection, limit: i64) -> Result<Vec<Meeting>> {
     fetch_all(conn, &sql, &[&limit])
 }
 
+/// Every meeting in the table — the export path wants all rows, not a page.
+pub fn list_all(conn: &Connection) -> Result<Vec<Meeting>> {
+    let sql = format!("SELECT {COLS} FROM meetings ORDER BY id ASC");
+    fetch_all(conn, &sql, &[])
+}
+
 /// Date portion (UTC) of the most recent meeting with this person.
 pub fn last_meeting_date(conn: &Connection, person_id: i64) -> Result<Option<NaiveDate>> {
     let raw: Option<String> = conn.query_row(

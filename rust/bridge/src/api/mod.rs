@@ -233,4 +233,13 @@ impl Tom {
     pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>, anyhow::Error> {
         Ok(self.inner.due_report(today)?)
     }
+
+    // Export ------------------------------------------------------------------
+
+    /// The whole database as one JSON string. Returning text rather than a
+    /// path keeps the bridge synchronous: the UI hands the string to a native
+    /// save panel, which is where the user's file-system choice belongs.
+    pub fn export_json(&self) -> Result<String, anyhow::Error> {
+        Ok(self.inner.export_json()?)
+    }
 }

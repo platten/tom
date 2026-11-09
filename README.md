@@ -23,7 +23,16 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   (`ui/person_form.dart`) serves both add and edit — the edit draft carries
   the cadence anchor through, because `update_person` overwrites that column.
   People can be archived (with confirmation) from their screen; home keeps a
-  collapsed Archived section to reopen someone from.
+  collapsed Archived section to reopen someone from. The app bar also exports
+  the whole database as one pretty-printed JSON document
+  (`Service::export_json` — archived people and done items included), handed
+  to a native save panel through a plain `MethodChannel('tom/save_panel')`
+  implemented in `MainFlutterWindow.swift` (no plugin dependency); with no
+  runner implementing that channel — `flutter test`, other platforms — the
+  file lands in the temp directory instead. Replies are tagged
+  (`saved`/`cancelled`) because a bare `nil` is indistinguishable from an
+  unimplemented channel, and "user cancelled" must not fall through to a
+  surprise file.
 
 ## Dates
 
@@ -80,7 +89,10 @@ Both entitlement files keep `com.apple.security.app-sandbox` on, so the app's
 `~/Library/Containers/com.platen.tom/Data/.tom/tom.db` (verified against a
 release run). Un-sandboxed runs (`cargo test`, `flutter test`) stay on
 in-memory databases; `openDefaultTom` from a plain shell would use
-`~/.tom/tom.db`.
+`~/.tom/tom.db`. The same files grant
+`com.apple.security.files.user-selected.read-write`, which is what lets the
+export save panel write wherever the user chose — the sandbox allows exactly
+that URL, no more.
 
 One-time Xcode setup on this machine: Xcode is installed but Command Line
 Tools are the active developer directory, and the license is unsigned —

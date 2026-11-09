@@ -17,8 +17,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use chrono::{Duration, Months, NaiveDate, Utc};
 use rusqlite::Connection;
 
+use serde_json::json;
+
 use crate::db;
-use crate::domain::{ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting, Person};
+use crate::domain::{
+    fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting,
+    Person,
+};
 use crate::error::Result;
 use crate::repository::{calendar, items, meetings, people, search};
 
@@ -231,6 +236,108 @@ impl Service {
                 .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         Ok(entries)
+    }
+
+    // Export ------------------------------------------------------------------
+
+    /// The whole database as one pretty-printed JSON document — the
+    /// local-first escape hatch: every row in plain text, readable by a
+    /// later version or another tool. Timestamps and dates reuse the wire
+    /// formats from `domain`, so the same parsers understand the file, and
+    /// archived people are included (an export that quietly drops rows is
+    /// worse than no export).
+    pub fn export_json(&self) -> Result<String> {
+        let conn = self.conn();
+        let people_rows: Vec<_> = people::list(&conn, true)?
+            .into_iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "email": p.email,
+                    "team": p.team,
+                    "cadence": p.cadence.as_str(),
+                    "cadence_anchor": p.cadence_anchor.map(fmt_date),
+                    "color_seed": p.color_seed,
+                    "notes": p.notes,
+                    "is_archived": p.is_archived,
+                    "created_at": fmt_dt(p.created_at),
+                    "updated_at": fmt_dt(p.updated_at),
+                })
+            })
+            .collect();
+        let meeting_rows: Vec<_> = meetings::list_all(&conn)?
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "id": m.id,
+                    "person_id": m.person_id,
+                    "occurred_at": fmt_dt(m.occurred_at),
+                    "duration_min": m.duration_min,
+                    "channel": m.channel,
+                    "summary": m.summary,
+                    "notes_md": m.notes_md,
+                    "created_at": fmt_dt(m.created_at),
+                    "updated_at": fmt_dt(m.updated_at),
+                })
+            })
+            .collect();
+        let item_rows: Vec<_> = items::list_all(&conn)?
+            .into_iter()
+            .map(|i| {
+                json!({
+                    "id": i.id,
+                    "person_id": i.person_id,
+                    "source_meeting_id": i.source_meeting_id,
+                    "text": i.text,
+                    "status": i.status.as_str(),
+                    "carried_from_id": i.carried_from_id,
+                    "carry_count": i.carry_count,
+                    "pinned": i.pinned,
+                    "done_at": i.done_at.map(fmt_dt),
+                    "created_at": fmt_dt(i.created_at),
+                    "updated_at": fmt_dt(i.updated_at),
+                })
+            })
+            .collect();
+        let feed_rows: Vec<_> = calendar::list_feeds(&conn)?
+            .into_iter()
+            .map(|f| {
+                json!({
+                    "id": f.id,
+                    "label": f.label,
+                    "source_kind": f.source_kind.as_str(),
+                    "source": f.source,
+                    "etag": f.etag,
+                    "last_sync_at": f.last_sync_at.map(fmt_dt),
+                })
+            })
+            .collect();
+        let event_rows: Vec<_> = calendar::list_events_all(&conn)?
+            .into_iter()
+            .map(|e| {
+                json!({
+                    "id": e.id,
+                    "feed_id": e.feed_id,
+                    "uid": e.uid,
+                    "person_id": e.person_id,
+                    "summary": e.summary,
+                    "attendees": e.attendees,
+                    "start_at": fmt_dt(e.start_at),
+                    "end_at": e.end_at.map(fmt_dt),
+                })
+            })
+            .collect();
+        let doc = json!({
+            "version": 1,
+            "exported_at": fmt_dt(Utc::now()),
+            "people": people_rows,
+            "meetings": meeting_rows,
+            "action_items": item_rows,
+            "calendar_feeds": feed_rows,
+            "calendar_events": event_rows,
+        });
+        Ok(serde_json::to_string_pretty(&doc)?)
     }
 }
 
@@ -722,5 +829,74 @@ mod tests {
             svc.search("   ", 10),
             Err(crate::TomError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn export_covers_every_table() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.email = Some("ada@example.com".into());
+        d.cadence_anchor = Some(date(2026, 11, 1));
+        let ada = svc.create_person(&d).unwrap();
+        let old = svc.create_person(&draft("Old", Cadence::None)).unwrap();
+        svc.set_person_archived(old.id, true).unwrap();
+
+        svc.create_meeting(&MeetingDraft {
+            person_id: ada.id,
+            occurred_at: Utc::now() - Duration::days(2),
+            duration_min: Some(30),
+            channel: None,
+            summary: "sync".into(),
+            notes_md: String::new(),
+            new_action_items: vec!["ship it".into(), "document it".into()],
+        })
+        .unwrap();
+        let open = svc.list_open_items_for_person(ada.id).unwrap();
+        assert_eq!(open.len(), 2);
+        svc.complete_item(open[0].id).unwrap();
+
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:e1@export",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270601T140000Z",
+            "ATTENDEE:mailto:ada@example.com",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, Some("etag-1"))
+            .unwrap();
+
+        let exported = svc.export_json().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(v["version"], 1);
+        assert!(v["exported_at"].as_str().unwrap().ends_with('Z'));
+
+        // Archived rows included — an export that quietly drops them is worse
+        // than no export. Dates/enums use the wire formats, not serde derives.
+        let people = v["people"].as_array().unwrap();
+        assert_eq!(people.len(), 2);
+        let ada_row = people.iter().find(|p| p["name"] == "Ada").unwrap();
+        assert_eq!(ada_row["email"], "ada@example.com");
+        assert_eq!(ada_row["cadence"], "weekly");
+        assert_eq!(ada_row["cadence_anchor"], "2026-11-01");
+        assert_eq!(ada_row["is_archived"], false);
+        let old_row = people.iter().find(|p| p["name"] == "Old").unwrap();
+        assert_eq!(old_row["is_archived"], true);
+
+        assert_eq!(v["meetings"].as_array().unwrap().len(), 1);
+        let items = v["action_items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        let done = items.iter().filter(|i| i["status"] == "done").count();
+        assert_eq!(done, 1, "done and open rows both export");
+        assert_eq!(items.iter().filter(|i| i["done_at"].is_string()).count(), 1);
+
+        assert_eq!(v["calendar_feeds"].as_array().unwrap().len(), 1);
+        let events = v["calendar_events"].as_array().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["attendees"][0], "ada@example.com");
+        assert_eq!(events[0]["person_id"], ada.id);
     }
 }

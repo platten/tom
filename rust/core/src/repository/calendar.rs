@@ -262,3 +262,9 @@ pub fn list_upcoming(
     );
     fetch_events(conn, &sql, &[&fmt_dt(now), &fmt_dt(end)])
 }
+
+/// Every stored event — the export path ignores the upcoming window.
+pub fn list_events_all(conn: &Connection) -> Result<Vec<CalendarEvent>> {
+    let sql = format!("SELECT {EVENT_COLS} FROM calendar_events ORDER BY id ASC");
+    fetch_events(conn, &sql, &[])
+}

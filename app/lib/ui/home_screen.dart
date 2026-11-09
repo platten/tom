@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/ui/common.dart';
+import 'package:tom/ui/export_backup.dart';
 import 'package:tom/ui/feeds_screen.dart';
 import 'package:tom/ui/person_form.dart';
 import 'package:tom/ui/person_screen.dart';
@@ -103,6 +104,23 @@ class _TomHomeState extends State<TomHome> {
     }
   }
 
+  Future<void> _export() async {
+    try {
+      final outcome = await exportDatabaseJson(widget.tom);
+      if (!mounted) return;
+      final path = outcome.path;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            path == null ? 'Export cancelled' : 'Exported to $path',
+          ),
+        ),
+      );
+    } on Object catch (e) {
+      showError(context, e);
+    }
+  }
+
   String _dueSubtitle(DueEntry entry) {
     final base = entry.lastMet == null
         ? 'Never met · due ${ymd(entry.dueOn)}'
@@ -133,6 +151,12 @@ class _TomHomeState extends State<TomHome> {
       appBar: AppBar(
         title: const Text('TOM — 1:1 tracker'),
         actions: [
+          IconButton(
+            key: const Key('export'),
+            icon: const Icon(Icons.download),
+            tooltip: 'Export JSON backup',
+            onPressed: _export,
+          ),
           IconButton(
             key: const Key('feeds'),
             icon: const Icon(Icons.calendar_month),

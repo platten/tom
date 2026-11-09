@@ -103,6 +103,13 @@ pub fn list_done_for_person(conn: &Connection, person_id: i64) -> Result<Vec<Act
     fetch_all(conn, &sql, &[&person_id])
 }
 
+/// Every item regardless of status — the export path shows done and carried
+/// rows too, unlike the open listings.
+pub fn list_all(conn: &Connection) -> Result<Vec<ActionItem>> {
+    let sql = format!("SELECT {COLS} FROM action_items ORDER BY id ASC");
+    fetch_all(conn, &sql, &[])
+}
+
 pub fn open_count_for_person(conn: &Connection, person_id: i64) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM action_items WHERE status = 'open' AND person_id = ?1",
