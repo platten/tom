@@ -19,7 +19,14 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   the person's next matched calendar event), a record-a-1:1 screen that logs
   the meeting plus its new action items, full-text search with highlighted
   snippets, and a calendar-feeds screen that syncs pasted ICS text (re-syncs
-  update events in place by UID) and lists what is upcoming. One person form
+  update events in place by UID) and lists what is upcoming. URL feeds are
+  also fetched from inside the app (`lib/feed_fetch.dart`, `package:http`) —
+  fetching lives on the Dart side because every bridge method is synchronous,
+  so a blocking request in Rust would run on the UI thread, while parsing and
+  persistence stay in `sync_feed`; a stored etag makes re-fetches conditional
+  (`If-None-Match` → `304` reported as "up to date"), and "fetch all" runs the
+  feeds sequentially and reports one line, since a snack bar per feed would
+  queue for seconds. One person form
   (`ui/person_form.dart`) serves both add and edit — the edit draft carries
   the cadence anchor through, because `update_person` overwrites that column.
   People can be archived (with confirmation) from their screen; home keeps a
@@ -92,7 +99,8 @@ in-memory databases; `openDefaultTom` from a plain shell would use
 `~/.tom/tom.db`. The same files grant
 `com.apple.security.files.user-selected.read-write`, which is what lets the
 export save panel write wherever the user chose — the sandbox allows exactly
-that URL, no more.
+that URL, no more — and `com.apple.security.network.client`, without which a
+URL calendar feed could not be fetched over HTTP.
 
 One-time Xcode setup on this machine: Xcode is installed but Command Line
 Tools are the active developer directory, and the license is unsigned —

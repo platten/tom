@@ -8,8 +8,11 @@
 	<true/>
 	<key>com.apple.security.network.server</key>
 	<true/>
-	<!-- Same as Release: the export save panel writes a user-selected URL. -->
+	<!-- Same as Release: the export save panel writes a user-selected URL,
+	     and URL feeds are fetched from inside the app. -->
 	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>
 </plist>

@@ -35,6 +35,10 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   flutter_rust_bridge: ^2.13.0
+  # Feed fetching stays on the Dart side: every bridge method is synchronous,
+  # so an HTTP round-trip through Rust would block the UI thread. Rust keeps
+  # the part that matters — parsing the ICS and persisting it.
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:
