@@ -64,6 +64,20 @@ public struct SearchView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                // The screen's own identifier, so "the detail shows search" is
+                // a thing a test can wait for and assert gone — the placeholder
+                // this view replaced carried it, and the live view must keep
+                // carrying it (the shell's swap test reads exactly this). Dart's
+                // search screen carried no screen-level key to inherit, and this
+                // screen has no heading to carry the id the way DueView's does;
+                // it rides an invisible leaf instead, the `focus-report`'s shape
+                // — not the content container, because an identifier on a
+                // container hides everything inside it from the tests'
+                // identifier lookup on this SDK (the field went unfound in all
+                // three flow tests the day one was hung there).
+                Text("search")
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.search)
                 TextField(
                     "Search people, meetings, items",
                     text: $model.searchQuery,
@@ -114,14 +128,6 @@ public struct SearchView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
-            // The screen's own identifier, so "the detail shows search" is a
-            // thing a test can wait for and assert gone — the placeholder
-            // this view replaced carried it, and the live view must keep
-            // carrying it (the shell's swap test reads exactly this). The
-            // container is the honest anchor: Dart's search screen never had
-            // a screen-level key at all, and the port keeps no heading the
-            // live screen did not show.
-            .accessibilityIdentifier(TomIdentifiers.search)
         }
         .onAppear {
             // Real focus first — Dart's autofocus, and the launch-time grant
