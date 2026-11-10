@@ -9,6 +9,10 @@ import 'package:tom/src/rust/api/mirrors.dart';
 /// a 1:1 tracker's calendar data cannot meaningfully change faster than a
 /// meeting can be booked; [startupDelay] exists so the first paint is not
 /// competing with a network round trip.
+///
+/// A null [interval] is a choice the user made — "never on its own" — and not a
+/// missing value: that is why this is a type of its own rather than a `Duration`
+/// sitting on the refresher.
 @immutable
 class FeedRefreshPolicy {
   const FeedRefreshPolicy({
@@ -16,8 +20,26 @@ class FeedRefreshPolicy {
     this.startupDelay = const Duration(seconds: 4),
   });
 
-  final Duration interval;
+  /// What a stored choice asks for: the minutes as Rust keeps them, or `null`
+  /// for the row that means never. The unit lives here and not in Rust, so the
+  /// options a screen offers are the only place a number and a duration are ever
+  /// tied together — and the round trip back is [storedMinutes].
+  ///
+  /// Not `const`, since a value the user chose is not a literal.
+  FeedRefreshPolicy.stored(int? minutes)
+    : interval = minutes == null ? null : Duration(minutes: minutes),
+      startupDelay = const Duration(seconds: 4);
+
+  /// How often to check on its own, or null for never.
+  final Duration? interval;
   final Duration startupDelay;
+
+  /// The same choice in the shape the store keeps it in, so a schedule read at
+  /// launch can be compared with one written by a dropdown.
+  int? get storedMinutes => interval?.inMinutes;
+
+  /// Whether anything will ever ask by itself.
+  bool get scheduled => interval != null;
 
   bool isDue(CalendarFeed feed, DateTime now) => isFeedDue(
     lastCheckedAt: feed.lastCheckedAt,
@@ -36,16 +58,22 @@ class FeedRefreshPolicy {
 /// Only URL feeds can be fetched; a pasted file feed has nothing to fetch from.
 bool isFetchable(CalendarFeed feed) => feed.sourceKind == FeedSourceKind.url;
 
-/// A feed is due when nothing has ever asked its source, or when the last ask is
-/// [interval] old. Reading the *check* stamp rather than the sync stamp is the
-/// whole point: a feed whose server answers 304 for a month has a sync stamp
-/// from that month and would otherwise be fetched on every pass forever, and one
-/// that answers 500 would be retried on every pass too.
+/// A feed is due when the app checks on a schedule at all, and when nothing has
+/// ever asked its source or the last ask is [interval] old. Reading the *check*
+/// stamp rather than the sync stamp is the whole point: a feed whose server
+/// answers 304 for a month has a sync stamp from that month and would otherwise
+/// be fetched on every pass forever, and one that answers 500 would be retried
+/// on every pass too.
+///
+/// A null [interval] answers "not due" rather than throwing or fetching: the
+/// chosen "never" then stops every automatic path through the one rule they all
+/// already consult, instead of needing a second flag somewhere else to agree.
 bool isFeedDue({
   required DateTime? lastCheckedAt,
   required DateTime now,
-  required Duration interval,
-}) => lastCheckedAt == null || now.difference(lastCheckedAt) >= interval;
+  required Duration? interval,
+}) => interval != null &&
+    (lastCheckedAt == null || now.difference(lastCheckedAt) >= interval);
 
 /// One feed's fetch, reported however it ended. [error] is set when the attempt
 /// did not work, so that a screen can show it in red while an unattended pass
@@ -79,7 +107,8 @@ class FeedProblem {
 }
 
 /// Fetches URL feeds: shortly after launch, once per interval, on resume, and
-/// when a screen asks.
+/// when a screen asks. A policy with no interval does only the last of those —
+/// "never" stops the schedule, not the button.
 ///
 /// It exists because nobody should have to press a button for the calendar to be
 /// current, and because the automatic and the manual path have to agree about the
@@ -95,12 +124,18 @@ class FeedRefresher extends ChangeNotifier with WidgetsBindingObserver {
   FeedRefresher({
     required this.tom,
     FeedFetcher? fetcher,
-    this.policy = const FeedRefreshPolicy(),
-  }) : _fetcher = fetcher ?? FeedFetcher();
+    FeedRefreshPolicy? policy,
+  }) : _fetcher = fetcher ?? FeedFetcher(),
+       _policy = policy ?? const FeedRefreshPolicy();
 
   final Tom tom;
-  final FeedRefreshPolicy policy;
   final FeedFetcher _fetcher;
+
+  FeedRefreshPolicy _policy;
+
+  /// The schedule in force. Read-only here on purpose: changing it has to re-arm
+  /// the timers as well, which is [setPolicy]'s job.
+  FeedRefreshPolicy get policy => _policy;
 
   Timer? _timer;
   Timer? _startup;
@@ -139,11 +174,40 @@ class FeedRefresher extends ChangeNotifier with WidgetsBindingObserver {
     if (_started) return;
     _started = true;
     WidgetsBinding.instance.addObserver(this);
+    _arm();
+  }
+
+  /// Sets the timers, if there is a schedule to keep. Split out from [start]
+  /// because [setPolicy] has to do this part again without doing the observer
+  /// part a second time.
+  void _arm() {
+    final interval = _policy.interval;
+    if (interval == null) return;
     // One pass soon after launch rather than at launch: the first frame should
     // not wait on a fetch, and a machine that woke from sleep counts as a launch
     // too. Then the interval takes over.
-    _startup = Timer(policy.startupDelay, () => unawaited(refreshPass()));
-    _timer = Timer.periodic(policy.interval, (_) => unawaited(refreshPass()));
+    _startup = Timer(_policy.startupDelay, () => unawaited(refreshPass()));
+    _timer = Timer.periodic(interval, (_) => unawaited(refreshPass()));
+  }
+
+  /// Changes the schedule while the app runs, so that choosing "never" takes
+  /// effect now rather than at the next launch.
+  ///
+  /// Cancelling first, always: re-arming on top of an old timer would leave the
+  /// previous interval ticking forever, which is the same bug as a longer choice
+  /// having no effect. The observer stays hooked — it does nothing while
+  /// unscheduled, and unhooking it would make coming back depend on whether the
+  /// app happened to be scheduled when it started.
+  void setPolicy(FeedRefreshPolicy policy) {
+    _policy = policy;
+    _timer?.cancel();
+    _timer = null;
+    _startup?.cancel();
+    _startup = null;
+    if (_started) _arm();
+    // Even unscheduled: a screen shows whether there is a schedule, and its
+    // listeners should hear about the choice either way.
+    _notify();
   }
 
   @override
@@ -151,7 +215,10 @@ class FeedRefresher extends ChangeNotifier with WidgetsBindingObserver {
     // Coming back from an hour asleep is the case the interval cannot see, since
     // no timer fires while the app is suspended. Whether anything is actually
     // stale is `isFeedDue`'s question, so resuming twice a minute fetches nothing.
-    if (state == AppLifecycleState.resumed) unawaited(refreshPass());
+    // A chosen "never" is not a schedule waking up, so it does not fetch either.
+    if (state == AppLifecycleState.resumed && _policy.scheduled) {
+      unawaited(refreshPass());
+    }
   }
 
   /// Fetches every due (or, with [force], every) URL feed, one after another,

@@ -28,11 +28,12 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   feeds sequentially and reports one line, since a snack bar per feed would
   queue for seconds — and past a feed that fails, rather than aborting there and
   leaving the rest stale. Fetching is scheduled, not only button-driven
-  (`lib/feed_refresh.dart`): a pass runs shortly after launch, then hourly, and
-  again on resume from sleep, so a machine that slept through the interval does
-  not wait another hour for it. `FeedRefresher.start()` is called from `main`
-  and never from a widget — that is what keeps every widget test off the
-  network, since a timer started inside a fake-async zone would fetch for real.
+  (`lib/feed_refresh.dart`): a pass runs shortly after launch, then once per
+  chosen interval, and again on resume from sleep, so a machine that slept
+  through the interval does not wait another whole interval for it.
+  `FeedRefresher.start()` is called from `main` and never from a widget — that
+  is what keeps every widget test off the network, since a timer started inside
+  a fake-async zone would fetch for real.
   Each feed carries two stamps: `last_sync_at`, written only when content
   actually imported, and `last_checked_at`, written after every attempt — a 200,
   a 304 and a 500 alike. Staleness reads the *check* stamp, which is the only
@@ -41,8 +42,14 @@ items, calendar feeds, full-text search. SQLite in, Flutter out.
   upgrading does not fetch every feed at once; the backup format does not carry
   it, so a restored feed re-fetches). Failures are in memory only and surface as
   a persistent card on home naming the feed — not a snack bar somebody already
-  missed — and clear themselves when a later attempt succeeds. There is no
-  on/off toggle or per-feed interval yet. One person form
+  missed — and clear themselves when a later attempt succeeds. How often that
+  happens is chosen on the feeds screen: one app-wide interval — 15 minutes to a
+  day, or never — rather than a per-feed one, since a feed checked more often
+  than the others is not a thing a 1:1 calendar needs. It lives in a `settings`
+  key/value table (migration `0003_settings.sql`) kept deliberately out of the
+  JSON backup, so restoring someone else's data leaves this machine's choice
+  alone, and switching it to never stops the ticks without disabling the fetch
+  buttons. One person form
   (`ui/person_form.dart`) serves both add and edit — the edit draft carries
   the cadence anchor through, because `update_person` overwrites that column.
   People can be archived (with confirmation) from their screen; home keeps a

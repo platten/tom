@@ -1,11 +1,12 @@
 // Drives feed syncing (paste ICS → list + upcoming events → the person's
-// "next up" line) against the debug dylib (build `cargo build -p tom-bridge`
-// first).
+// "next up" line) and the choice of how often to check them, against the debug
+// dylib (build `cargo build -p tom-bridge` first).
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tom/feed_refresh.dart';
 import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/src/rust/frb_generated.dart';
@@ -57,7 +58,20 @@ void main() {
 
     await tester.tap(find.byKey(const Key('feeds')));
     await tester.pumpAndSettle();
+    // Below the fold, like everything under the six-line ICS box.
+    await tester.dragUntilVisible(
+      find.text('Nothing synced yet.'),
+      find.byType(ListView),
+      const Offset(0, -200),
+    );
     expect(find.text('Nothing synced yet.'), findsOneWidget);
+    // And back up: a lazy ListView stops building what it has scrolled past, so
+    // the paste form has to be on screen again before it can be typed into.
+    await tester.dragUntilVisible(
+      find.byKey(const Key('feed-label')),
+      find.byType(ListView),
+      const Offset(0, 200),
+    );
 
     await tester.enterText(find.byKey(const Key('feed-label')), 'Work');
     await tester.enterText(
@@ -125,11 +139,88 @@ void main() {
     );
     expect(find.textContaining('1:1 Alice'), findsOneWidget);
 
+    // Letting go of the ICS box first, which is what tapping anywhere else does:
+    // its caret has scrolled off the top of this tall form by now, and a selection
+    // handle follows it out of the viewport and is drawn in an overlay entry above
+    // the routes — where it sits on the app bar, over Back, and takes the tap.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+
     // On Alice's screen the attendee match surfaces as "next up".
     await tester.tap(find.byIcon(Icons.arrow_back));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Alice').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('Next up: 1:1 Alice'), findsOneWidget);
+  });
+
+  testWidgets('the check interval is chosen on screen and kept in the database',
+      (tester) async {
+    final tom = Tom.openInMemory();
+    // Handed to the screen but never started: what is under test is that the
+    // dropdown writes the store and the live schedule follows it, and a started
+    // refresher would be fetching over the real network while it happened.
+    final feeds = FeedRefresher(tom: tom);
+
+    await tester.pumpWidget(MaterialApp(home: TomHome(tom: tom, feeds: feeds)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('feeds')));
+    await tester.pumpAndSettle();
+
+    // An untouched database answers the hour, and the dropdown says that hour
+    // rather than leaving the choice unmade on screen.
+    expect(tom.feedRefreshMinutes(), 60);
+    await tester.dragUntilVisible(
+      find.byKey(const Key('feed-interval')),
+      find.byType(ListView),
+      const Offset(0, -200),
+    );
+    await tester.tap(find.byKey(const Key('feed-interval')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Every 6 hours').last);
+    await tester.pumpAndSettle();
+    expect(tom.feedRefreshMinutes(), 360);
+    // The schedule running now, not the one the next launch would read.
+    expect(feeds.policy.storedMinutes, 360);
+
+    // "Never" is a value the store keeps, not a field left blank: it reads back as
+    // null, which is what makes an untouched database still mean the hour.
+    await tester.tap(find.byKey(const Key('feed-interval')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Never').last);
+    await tester.pumpAndSettle();
+    expect(tom.feedRefreshMinutes(), isNull);
+    expect(feeds.policy.scheduled, isFalse);
+    // And the control says so afterwards, since a dropdown that snapped back to
+    // "Every hour" would be telling the user their choice did not happen.
+    expect(find.text('Never'), findsWidgets);
+  });
+
+  testWidgets('a number outside the offered choices is shown, not dropped',
+      (tester) async {
+    final tom = Tom.openInMemory();
+    // A choice made from outside this dropdown: an older build's number, or an
+    // edited file. The store keeps any minute from 1 to a week, which is wider
+    // than what is offered here, so the screen has to say what is actually
+    // stored — a dropdown whose current value is missing from its items asserts.
+    tom.setFeedRefreshMinutes(minutes: 90);
+
+    await tester.pumpWidget(MaterialApp(home: TomHome(tom: tom)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('feeds')));
+    await tester.pumpAndSettle();
+    await tester.dragUntilVisible(
+      find.byKey(const Key('feed-interval')),
+      find.byType(ListView),
+      const Offset(0, -200),
+    );
+    expect(find.text('Every 90 minutes'), findsWidgets);
+
+    // And the list is still usable from there: showing the stored oddity must not
+    // cost the person the choices they can pick instead.
+    await tester.tap(find.byKey(const Key('feed-interval')));
+    await tester.pumpAndSettle();
+    expect(find.text('Every hour'), findsWidgets);
+    expect(tom.feedRefreshMinutes(), 90);
   });
 }

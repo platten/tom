@@ -9,6 +9,7 @@ use crate::error::Result;
 
 const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("migrations/0002_feed_check.sql");
+const MIGRATION_0003: &str = include_str!("migrations/0003_settings.sql");
 
 fn apply_pragmas(conn: &Connection, file_backed: bool) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -25,6 +26,7 @@ fn apply_migrations(conn: &mut Connection) -> Result<()> {
     let migrations = rusqlite_migration::Migrations::new(vec![
         rusqlite_migration::M::up(MIGRATION_0001),
         rusqlite_migration::M::up(MIGRATION_0002),
+        rusqlite_migration::M::up(MIGRATION_0003),
     ]);
     migrations.validate()?;
     // `to_latest` handles both file-backed and in-memory connections.
@@ -74,7 +76,17 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert!(count >= 12, "expected tables and triggers, got {count}");
+        assert!(count >= 13, "expected tables and triggers, got {count}");
+        // Named rather than counted, because the number above cannot tell a
+        // migration that ran from one that was left out of the list.
+        let tables: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert!(tables.iter().any(|t| t == "settings"), "{tables:?}");
         fts_integrity_check(&conn).unwrap();
     }
 

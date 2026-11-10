@@ -13,7 +13,14 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init(externalLibrary: _bundledBridge());
   final tom = openDefaultTom();
-  final feeds = FeedRefresher(tom: tom);
+  // Read before the refresher is built, rather than corrected afterwards: the
+  // schedule is what the app does from its first second, and constructing one at
+  // the default hour and then telling it otherwise would start a startup pass at
+  // a time nobody chose.
+  final feeds = FeedRefresher(
+    tom: tom,
+    policy: FeedRefreshPolicy.stored(tom.feedRefreshMinutes()),
+  );
   // One for the whole run, and never disposed: the menu bar is not a widget that
   // goes away with a screen, and a scope nobody holds would leave every item in
   // it dead.

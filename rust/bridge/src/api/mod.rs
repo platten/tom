@@ -225,6 +225,20 @@ impl Tom {
         Ok(self.inner.get_feed(id)?)
     }
 
+    /// Minutes between the app's own checks of URL feeds, or `None` for "never on
+    /// its own". A database nobody has chosen in answers the hour every earlier
+    /// build used, so reading it cannot change what an existing installation does.
+    pub fn feed_refresh_minutes(&self) -> Result<Option<i64>, anyhow::Error> {
+        Ok(self.inner.feed_refresh_minutes()?)
+    }
+
+    /// Writes that choice for this installation. Throws on an interval outside the
+    /// bounds, leaving the previous answer in place; `None` is "never", which is
+    /// stored rather than deleted, so manual refresh keeps working either way.
+    pub fn set_feed_refresh_minutes(&self, minutes: Option<i64>) -> Result<(), anyhow::Error> {
+        Ok(self.inner.set_feed_refresh_minutes(minutes)?)
+    }
+
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>, anyhow::Error> {
         Ok(self.inner.next_event_for_person(person_id)?)
     }

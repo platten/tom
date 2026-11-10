@@ -100,6 +100,35 @@ void main() {
       expect(policy.dueAmong([feed(), pasted], now).map((f) => f.label), ['Work']);
       expect(policy.dueAmong([pasted], now), isEmpty);
     });
+
+    test('the stored number and the schedule are the same choice', () {
+      // Rust keeps minutes, this keeps a Duration, and this is the one place they
+      // are tied together — so it is the place a drift between the two would show
+      // up, and the reason both directions are asserted.
+      expect(FeedRefreshPolicy.stored(60).interval, const Duration(hours: 1));
+      expect(FeedRefreshPolicy.stored(90).storedMinutes, 90);
+      expect(FeedRefreshPolicy.stored(1).storedMinutes, 1);
+      // What an untouched database answers is the hour every earlier build ran.
+      expect(const FeedRefreshPolicy().storedMinutes, 60);
+      expect(FeedRefreshPolicy.stored(null).scheduled, isFalse);
+      expect(FeedRefreshPolicy.stored(null).storedMinutes, isNull);
+      expect(FeedRefreshPolicy.stored(15).scheduled, isTrue);
+    });
+
+    test('a switched-off schedule makes nothing due', () {
+      final off = FeedRefreshPolicy.stored(null);
+      // The oldest feed there is, and one nobody has ever asked: the rule that
+      // would call both due answers "not due" when there is no interval at all.
+      expect(
+        off.isDue(
+          feed(lastCheckedAt: now.subtract(const Duration(days: 9))),
+          now,
+        ),
+        isFalse,
+      );
+      expect(off.isDue(feed(), now), isFalse);
+      expect(off.dueAmong([feed()], now), isEmpty);
+    });
   });
 
   testWidgets('the pass after launch fetches a feed nobody has asked yet',
@@ -395,6 +424,110 @@ void main() {
     feeds.didChangeAppLifecycleState(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
     expect(asks, 1);
+    feeds.dispose();
+  });
+
+  testWidgets('a switched-off schedule asks nobody, whenever it is asked to',
+      (tester) async {
+    final tom = Tom.openInMemory();
+    final start = todayUtc().add(const Duration(days: 3));
+    tom.syncFeed(
+      label: 'Work',
+      kind: FeedSourceKind.url,
+      source: 'https://x/work.ics',
+      icsText: ics('Kickoff', start),
+    );
+    var asks = 0;
+    final feeds = FeedRefresher(
+      tom: tom,
+      // The chosen "never", read out of a database as `main` would read it.
+      policy: FeedRefreshPolicy.stored(null),
+      fetcher: FeedFetcher(
+        client: MockClient((req) async {
+          asks++;
+          return http.Response(ics('Kickoff', start), 200);
+        }),
+      ),
+    );
+
+    feeds.start();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    // Long past any startup delay, several intervals' worth of ticks, and a
+    // wake-up on top of that — the three ways a scheduled app asks by itself.
+    // The feed has never been asked, so only the choice can be stopping this.
+    await tester.pump(const Duration(days: 1));
+    await tester.pumpAndSettle();
+    feeds.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(asks, 0);
+    expect(feeds.lastPassAt, isNull, reason: 'no automatic pass ran at all');
+
+    // Off is the schedule, not the ability to look: a button that stopped working
+    // would make the choice un-sayable for anyone who wanted a feed now.
+    final pressed = await feeds.refreshPass(force: true);
+    expect(pressed.single.line, 'Work: 0 inserted, 1 updated');
+    expect(asks, 1);
+    feeds.dispose();
+  });
+
+  testWidgets('a changed interval takes effect while the app runs',
+      (tester) async {
+    final tom = Tom.openInMemory();
+    final start = todayUtc().add(const Duration(days: 3));
+    tom.syncFeed(
+      label: 'Work',
+      kind: FeedSourceKind.url,
+      source: 'https://x/work.ics',
+      icsText: ics('Kickoff', start),
+    );
+    var asks = 0;
+    final feeds = FeedRefresher(
+      tom: tom,
+      policy: FeedRefreshPolicy.stored(null),
+      fetcher: FeedFetcher(
+        client: MockClient((req) async {
+          asks++;
+          return http.Response(ics('Kickoff', start), 200);
+        }),
+      ),
+    );
+
+    // Stamps the feed as asked two hours ago, which a half-minute schedule would
+    // call stale — the way a pass is made to have something to do on request.
+    void age() => tom.markFeedChecked(
+      id: tom.listFeeds().single.id,
+      at: DateTime.now().toUtc().subtract(const Duration(hours: 2)),
+    );
+
+    feeds.start();
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    expect(asks, 0);
+
+    // The choice is made with the app already running, as it is on screen.
+    age();
+    feeds.setPolicy(
+      const FeedRefreshPolicy(
+        interval: Duration(seconds: 30),
+        startupDelay: Duration.zero,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(asks, 1, reason: 'the newly armed startup pass ran');
+
+    // An interval that is running, not just a startup pass: age the stamp and one
+    // tick's worth of time asks again.
+    age();
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(asks, 2, reason: 'the interval itself is ticking');
+
+    // Back off. Cancelling matters as much as arming: if the old timers kept
+    // running, "never" would only take hold at the next launch.
+    feeds.setPolicy(FeedRefreshPolicy.stored(null));
+    age();
+    await tester.pump(const Duration(minutes: 5));
+    await tester.pumpAndSettle();
+    expect(asks, 2);
     feeds.dispose();
   });
 }

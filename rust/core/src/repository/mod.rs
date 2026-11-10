@@ -6,6 +6,7 @@ pub mod items;
 pub mod meetings;
 pub mod people;
 pub mod search;
+pub mod settings;
 
 use rusqlite::Connection;
 
@@ -14,7 +15,9 @@ use crate::error::{Result, TomError};
 /// How many rows each table holds. The same shape serves as a backup's contents
 /// (what the file would write) and as the live database's size (what a restore
 /// would erase), which is exactly why the restore confirmation can put the two
-/// side by side.
+/// side by side. Content only, and `settings` is deliberately not in it: a
+/// preference would be a number in that comparison that changes for neither
+/// side, and the two columns would stop meaning "what you would lose".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableCounts {
     pub people: i64,
@@ -29,7 +32,7 @@ fn count(conn: &Connection, table: &str) -> Result<i64> {
     Ok(conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?)
 }
 
-/// Row counts across every table, in one read.
+/// Row counts across every content table, in one read.
 pub fn counts(conn: &Connection) -> Result<TableCounts> {
     Ok(TableCounts {
         people: count(conn, "people")?,
@@ -40,10 +43,15 @@ pub fn counts(conn: &Connection) -> Result<TableCounts> {
     })
 }
 
-/// Empties every table for a restore. `DELETE`, never `DROP`: the FTS
-/// `*_ad` triggers are what keep the search index in step, and dropping a
+/// Empties every table a backup is a snapshot *of*. `DELETE`, never `DROP`: the
+/// FTS `*_ad` triggers are what keep the search index in step, and dropping a
 /// table would skip them and leave stale index entries behind. Children
 /// first, so the foreign-key pragma never has an excuse to complain.
+///
+/// `settings` is not in the list, and that is not an oversight: the file is a
+/// copy of what the user recorded, and how often this machine asks a server is
+/// nothing the user recorded, so a restore leaves the choice they made here
+/// rather than replacing it with the exporting machine's.
 pub fn clear_all(conn: &Connection) -> Result<()> {
     for table in [
         "calendar_events",

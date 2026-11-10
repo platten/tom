@@ -910,6 +910,52 @@ mod tests {
         assert!(svc.export_json().unwrap().contains(&format!("\"version\": {BACKUP_VERSION}")));
     }
 
+    #[test]
+    fn a_restore_does_not_carry_a_check_interval_across() {
+        // A preference is not in the file, so there is nothing here to copy — and
+        // that is what a restore that respects it looks like. The exporting
+        // database chose "never", this one chose six hours, and after the restore
+        // this one still says six hours rather than whatever the file's machine
+        // liked.
+        let source = seeded();
+        source.set_feed_refresh_minutes(None).unwrap();
+        let backup = source.export_json().unwrap();
+
+        let target = Service::open_in_memory().unwrap();
+        junk(&target);
+        target.set_feed_refresh_minutes(Some(360)).unwrap();
+        target.restore_json(&backup).unwrap();
+        assert_eq!(target.feed_refresh_minutes().unwrap(), Some(360));
+
+        // The state most at risk from a format that did carry it is the one worth
+        // checking twice: a deliberate "never" must not become an hour again.
+        target.set_feed_refresh_minutes(None).unwrap();
+        target.restore_json(&backup).unwrap();
+        assert_eq!(target.feed_refresh_minutes().unwrap(), None);
+    }
+
+    #[test]
+    fn an_export_carries_content_and_no_preferences() {
+        // Seven keys and no eighth. `settings` has no section, so this build still
+        // writes the document an older build can read — the only way a preference
+        // could break existing backups would be by becoming a required field.
+        let doc: Value = serde_json::from_str(&seeded().export_json().unwrap()).unwrap();
+        let mut keys: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "action_items",
+                "calendar_events",
+                "calendar_feeds",
+                "exported_at",
+                "meetings",
+                "people",
+                "version",
+            ]
+        );
+    }
+
     // --------------------------------------------------------------- snapshots
 
     /// A document without its stamp: two exports of the same rows differ only

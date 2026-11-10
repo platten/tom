@@ -10,7 +10,8 @@ import 'package:tom/ui/common.dart';
 /// updates events in place by UID — attendees whose email matches a person
 /// link the event to them. URL feeds are also fetched from their source on the
 /// app's own schedule (conditionally, while the server keeps offering the same
-/// etag); the buttons here are the manual version of the same attempt.
+/// etag); the buttons here are the manual version of the same attempt, and they
+/// still work when that schedule is switched off here.
 class FeedsScreen extends StatefulWidget {
   const FeedsScreen({super.key, required this.tom, this.feeds});
 
@@ -38,6 +39,25 @@ class _FeedsScreenState extends State<FeedsScreen> {
 
   List<CalendarFeed> _feeds = const [];
   List<CalendarEvent> _events = const [];
+
+  /// How often the app checks URL feeds by itself, in minutes, or null for the
+  /// choice "never". Read from the store on every load rather than kept only in
+  /// this screen's memory, so that a second screen — or the next launch — cannot
+  /// show a different answer than the one the schedule is running on.
+  int? _minutes;
+
+  /// The choices on offer. A handful rather than a number field, because each one
+  /// is a different assumption about how fast a meeting can get booked, and a
+  /// typed "7" would be an assumption nobody meant to make. The bounds the store
+  /// enforces are wider than this list on purpose: what a person may pick and what
+  /// the app is able to keep are two different questions.
+  static const _intervals = <(int?, String)>[
+    (null, 'Never'),
+    (15, 'Every 15 minutes'),
+    (60, 'Every hour'),
+    (360, 'Every 6 hours'),
+    (1440, 'Every day'),
+  ];
 
   /// Owned rather than borrowed from the label field — see the same note in
   /// `SearchScreen`.
@@ -105,10 +125,49 @@ class _FeedsScreenState extends State<FeedsScreen> {
 
   void _load() {
     if (!mounted) return;
+    final minutes = widget.tom.feedRefreshMinutes();
     setState(() {
       _feeds = widget.tom.listFeeds();
       _events = widget.tom.upcomingEvents(withinDays: _upcomingDays);
+      _minutes = minutes;
     });
+  }
+
+  /// Writes the choice, and only then shows it. The order is the point: a
+  /// dropdown that moved to something the store refused would be a promise this
+  /// app does not keep, and the next launch would quietly put it back.
+  void _chooseMinutes(int? minutes) {
+    try {
+      widget.tom.setFeedRefreshMinutes(minutes: minutes);
+    } on Object catch (e) {
+      showError(context, e);
+      return;
+    }
+    setState(() => _minutes = minutes);
+    // The schedule running right now changes with it, so that choosing "never"
+    // stops tonight's ticks and choosing an hour does not wait for a relaunch.
+    _refresh.setPolicy(FeedRefreshPolicy.stored(minutes));
+  }
+
+  /// The offered choices, plus whatever number the store is holding that is not
+  /// one of them: a dropdown whose current value is missing from its items asserts
+  /// rather than showing it, and the store keeps a number a hand-edited file put
+  /// there instead of throwing it away.
+  List<DropdownMenuItem<int?>> get _intervalItems {
+    final items = [
+      for (final (minutes, label) in _intervals)
+        DropdownMenuItem<int?>(value: minutes, child: Text(label)),
+    ];
+    if (!_intervals.any((choice) => choice.$1 == _minutes)) {
+      items.insert(
+        0,
+        DropdownMenuItem<int?>(
+          value: _minutes,
+          child: Text('Every $_minutes minutes'),
+        ),
+      );
+    }
+    return items;
   }
 
   void _sync() {
@@ -248,6 +307,21 @@ class _FeedsScreenState extends State<FeedsScreen> {
             icon: const Icon(Icons.sync),
             label: const Text('Sync feed'),
             onPressed: _sync,
+          ),
+          const SizedBox(height: 24),
+          // The app's own schedule, above the feeds it applies to. One interval
+          // for all of them, because a feed that is checked more often than the
+          // others is not a thing a 1:1 calendar needs, and because a per-feed
+          // choice would be five settings to find.
+          DropdownButtonFormField<int?>(
+            key: const Key('feed-interval'),
+            initialValue: _minutes,
+            decoration: const InputDecoration(
+              labelText: 'Check URL feeds',
+              helperText: 'How often TOM fetches on its own',
+            ),
+            items: _intervalItems,
+            onChanged: _chooseMinutes,
           ),
           const SizedBox(height: 24),
           Text('Feeds', style: Theme.of(context).textTheme.titleLarge),

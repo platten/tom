@@ -33,7 +33,7 @@ use crate::domain::{
     Person,
 };
 use crate::error::{Result, TomError};
-use crate::repository::{self, calendar, items, meetings, people, search};
+use crate::repository::{self, calendar, items, meetings, people, search, settings};
 
 /// What a restore did: the rows it wrote, and where the copy of what it replaced
 /// went. `None` for an in-memory database, which has no directory to keep one in
@@ -232,6 +232,32 @@ impl Service {
     /// for one.
     pub fn mark_feed_checked(&self, id: i64, at: DateTime<Utc>) -> Result<()> {
         calendar::mark_feed_checked(&self.conn(), id, at)
+    }
+
+    /// Minutes between the app's own checks of URL feeds, or `None` for "never" —
+    /// the answer the user chose on the feeds screen, which is the only place it
+    /// is written. A database nobody has chosen in answers
+    /// [`DEFAULT_REFRESH_MINUTES`](settings::DEFAULT_REFRESH_MINUTES), so
+    /// upgrading does not change when a feed gets asked.
+    ///
+    /// What the app *does* with the answer is Dart's: this stores the choice, and
+    /// a running schedule follows a new one only once the screen has told it.
+    /// Keeping the two apart is what lets the buttons and `⌘R` keep working while
+    /// the answer is `None` — off means "not on a timer", never "not fetchable".
+    pub fn feed_refresh_minutes(&self) -> Result<Option<i64>> {
+        settings::refresh_minutes(&self.conn())
+    }
+
+    /// Writes that choice; `None` is the "never" row rather than a deletion, so
+    /// that only a database nobody has chosen in reads as unchosen. Refuses a
+    /// number too small to be a schedule or too long to be a refresh.
+    ///
+    /// Deliberately not part of a JSON backup, and a restore leaves it alone: how
+    /// often this machine asks a server is not content the file is a snapshot of,
+    /// and a restore that reset it would turn a chosen "never" back into an hour
+    /// without saying so (see `0003_settings.sql`).
+    pub fn set_feed_refresh_minutes(&self, minutes: Option<i64>) -> Result<()> {
+        settings::set_refresh_minutes(&self.conn(), minutes)
     }
 
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
