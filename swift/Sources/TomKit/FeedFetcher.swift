@@ -42,6 +42,24 @@ public protocol FeedFetching: Sendable {
     func fetch(url: String, etag: String?) async throws -> FeedFetch
 }
 
+/// Redirects `url`'s *origin* to `base` — scheme, host and port from the base,
+/// path and query untouched — so a debug launch can point every stored feed at a
+/// loopback server without rewriting the feeds themselves. A nil (or unusable)
+/// base changes nothing: this is the identity, not a validation.
+func rewrite(_ url: URL, base: String?) -> URL {
+    guard let base, let destination = URL(string: base), destination.host != nil,
+          var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else {
+        return url
+    }
+    // Going through `URLComponents(url:)` instead of rebuilding keeps the
+    // path+query exactly as stored — percent-encoding included.
+    components.scheme = destination.scheme
+    components.host = destination.host
+    components.port = destination.port
+    return components.url ?? url
+}
+
 /// GETs one feed URL and says what came back.
 public struct FeedFetcher: FeedFetching {
     private let client: any FeedHTTPClient
@@ -55,9 +73,17 @@ public struct FeedFetcher: FeedFetching {
         // Dart let `Uri.parse` and the http client reject a source that cannot
         // be requested; here the two failure shapes (an unparseable string, and
         // a URL no transport speaks) get one honest sentence up front.
-        guard let destination = URL(string: url), destination.scheme == "http" || destination.scheme == "https" else {
+        guard let validated = URL(string: url), validated.scheme == "http" || validated.scheme == "https" else {
             throw TomError(message: "feed \(url) is not a valid URL")
         }
+        // A debug launch under a UI test redirects the validated origin to its
+        // loopback server before anything is requested; with no hook set the
+        // origin survives untouched (production builds have no hook at all).
+        #if DEBUG
+        let destination = rewrite(validated, base: TestHooks.feedBase)
+        #else
+        let destination = validated
+        #endif
         var request = URLRequest(url: destination)
         request.httpMethod = "GET"
         if let etag {

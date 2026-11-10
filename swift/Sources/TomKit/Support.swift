@@ -14,14 +14,36 @@ import Foundation
 /// outside it at the plain home directory, where the Flutter app's database
 /// already sits. Deliberately without a test of its own: it would create files
 /// under the real `~/.tom`, which no test is allowed to touch; the opening
-/// itself (`Bridge.open`) is tested through in-memory handles.
+/// itself (`Bridge.open`) is tested through in-memory handles. The `home:` seam
+/// below exists precisely so tests *can* be file-backed without touching the
+/// real home — and `TestHooks.dbDirectory` lets a launched app (a XCUITest's
+/// TOM) be file-backed in scratch space without any test mutating `HOME`.
 public func openDefaultTom(bridge: Bridge) throws -> TomService {
-    guard let home = ProcessInfo.processInfo.environment["HOME"]
+    let home = ProcessInfo.processInfo.environment["HOME"]
         ?? ProcessInfo.processInfo.environment["USERPROFILE"]
-    else {
+    return try openDefaultTom(bridge: bridge, home: home)
+}
+
+/// The seam underneath: the directory rule made explicit, so a test hands in a
+/// temp home (or none, for the in-memory case) instead of mutating the
+/// environment. The debug hook directory outranks `home` when it is set.
+public func openDefaultTom(bridge: Bridge, home: String?) throws -> TomService {
+    #if DEBUG
+    if let hook = TestHooks.dbDirectory {
+        return try openTom(bridge: bridge, directory: URL(fileURLWithPath: hook, isDirectory: true))
+    }
+    #endif
+    guard let home else {
         return try TomService(bridge: bridge, handle: bridge.open(path: nil))
     }
-    let directory = URL(fileURLWithPath: home).appendingPathComponent(".tom", isDirectory: true)
+    return try openTom(
+        bridge: bridge,
+        directory: URL(fileURLWithPath: home).appendingPathComponent(".tom", isDirectory: true)
+    )
+}
+
+/// Creates the directory if needed and opens `tom.db` inside it.
+private func openTom(bridge: Bridge, directory: URL) throws -> TomService {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let database = directory.appendingPathComponent("tom.db").path
     return try TomService(bridge: bridge, handle: bridge.open(path: database))

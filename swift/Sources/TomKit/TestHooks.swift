@@ -1,0 +1,26 @@
+import Foundation
+
+#if DEBUG
+// Debug-only environment seams that let a UI test aim TOM at scratch space: a
+// temp database directory and a loopback feed origin. Every XCUITest launches
+// the app with these set, so nothing it drives can reach the real `~/.tom` or
+// the real internet. They exist only in debug builds — release TOM never reads
+// them (`#if DEBUG` around the enum is what makes an accidental dependency a
+// compile error there, not a silent hook).
+public enum TestHooks {
+    /// Directory to hold `tom.db` instead of `<home>/.tom`; created when the
+    /// database opens if it is not there yet.
+    public static var dbDirectory: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_DB_DIR"]
+    }
+
+    /// Origin (`http://127.0.0.1:PORT`) every feed URL's origin is swapped to
+    /// before a request, path and query intact.
+    public static var feedBase: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_FEED_BASE"]
+    }
+
+    /// Whether this process was launched as a test at all.
+    public static var enabled: Bool { dbDirectory != nil || feedBase != nil }
+}
+#endif
