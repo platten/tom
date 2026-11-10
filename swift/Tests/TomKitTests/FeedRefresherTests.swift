@@ -76,6 +76,7 @@ actor FakeFetcher: FeedFetching {
 
     func requestCount() -> Int { requests.count }
     func sentEtags() -> [String?] { requests.map(\.etag) }
+    func sentURLs() -> [String] { requests.map(\.url) }
 
     /// Polls until at least `count` requests have arrived — the way the overlap
     /// test learns a fetch is genuinely in flight (each `await` hops back to the
@@ -91,11 +92,81 @@ actor FakeFetcher: FeedFetching {
     }
 }
 
+/// A schedule the test drives by hand: every `schedule` is recorded, `fire`
+/// runs a live action, `cancel` retires one for good — and nothing here waits
+/// on a real clock. Born in this test file; Task 6 promotes it to
+/// `TestSupport.swift` once `AppModel` schedules through the same seam.
+/// `@unchecked Sendable` records the lock discipline: every field read or
+/// write happens under `lock`.
+final class FakeScheduler: FeedScheduling, @unchecked Sendable {
+    private struct Entry {
+        let interval: TimeInterval
+        let repeats: Bool
+        let action: @Sendable () -> Void
+        var live = true
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func schedule(
+        interval: TimeInterval,
+        repeats: Bool,
+        action: @escaping @Sendable () -> Void
+    ) -> any FeedScheduleCancellation {
+        lock.lock()
+        let index = entries.count
+        entries.append(Entry(interval: interval, repeats: repeats, action: action))
+        lock.unlock()
+        return Cancellation(scheduler: self, index: index)
+    }
+
+    func cancelAll() {
+        lock.lock()
+        let live = entries.indices.filter { entries[$0].live }
+        lock.unlock()
+        for index in live { cancel(index) }
+    }
+
+    /// What the refresher armed, in order — intervals, once-vs-repeats, and
+    /// whether each is still live.
+    var scheduled: [(interval: TimeInterval, repeats: Bool, live: Bool)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.map { ($0.interval, $0.repeats, $0.live) }
+    }
+
+    /// The test's "the timer went off": runs the `index`th schedule's action
+    /// unless it has been cancelled.
+    func fire(_ index: Int) {
+        lock.lock()
+        guard index < entries.count, entries[index].live else {
+            lock.unlock()
+            return
+        }
+        let action = entries[index].action
+        lock.unlock()
+        action()
+    }
+
+    private func cancel(_ index: Int) {
+        lock.lock()
+        entries[index].live = false
+        lock.unlock()
+    }
+
+    private struct Cancellation: FeedScheduleCancellation {
+        let scheduler: FakeScheduler
+        let index: Int
+        func cancel() { scheduler.cancel(index) }
+    }
+}
+
 /// The port of `feed_refresh_test.dart`'s meaningful cases: due-by-check-stamp,
 /// ask-once-is-enough, 304-and-failures-still-stamp, carry-on-past-failure,
 /// healing, never-policy, busy overlap, and the row-vanishing-mid-fetch branch.
-/// Timers are never driven — `start()` is tested only for its bookkeeping, and
-/// every pass is called by hand.
+/// Passes are called by hand, and since Task 5 the schedule is too: the
+/// injected `FakeScheduler` records what was armed and `fire` runs it.
 @MainActor
 final class FeedRefresherTests: XCTestCase {
     /// A URL feed with one event three days out; returned as the stored row,
@@ -410,5 +481,143 @@ final class FeedRefresherTests: XCTestCase {
         XCTAssertFalse(refresher.policy.scheduled)
         XCTAssertFalse(refresher.policy.scheduled)
         refresher.dispose()
+    }
+
+    /// (a) What `start()` arms: one startup pass at `startupDelay`, then the
+    /// interval repeating — and under "never", nothing at all.
+    func testStartArmsStartupOnceAndPeriodicRepeat() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let scheduler = FakeScheduler()
+        let refresher = FeedRefresher(
+            service: service,
+            fetcher: FakeFetcher(),
+            policy: FeedRefreshPolicy(storedMinutes: 5),  // 300 s
+            scheduler: scheduler
+        )
+        refresher.start()
+        refresher.start()  // idempotent: no second pair
+        let armed = scheduler.scheduled
+        XCTAssertEqual(armed.count, 2)
+        XCTAssertEqual(armed[0].interval, 4)  // the default startupDelay
+        XCTAssertFalse(armed[0].repeats)
+        XCTAssertEqual(armed[1].interval, 300)
+        XCTAssertTrue(armed[1].repeats)
+
+        let neverScheduler = FakeScheduler()
+        let never = FeedRefresher(
+            service: service,
+            fetcher: FakeFetcher(),
+            policy: FeedRefreshPolicy(storedMinutes: nil),
+            scheduler: neverScheduler
+        )
+        never.start()
+        XCTAssertTrue(neverScheduler.scheduled.isEmpty)
+    }
+
+    /// (b) Changing the schedule while running retires the old pair — their
+    /// actions can never fire again — and arms a fresh pair on the new interval.
+    func testSetPolicyReArmsAndOldActionsNeverFire() async throws {
+        try skipUnlessBridgeBuilt()
+        let url = "https://cal.example/a.ics"
+        let service = try TestSupport.makeInMemoryService()
+        let feed = try makeFeed(service, label: "Work", url: url)
+        try plant(service, feed: feed, hoursAgo: 2)
+        let scheduler = FakeScheduler()
+        let fake = FakeFetcher()
+        await fake.offer(.result(.notModified), for: url)
+        let refresher = FeedRefresher(
+            service: service,
+            fetcher: fake,
+            scheduler: scheduler
+        )
+        refresher.start()
+        refresher.setPolicy(FeedRefreshPolicy(storedMinutes: 5))
+        let armed = scheduler.scheduled
+        XCTAssertEqual(armed.count, 4)
+        XCTAssertEqual(armed.map(\.live), [false, false, true, true])
+        XCTAssertEqual(armed[2].interval, 4)
+        XCTAssertEqual(armed[3].interval, 300)
+
+        // The retired actions are inert, even fired by hand.
+        scheduler.fire(0)
+        scheduler.fire(1)
+        let askedEarly = await fake.requestCount()
+        XCTAssertEqual(askedEarly, 0)
+
+        // The fresh startup action is live: firing it runs a real pass.
+        scheduler.fire(2)
+        try await fake.waitedUntilAtLeast(1)
+        let asked = await fake.requestCount()
+        XCTAssertEqual(asked, 1)
+    }
+
+    /// (c) Coming back from sleep runs exactly one pass, and that pass still
+    /// fetches only what is overdue; under "never" it fetches nothing.
+    func testResumeFromSleepRunsOneDueOnlyPass() async throws {
+        try skipUnlessBridgeBuilt()
+        let urlA = "https://x/a.ics"
+        let urlB = "https://x/b.ics"
+        let service = try TestSupport.makeInMemoryService()
+        let a = try makeFeed(service, label: "A", url: urlA)
+        let b = try makeFeed(service, label: "B", url: urlB)
+        try plant(service, feed: a, hoursAgo: 2)  // overdue at the 1 h interval
+        try plant(service, feed: b, hoursAgo: 0.1)  // fresh
+        let fake = FakeFetcher()
+        await fake.offer(.result(.notModified), for: urlA)
+        let refresher = FeedRefresher(service: service, fetcher: fake)
+
+        await refresher.resumeFromSleep()
+        let asked = await fake.sentURLs()
+        XCTAssertEqual(asked, [urlA])
+        XCTAssertNotNil(refresher.lastPassAt)
+
+        let neverFake = FakeFetcher()
+        let never = FeedRefresher(
+            service: service,
+            fetcher: neverFake,
+            policy: FeedRefreshPolicy(storedMinutes: nil)
+        )
+        await never.resumeFromSleep()
+        let neverAsked = await neverFake.requestCount()
+        XCTAssertEqual(neverAsked, 0)
+    }
+
+    /// (d) With the clock injected, the pass stamps `markFeedChecked` with
+    /// exactly that instant, and a second pass at the same instant finds
+    /// nothing due — "tomorrow" is a value a test can hand back.
+    func testInjectedClockStampsTheInstantItGives() async throws {
+        try skipUnlessBridgeBuilt()
+        let fakeNow = Date(timeIntervalSince1970: 1_700_000_000)
+        let service = try TestSupport.makeInMemoryService()
+        let feed = try makeFeed(service, label: "Work", url: "https://cal.example/a.ics")
+        let fake = FakeFetcher()
+        await fake.offer(.result(.notModified), for: "https://cal.example/a.ics")
+        let refresher = FeedRefresher(service: service, fetcher: fake, now: { fakeNow })
+
+        let first = await refresher.refreshPass()
+        XCTAssertEqual(first.map(\.line), ["Work: up to date"])
+        let checked = try service.getFeed(id: feed.id)
+        XCTAssertEqual(checked.lastCheckedAt, fakeNow)
+        XCTAssertEqual(refresher.lastPassAt, fakeNow)
+
+        // Same instant again: the stamp we just wrote says "not due yet".
+        let second = await refresher.refreshPass()
+        XCTAssertTrue(second.isEmpty)
+        let asked = await fake.requestCount()
+        XCTAssertEqual(asked, 1)
+    }
+
+    /// The real scheduler, against a real clock: a startup-style once-timer at
+    /// 0.05 s fires its action, through the `@MainActor` hop it owes.
+    func testSystemSchedulerFiresOnceOnRealClock() {
+        let scheduler = SystemFeedScheduler()
+        let fired = XCTestExpectation(description: "startup action fires")
+        let cancellation = scheduler.schedule(
+            interval: 0.05, repeats: false
+        ) { fired.fulfill() }
+        wait(for: [fired], timeout: 5)
+        cancellation.cancel()  // already spent; must not crash
+        scheduler.cancelAll()
     }
 }

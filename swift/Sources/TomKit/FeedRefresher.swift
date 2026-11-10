@@ -127,17 +127,23 @@ public struct FeedProblem: Sendable, CustomStringConvertible {
 /// `start()` is what turns the schedule on, and only the application calls it —
 /// a view must not find itself making network requests by constructing one.
 ///
-/// The timers are Foundation `Timer`s on the main run loop and every mutation
-/// runs on the main actor, so the whole class is main-thread: `@unchecked
-/// Sendable` records that discipline (the timers and the observer are also
-/// `nonisolated(unsafe)` so `deinit`, which is nonisolated, may tear them down
-/// — legal because the last release happens on the main thread like everything
-/// else here). `Timer` replaces Dart's `Timer` one-for-one, and the `NSWorkspace`
-/// wake notification replaces the `WidgetsBindingObserver`: coming back from an
-/// hour asleep is the case the interval cannot see, since no timer fires while
-/// the app is suspended. Whether anything is actually stale is `isFeedDue`'s
-/// question, so resuming twice a minute fetches nothing. A chosen "never" is not
-/// a schedule waking up, so it does not fetch either.
+/// The schedule is armed through an injected `FeedScheduling` against an
+/// injected `now` — production passes `SystemFeedScheduler` (main-runloop
+/// Foundation `Timer`s) and `Date.init`, and a test passes a fake scheduler
+/// plus a frozen instant, which is what makes "tomorrow" testable. Every
+/// mutation still runs on the main actor, so the whole class is main-thread:
+/// `@unchecked Sendable` records that discipline (the cancellations and the
+/// observer are also `nonisolated(unsafe)` so `deinit`, which is nonisolated,
+/// may tear them down — legal because the last release happens on the main
+/// thread like everything else here). `Timer` replaces Dart's `Timer`
+/// one-for-one, and the `NSWorkspace` wake notification replaces the
+/// `WidgetsBindingObserver`: coming back from an hour asleep is the case the
+/// interval cannot see, since no timer fires while the app is suspended —
+/// `resumeFromSleep` is what the observer calls, public to tests so the wake
+/// path can be nudged without putting the machine to sleep. Whether anything
+/// is actually stale is `isFeedDue`'s question, so resuming twice a minute
+/// fetches nothing. A chosen "never" is not a schedule waking up, so it does
+/// not fetch either.
 @Observable
 @MainActor
 public final class FeedRefresher: @unchecked Sendable {
@@ -168,32 +174,44 @@ public final class FeedRefresher: @unchecked Sendable {
     }
 
     // Plumbing, invisible to observation and reachable from `deinit`: a changed
-    // timer or observer token is nothing a view should redraw for, and `deinit`
-    // is nonisolated while `Timer` and the observer token are not `Sendable`.
-    @ObservationIgnored nonisolated(unsafe) private var periodTimer: Timer?
-    @ObservationIgnored nonisolated(unsafe) private var startupTimer: Timer?
+    // cancellation or observer token is nothing a view should redraw for, and
+    // `deinit` is nonisolated while the cancellations and the observer token
+    // are not.
+    @ObservationIgnored nonisolated(unsafe) private var periodSchedule: (any FeedScheduleCancellation)?
+    @ObservationIgnored nonisolated(unsafe) private var startupSchedule: (any FeedScheduleCancellation)?
     @ObservationIgnored nonisolated(unsafe) private var wakeObserver: (any NSObjectProtocol)?
     @ObservationIgnored nonisolated(unsafe) private var started = false
+
+    /// Who arms the passes; immutable and `Sendable`, so `deinit` and the
+    /// nonisolated world may reach it without the dance above.
+    @ObservationIgnored nonisolated private let scheduler: any FeedScheduling
+    /// The clock every stamp reads — `Date.init` in production, a frozen
+    /// instant in tests, and the one place this class learns what "now" is.
+    @ObservationIgnored nonisolated private let now: @Sendable () -> Date
 
     public init(
         service: TomService,
         fetcher: any FeedFetching = FeedFetcher(),
-        policy: FeedRefreshPolicy = FeedRefreshPolicy()
+        policy: FeedRefreshPolicy = FeedRefreshPolicy(),
+        scheduler: any FeedScheduling = SystemFeedScheduler(),
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.service = service
         self.fetcher = fetcher
         self.policy = policy
+        self.scheduler = scheduler
+        self.now = now
     }
 
     deinit {
         // The same teardown as `dispose()`, spelled out because `dispose()` is
         // main-actor-isolated and cannot be called from here; under this
         // class's main-thread discipline the last release is a main-thread
-        // event anyway, which is what `Timer.invalidate` wants.
+        // event anyway, which is what `cancel`'s invalidation wants.
         // (Nothing to do about the fetcher: Dart closed its HTTP client here;
         // the app's `URLSession.shared` has no close.)
-        periodTimer?.invalidate()
-        startupTimer?.invalidate()
+        periodSchedule?.cancel()
+        startupSchedule?.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
@@ -209,35 +227,36 @@ public final class FeedRefresher: @unchecked Sendable {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.didWake() }
+            Task { @MainActor in await self?.resumeFromSleep() }
         }
         arm()
     }
 
     /// Hands the wake observer its one job, kept out of the notification block
-    /// so the "never" check reads like the rule it is.
-    private func didWake() async {
+    /// so the "never" check reads like the rule it is — and named so a test can
+    /// call the wake path itself instead of putting the machine to sleep.
+    func resumeFromSleep() async {
         guard policy.scheduled else { return }
         _ = await refreshPass()
     }
 
-    /// Sets the timers, if there is a schedule to keep. Split out from `start()`
-    /// because `setPolicy` has to do this part again without doing the observer
-    /// part a second time.
+    /// Arms the schedule through the injected scheduler, if there is one to
+    /// keep. Split out from `start()` because `setPolicy` has to do this part
+    /// again without doing the observer part a second time.
     private func arm() {
         guard let interval = policy.interval else { return }
         // One pass soon after launch rather than at launch: the first frame
         // should not wait on a fetch. Then the interval takes over.
-        startupTimer = Timer.scheduledTimer(
-            withTimeInterval: policy.startupDelay,
+        startupSchedule = scheduler.schedule(
+            interval: policy.startupDelay,
             repeats: false
-        ) { [weak self] _ in
+        ) { [weak self] in
             Task { @MainActor in _ = await self?.refreshPass() }
         }
-        periodTimer = Timer.scheduledTimer(
-            withTimeInterval: interval,
+        periodSchedule = scheduler.schedule(
+            interval: interval,
             repeats: true
-        ) { [weak self] _ in
+        ) { [weak self] in
             Task { @MainActor in _ = await self?.refreshPass() }
         }
     }
@@ -245,28 +264,27 @@ public final class FeedRefresher: @unchecked Sendable {
     /// Changes the schedule while the app runs, so that choosing "never" takes
     /// effect now rather than at the next launch.
     ///
-    /// Cancelling first, always: re-arming on top of an old timer would leave
+    /// Cancelling first, always: re-arming on top of an old schedule would leave
     /// the previous interval ticking forever, which is the same bug as a longer
     /// choice having no effect. The observer stays hooked — it does nothing
     /// while unscheduled, and unhooking it would make coming back depend on
     /// whether the app happened to be scheduled when it started.
     public func setPolicy(_ policy: FeedRefreshPolicy) {
         self.policy = policy
-        periodTimer?.invalidate()
-        periodTimer = nil
-        startupTimer?.invalidate()
-        startupTimer = nil
+        periodSchedule?.cancel()
+        periodSchedule = nil
+        startupSchedule?.cancel()
+        startupSchedule = nil
         if started { arm() }
     }
 
     /// Stops the schedule and unhooks the wake observer. The app lives as long
     /// as this object, so this is mostly for tests and any future teardown path;
-    /// `deinit` runs the same invalidations whoever held it last.
+    /// `deinit` runs the same cancellations whoever held it last.
     public func dispose() {
-        periodTimer?.invalidate()
-        periodTimer = nil
-        startupTimer?.invalidate()
-        startupTimer = nil
+        scheduler.cancelAll()
+        periodSchedule = nil
+        startupSchedule = nil
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
@@ -299,12 +317,12 @@ public final class FeedRefresher: @unchecked Sendable {
             // itself around feeds that only became due because of this pass.
             let targets: [CalendarFeed] = force
                 ? feeds.filter(isFetchable)
-                : policy.dueAmong(feeds, now: Date())
+                : policy.dueAmong(feeds, now: now())
             for feed in targets {
                 attempts.append(await attempt(feed))
             }
             passProblem = nil
-            lastPassAt = Date()
+            lastPassAt = now()
         } catch {
             // The pass itself, not one feed: the feed list could not be read.
             // Not swallowable, since every feed's freshness would silently stop
@@ -359,7 +377,7 @@ public final class FeedRefresher: @unchecked Sendable {
         // stamp both would be fetched again on the next tick, and the next,
         // forever.
         do {
-            try service.markFeedChecked(id: listed.id, at: Date())
+            try service.markFeedChecked(id: listed.id, at: now())
         } catch {
             // Then the row is gone — a restore ran while we were fetching — and
             // what the server said is moot: the line has to say what is
