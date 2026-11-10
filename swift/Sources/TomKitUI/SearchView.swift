@@ -114,6 +114,14 @@ public struct SearchView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
+            // The screen's own identifier, so "the detail shows search" is a
+            // thing a test can wait for and assert gone — the placeholder
+            // this view replaced carried it, and the live view must keep
+            // carrying it (the shell's swap test reads exactly this). The
+            // container is the honest anchor: Dart's search screen never had
+            // a screen-level key at all, and the port keeps no heading the
+            // live screen did not show.
+            .accessibilityIdentifier(TomIdentifiers.search)
         }
         .onAppear {
             // Real focus first — Dart's autofocus, and the launch-time grant

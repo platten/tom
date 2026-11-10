@@ -69,7 +69,10 @@ internal enum TomIdentifiers {
     static let refreshAll = "refresh-all"
     static let sync = "sync"
 
-    // Search, and the backup commands.
+    // Search, and the backup commands. `search` is New — Dart's search
+    // screen carried only `query` (there was no screen-level key to carry);
+    // it names the live screen for the shell's swap test, which waits for
+    // the deep link to show a screen and for the next deep link to hide it.
     static let query = "query"
     static let search = "search"
     static let export = "export"
