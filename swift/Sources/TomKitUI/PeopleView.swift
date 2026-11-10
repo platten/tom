@@ -7,7 +7,10 @@ import TomKit
 /// is one), and an archived section that only exists while someone is in it,
 /// collapsed to its promise and opened by the toggle to rows with Restore
 /// buttons. The sentences are Dart's verbatim; the avatar is its HSL circle
-/// read as SwiftUI's HSB at the same numbers.
+/// read as SwiftUI's HSB at the same numbers. Since Task 11 this view is also
+/// the people pane's *container*: with a person selected the pane shows
+/// `PersonDetailView` instead of the list (Ruling A's route), and the list
+/// is what that screen's back button returns to.
 ///
 /// Two departures the ledger owns. Live's active rows carried no key and no
 /// archive trigger — archiving lived on the pushed person screen — so a row
@@ -75,6 +78,20 @@ public struct PeopleView: View {
     }
 
     public var body: some View {
+        // Ruling A's route: live pushed the person screen from both the queue
+        // and this list, so a selected person takes the whole pane — the list
+        // is what the detail's back button returns to. Both halves vend the
+        // `people` identifier, so "we are in the people section" answers in
+        // either mode.
+        if let personId = model.selectedPersonId {
+            PersonDetailView(model: model, personId: personId)
+        } else {
+            peopleList
+        }
+    }
+
+    @ViewBuilder
+    private var peopleList: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("People")
@@ -90,11 +107,13 @@ public struct PeopleView: View {
                 // names where the walk stands, `FOCUS none` before it
                 // starts. The stop's identifier is exactly the element's
                 // own, which is what `TomAppSession.focus` walks toward.
-                // Held back while a sheet this list presented is open: the
-                // sheet owns the walk meanwhile and carries its own report,
-                // and two visible `focus-report` values would leave a test
-                // reading whichever one AX happens to answer first.
-                if archiveTarget == nil {
+                // Held back while any sheet above this list is open — one
+                // this list presented, or the person form the shell hosts
+                // over the whole pane: the sheet owns the walk meanwhile and
+                // carries its own report, and two visible `focus-report`
+                // values would leave a test reading whichever one AX happens
+                // to answer first.
+                if archiveTarget == nil && !model.personFormPresented {
                     Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -429,11 +448,17 @@ struct ArchiveTarget: Identifiable {
 /// sheet rule: a sheet focuses its safe first stop, so the Tab walk starts
 /// from a known place and one hop reaches the answer that changes something),
 /// and Escape is Cancel's too — live's dialog dismissed on the barrier for
-/// the same reason.
+/// the same reason. The list and the detail both present it; `onConfirmed`
+/// is how the detail backs out the way live's pushed screen popped, and the
+/// list leaves it the quiet default.
 @MainActor
-private struct ArchiveConfirmView: View {
+struct ArchiveConfirmView: View {
     let target: ArchiveTarget
     private let model: AppModel
+    /// Runs only after a *successful* archive — live's detail popped behind a
+    /// successful archive and returned without popping when the write threw,
+    /// so a failed archive must not fire the hook.
+    private var onConfirmed: @MainActor () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedStop: FocusedStop?
@@ -455,9 +480,10 @@ private struct ArchiveConfirmView: View {
         case cancel, confirm
     }
 
-    init(target: ArchiveTarget, model: AppModel) {
+    init(target: ArchiveTarget, model: AppModel, onConfirmed: @escaping @MainActor () -> Void = {}) {
         self.target = target
         self.model = model
+        self.onConfirmed = onConfirmed
     }
 
     var body: some View {
@@ -563,13 +589,17 @@ private struct ArchiveConfirmView: View {
 
     /// Live's order: the dialog has already gone (its pop was the dismiss),
     /// and only then does the flag flip — an error lands as one published
-    /// sentence, which is where this app puts live's `showError`.
+    /// sentence, which is where this app puts live's `showError`, and live's
+    /// detail stayed put on that error, so the presenter's hook (`onConfirmed`
+    /// — the detail's back-out) waits for the success.
     private func confirm() {
         dismiss()
         do {
             try model.archivePerson(id: target.id)
         } catch {
             model.publish("\(error)")
+            return
         }
+        onConfirmed()
     }
 }

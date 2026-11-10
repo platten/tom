@@ -33,6 +33,9 @@ internal enum TomIdentifiers {
     static let archivePerson = "archive-person"
     static let confirmArchive = "confirm-archive"
     static let editPerson = "edit-person"
+    // New — Dart's person screen led with an unkeyed back arrow; the detail
+    // needs one the walk can park on and tests can fire on the way out.
+    static let personBack = "person-back"
     static let personEmail = "person-email"
     static let personName = "person-name"
     static let personNotes = "person-notes"
@@ -84,6 +87,10 @@ internal enum TomIdentifiers {
 
     // Parameterized keys — Dart's interpolations, id- and index-keyed.
     static func archived(personId: Int64) -> String { "archived-\(personId)" }
+    // New — live's open-item buttons carried tooltips but no keys; the detail
+    // walk and its tests need per-item handles, named after the buttons.
+    static func carryItem(itemId: Int64) -> String { "carry-item-\(itemId)" }
+    static func completeItem(itemId: Int64) -> String { "complete-item-\(itemId)" }
     static func due(personId: Int64) -> String { "due-\(personId)" }
     static func editItem(itemId: Int64) -> String { "edit-item-\(itemId)" }
     static func feed(feedId: Int64) -> String { "feed-\(feedId)" }
@@ -92,6 +99,9 @@ internal enum TomIdentifiers {
     // New — live's active people rows carried no key (only archived ones did);
     // the flow tests find a row to fire it, so the native row gets an id.
     static func person(personId: Int64) -> String { "person-\(personId)" }
+    // New — sibling of the carry/complete handles: the pin button had a
+    // tooltip only, and the detail's walk names its stop.
+    static func pinItem(itemId: Int64) -> String { "pin-item-\(itemId)" }
     static func refresh(feedId: Int64) -> String { "refresh-\(feedId)" }
     static func reopen(itemId: Int64) -> String { "reopen-\(itemId)" }
     static func restore(personId: Int64) -> String { "restore-\(personId)" }

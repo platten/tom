@@ -283,6 +283,127 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
+    // Task 11 adds the person detail's mutations — the drill-out back to the
+    // list, the item row's four buttons, the rename and meeting-edit guards,
+    // and the meeting delete. All of them are thin over the service with the
+    // revision bump every split view watches; the words they say (usually
+    // none) are live's snackbar semantics ported.
+
+    /// The detail's back: stay in People, drop the person — `showPerson`'s
+    /// mirror on the half a popped Flutter route used to undo by being
+    /// popped.
+    public func showPersonList() {
+        selection = .people
+        selectedPersonId = nil
+    }
+
+    /// The open row's Complete button: the crossing is the core's (`done_at`
+    /// and all), the report is silence — live refreshed the screen and let
+    /// the row moving between sections be the whole news.
+    public func completeItem(id: Int64) throws {
+        _ = try service.completeItem(id: id)
+        dataRevision += 1
+    }
+
+    /// Carry over: same shape — the core tallies the carry (`carry_count`,
+    /// live's 'carried ×N'), this only bumps what makes the lists re-read.
+    public func carryItem(id: Int64) throws {
+        _ = try service.carryItem(id: id)
+        dataRevision += 1
+    }
+
+    /// Reopen: done's mirror under the same silence.
+    public func reopenItem(id: Int64) throws {
+        _ = try service.reopenItem(id: id)
+        dataRevision += 1
+    }
+
+    /// Pin/unpin: the flag is the core's, both directions; live's row sorts
+    /// pinned first, which is why the bump matters here too.
+    public func setItemPinned(id: Int64, pinned: Bool) throws {
+        _ = try service.setItemPinned(id: id, pinned: pinned)
+        dataRevision += 1
+    }
+
+    /// The edit-item sheet's save, guard first: live checked the trimmed
+    /// text before anything was sent and snacked 'An item needs text' when
+    /// there was none — refusal writes nothing and bumps nothing, so the
+    /// sheet can stay open on the words. Otherwise the *trimmed* text is
+    /// what gets stored, and the save itself says nothing.
+    @discardableResult
+    public func renameItem(id: Int64, text: String) throws -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            publish("An item needs text")
+            return false
+        }
+        _ = try service.editItemText(id: id, text: trimmed)
+        dataRevision += 1
+        return true
+    }
+
+    /// The meeting edit's save, guards first and in live's order (summary
+    /// before duration, because that is the order the snackbars appeared):
+    /// an empty summary refuses, and a duration that is neither empty nor a
+    /// whole number refuses — empty meaning genuinely *no* duration, the
+    /// exact `durationText.isEmpty ? null : int.tryParse(…)` split. The
+    /// accepted path rebuilds the whole row like live did, because
+    /// `updateMeeting` rewrites it: identity fields (id, person, creation
+    /// instant) and the stored `updated_at` ride through from
+    /// `getMeeting` — the store stamps that one itself — while the form's
+    /// fields land as sent: summary trimmed, notes *raw* (live passed the
+    /// text untrimmed), a blanked channel stored as nil. Success says
+    /// nothing; live popped back silently.
+    @discardableResult
+    public func saveMeeting(
+        id: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        notes: String,
+        occurredAt: Date
+    ) throws -> Bool {
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSummary.isEmpty else {
+            publish("A summary is required")
+            return false
+        }
+        let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var durationMin: Int64?
+        if !trimmedDuration.isEmpty {
+            guard let parsed = Int64(trimmedDuration) else {
+                publish("Duration must be a number")
+                return false
+            }
+            durationMin = parsed
+        }
+        let trimmedChannel = channel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stored = try service.getMeeting(id: id)
+        _ = try service.updateMeeting(
+            Meeting(
+                id: stored.id,
+                personId: stored.personId,
+                occurredAt: occurredAt,
+                durationMin: durationMin,
+                channel: (trimmedChannel?.isEmpty ?? true) ? nil : trimmedChannel,
+                summary: trimmedSummary,
+                notesMd: notes,
+                createdAt: stored.createdAt,
+                updatedAt: stored.updatedAt
+            )
+        )
+        dataRevision += 1
+        return true
+    }
+
+    /// The delete dialog's confirm: the meeting goes, its items stay (the
+    /// core's delete leaves spawned rows on the person's list — the dialog
+    /// says so), and nothing is said — live confirmed into silence.
+    public func deleteMeeting(id: Int64) throws {
+        try service.deleteMeeting(id: id)
+        dataRevision += 1
+    }
+
     /// The home-screen ⌘R handler, ported sentence-for-sentence from
     /// `home_screen.dart`'s `_refreshFeeds`, in the Dart order: the missing
     /// schedule outranks everything, then a pass already running, then the

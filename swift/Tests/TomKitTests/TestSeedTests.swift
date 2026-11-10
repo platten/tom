@@ -174,4 +174,47 @@ final class TestSeedTests: XCTestCase {
         XCTAssertTrue(everyone[0].isArchived)
         XCTAssertFalse(everyone[1].isArchived)
     }
+
+    /// (g) A seeded meeting carries its fields — duration, channel, notes —
+    /// and its items land in the states the seed names: the item without a
+    /// `"done"` stays open, the one marked `"done": true` arrives completed
+    /// through the real `completeItem` call, so the done state a UI test
+    /// sees is the core's own completion transition, not a forged row. Item
+    /// matching is by text, first-unmatched (the ledger's Task 11 ruling —
+    /// seeds use distinct texts). This seed shape is what lets the
+    /// edit_flow port launch into the meeting Dart's test created in setup
+    /// instead of driving a record flow it has not built yet.
+    func testSeededMeetingCarriesItsFieldsAndItsItemsInTheirStates() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let json = """
+        {"people":[{"name":"Alice","cadence":"weekly","anchorDaysAgo":20}],
+         "meetings":[{"person":"Alice","occurredDaysAgo":8,"summary":"Sync",
+                      "durationMin":30,"channel":"meet","notes":"Talked through Q4",
+                      "items":[{"text":"Review deck","done":true},{"text":"Book offsite"}]}]}
+        """
+        try TestSeed.apply(json, to: service)
+
+        let alice = try service.listPeople()[0]
+        let meetings = try service.listMeetings(personId: alice.id, offset: 0, limit: 20)
+        XCTAssertEqual(meetings.count, 1)
+        let meeting = meetings[0]
+        XCTAssertEqual(meeting.summary, "Sync")
+        XCTAssertEqual(meeting.durationMin, 30)
+        XCTAssertEqual(meeting.channel, "meet")
+        XCTAssertEqual(meeting.notesMd, "Talked through Q4")
+        XCTAssertEqual(try service.lastMeetingDate(personId: alice.id), dayMinus(8))
+
+        // The un-marked item stays open; the marked one crossed to done by
+        // the real call — doneAt set, still attached to its meeting.
+        XCTAssertEqual(
+            try service.listOpenItemsForPerson(personId: alice.id).map(\.text),
+            ["Book offsite"]
+        )
+        let done = try service.listDoneItemsForPerson(personId: alice.id)
+        XCTAssertEqual(done.map(\.text), ["Review deck"])
+        XCTAssertEqual(done[0].sourceMeetingId, meeting.id)
+        XCTAssertNotNil(done[0].doneAt)
+    }
 }

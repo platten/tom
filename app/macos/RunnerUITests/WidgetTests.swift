@@ -55,10 +55,17 @@ final class WidgetTests: XCTestCase {
             "the subtitle never named when the meeting was"
         )
         // The people beat: firing the row moves the detail to People, and
-        // there Alice's line is Dart's verbatim — cadence label, zero open
-        // items, no email segment because the seed gave her none.
+        // since Task 11's drill-in it moves one half deeper — onto *Alice's*
+        // detail, where the `people` id rides her name line — so the test
+        // backs out through the detail's back arrow first, exactly as
+        // DueListTests learned to (the walk parks there free of charge).
+        // Only then does the list show, with Alice's line in it — Dart's
+        // verbatim: cadence label, zero open items, no email segment
+        // because the seed gave her none.
         try TomAppSession.pressFocused(app, identifier: "due-1")
         try TomAppSession.wait(app, identifier: "people")
+        try TomAppSession.focus(app, identifier: "person-back")
+        try TomAppSession.activate(app)
         XCTAssertTrue(
             TomAppSession.textElement(app, "weekly · 0 open items").waitForExistence(timeout: 10),
             "the people list never read Alice's cadence line"
@@ -79,9 +86,10 @@ final class WidgetTests: XCTestCase {
         )
         // Dart's typing: its TextField was first and focused; here the form's
         // focus contract puts the caret in `person-name` on open (live's
-        // autofocus), so `enter` arrives and a typed Return fires the save
-        // button the form declares its default action — both proven
-        // keystroke channels (`enter`, `tap`).
+        // autofocus), so `enter` arrives and the typed Return is met at the
+        // field itself — the form wires `onSubmit` on its single-line fields
+        // (the Task 11 finding: default-action routing out of a plain-style
+        // field is not dependable on this OS; the field handler is).
         try TomAppSession.enter(app, "Bob", identifier: "person-name")
         try TomAppSession.pressFocused(app, identifier: "person-name")
         // Dart snacked 'Added Bob' and then found 'Bob' on the home screen;

@@ -42,6 +42,23 @@ public enum TestSeed {
         var person: String
         var occurredDaysAgo: Int
         var summary: String
+        var durationMin: Int64?
+        var channel: String?
+        /// Arrives as the meeting's `notesMd` — the key stays "notes" because
+        /// that is the word a seed author reaches for.
+        var notes: String?
+        /// Items the meeting spawned, in the order `newActionItems` takes
+        /// them; one marked `"done": true` is completed right after creation.
+        var items: [ItemSeed]?
+    }
+
+    private struct ItemSeed: Decodable {
+        var text: String
+        /// Missing or false leaves the item open; true crosses it to done
+        /// through the real `completeItem`, so the done state is the core's
+        /// own transition (doneAt set, attachment kept) rather than a forged
+        /// row a UI test could never have reached on its own.
+        var done: Bool?
     }
 
     private struct FeedSeed: Decodable {
@@ -81,13 +98,35 @@ public enum TestSeed {
                         + "which its people list does not add"
                 )
             }
-            _ = try service.createMeeting(
+            let meeting = try service.createMeeting(
                 draft: MeetingDraft(
                     personId: personId,
                     occurredAt: instantDaysAgo(seed.occurredDaysAgo),
-                    summary: seed.summary
+                    durationMin: seed.durationMin,
+                    channel: seed.channel,
+                    summary: seed.summary,
+                    notesMd: seed.notes ?? "",
+                    newActionItems: (seed.items ?? []).map(\.text)
                 )
             )
+            // The marked items cross to done through the real call, matched
+            // by text against the meeting's own freshly-created rows — each
+            // seed text claims the first not-yet-matched open item equal to
+            // it, so two same-texted items in one seed stay distinct targets.
+            var claimed: Set<Int64> = []
+            for item in seed.items ?? [] where item.done == true {
+                let match = try service
+                    .listOpenItemsForPerson(personId: personId)
+                    .first { $0.sourceMeetingId == meeting.id && $0.text == item.text && !claimed.contains($0.id) }
+                guard let match else {
+                    throw TomError(
+                        message: "the seed's done item \"\(item.text)\" did not match "
+                            + "a created item"
+                    )
+                }
+                claimed.insert(match.id)
+                _ = try service.completeItem(id: match.id)
+            }
         }
         for seed in payload.feeds ?? [] {
             _ = try service.syncFeed(

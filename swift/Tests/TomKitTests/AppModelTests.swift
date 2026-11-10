@@ -504,4 +504,288 @@ final class AppModelTests: XCTestCase {
         model.advanceTestActivation()
         XCTAssertEqual(model.testActivateTick, before + 2)
     }
+
+    // Task 11 moves the person detail's mutations into `AppModel`: the walk
+    // back to the list, the item row's four buttons (complete, carry, pin,
+    // reopen), the item-text rename with live's guard sentence, the meeting
+    // edit with its two guards, and the meeting delete that keeps the items
+    // it spawned (the dialog promises exactly that). Each is the model half
+    // of a Dart callback on `person_screen.dart` — service call, revision
+    // bump, and the words live said (usually none).
+
+    /// A person with one meeting and two open items, the shape most of these
+    /// tests need — created through the real calls, as everywhere here.
+    private func seededDetailShape(
+        _ service: TomService
+    ) throws -> (person: Person, meeting: Meeting, items: [ActionItem]) {
+        let person = try service.createPerson(
+            draft: PersonDraft(name: "Alice", cadence: .weekly, cadenceAnchor: dayMinus(20))
+        )
+        let meeting = try service.createMeeting(
+            draft: MeetingDraft(
+                personId: person.id, occurredAt: Date(), summary: "Sync",
+                newActionItems: ["Review deck", "Book offsite"]
+            )
+        )
+        let items = try service.listOpenItemsForPerson(personId: person.id)
+        return (person, meeting, items)
+    }
+
+    /// The detail's back button: the section stays People, the person clears
+    /// — Dart's popped route, expressed as the one property the drill-in set.
+    func testShowPersonListDropsThePersonAndKeepsPeopleSelected() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.showPerson(id: alice.id)
+        model.showPersonList()
+        XCTAssertEqual(model.selection, .people)
+        XCTAssertNil(model.selectedPersonId)
+    }
+
+    /// Complete: the row crosses to done, quietly — live's button refreshed
+    /// the screen and said nothing — and the revision tells every view.
+    func testCompletingAnItemMovesItToDoneQuietly() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, _, items) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        try model.completeItem(id: items[0].id)
+
+        XCTAssertEqual(try service.listOpenItemsForPerson(personId: person.id).map(\.id),
+                       [items[1].id])
+        XCTAssertEqual(try service.listDoneItemsForPerson(personId: person.id).map(\.id),
+                       [items[0].id])
+        XCTAssertTrue(model.reports.visible.isEmpty)
+        XCTAssertEqual(model.dataRevision, revision + 1)
+    }
+
+    /// Reopen: done's mirror, same silence — live's 'Recently done' row put
+    /// the item back on the open list with one press.
+    func testReopeningADoneItemPutsItBackOpen() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, _, items) = try seededDetailShape(service)
+        _ = try service.completeItem(id: items[0].id)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        try model.reopenItem(id: items[0].id)
+
+        XCTAssertEqual(try service.listOpenItemsForPerson(personId: person.id).map(\.id).sorted(),
+                       [items[0].id, items[1].id].sorted())
+        XCTAssertTrue(try service.listDoneItemsForPerson(personId: person.id).isEmpty)
+    }
+
+    /// The open row with this id — every item these tests inspect stays open
+    /// through the action under test, so reading it back costs no new wire
+    /// method (`get_action_item` does not exist and nothing here needs it).
+    private func openRow(
+        _ service: TomService, personId: Int64, id: Int64
+    ) throws -> ActionItem? {
+        try service.listOpenItemsForPerson(personId: personId).first { $0.id == id }
+    }
+
+    /// Pin is a toggle the model passes straight through, both ways, each
+    /// bumping the revision the lists watch (pinned rows sort first live).
+    func testPinningAnItemHoldsUntilReleased() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, _, items) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        try model.setItemPinned(id: items[0].id, pinned: true)
+        XCTAssertEqual(try openRow(service, personId: person.id, id: items[0].id)?.pinned, true)
+        try model.setItemPinned(id: items[0].id, pinned: false)
+        XCTAssertEqual(try openRow(service, personId: person.id, id: items[0].id)?.pinned, false)
+        XCTAssertEqual(model.dataRevision, revision + 2)
+    }
+
+    /// Carry over replaces the row — the core retires the old one as
+    /// 'carried' and opens a fresh row tallied by one (`carried_from_id`
+    /// points back, `carry_count` counts the crosses) — and live's subtitle
+    /// reads that tally as 'carried ×N'. The open list keeps the same length.
+    func testCarryingAnItemOverRetiresTheRowAndTalliesTheCarry() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, _, items) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        try model.carryItem(id: items[0].id)
+
+        XCTAssertNil(try openRow(service, personId: person.id, id: items[0].id))
+        let fresh = try service
+            .listOpenItemsForPerson(personId: person.id)
+            .first { $0.carriedFromId == items[0].id }
+        XCTAssertEqual(fresh?.text, "Review deck")
+        XCTAssertEqual(fresh?.carryCount, 1)
+        XCTAssertEqual(try service.listOpenItemsForPerson(personId: person.id).count, 2)
+    }
+
+    /// Rename writes the *trimmed* text — live's field value went to
+    /// `editItemText` as typed around whitespace — and says nothing on the
+    /// success path.
+    func testRenamingAnItemWritesTheTrimmedText() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, _, items) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        let saved = try model.renameItem(id: items[1].id, text: "  Book offsite room  ")
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(try openRow(service, personId: person.id, id: items[1].id)?.text,
+                       "Book offsite room")
+        XCTAssertTrue(model.reports.visible.isEmpty)
+        XCTAssertEqual(model.dataRevision, revision + 1)
+    }
+
+    /// The guard live showed as a snackbar: nothing but spaces is refused
+    /// with live's sentence verbatim, the old text stands, nothing is bumped.
+    func testRenamingAnItemToNothingRefusesAndSaysSo() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, _, items) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        let saved = try model.renameItem(id: items[1].id, text: "   ")
+
+        XCTAssertFalse(saved)
+        XCTAssertEqual(model.reports.visible.map(\.text), ["An item needs text"])
+        XCTAssertEqual(try openRow(service, personId: person.id, id: items[1].id)?.text,
+                       "Book offsite")
+        XCTAssertEqual(model.dataRevision, revision)
+    }
+
+    /// Meeting edit, guard one: an empty summary refuses with live's sentence
+    /// and changes nothing.
+    func testSavingAMeetingWithoutASummaryRefuses() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (_, meeting, _) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        let saved = try model.saveMeeting(
+            id: meeting.id, summary: "  ", durationText: "30", channel: nil,
+            notes: "", occurredAt: meeting.occurredAt
+        )
+
+        XCTAssertFalse(saved)
+        XCTAssertEqual(model.reports.visible.map(\.text), ["A summary is required"])
+        XCTAssertEqual(try service.getMeeting(id: meeting.id).summary, "Sync")
+        XCTAssertEqual(model.dataRevision, revision)
+    }
+
+    /// Meeting edit, guard two: duration is optional — empty means "no
+    /// duration" exactly like live's `durationText.isEmpty ? null : …` — but
+    /// a non-empty non-number refuses with live's sentence and writes nothing.
+    func testSavingAMeetingDistinguishesNoDurationFromNotANumber() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (_, meeting, _) = try seededDetailShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        // Empty is allowed and stores "no duration".
+        XCTAssertTrue(try model.saveMeeting(
+            id: meeting.id, summary: "Sync", durationText: "", channel: nil,
+            notes: "", occurredAt: meeting.occurredAt
+        ))
+        XCTAssertNil(try service.getMeeting(id: meeting.id).durationMin)
+
+        // Words are not a number: refused, nothing moved.
+        let revision = model.dataRevision
+        XCTAssertFalse(try model.saveMeeting(
+            id: meeting.id, summary: "Sync", durationText: "half an hour", channel: nil,
+            notes: "", occurredAt: meeting.occurredAt
+        ))
+        XCTAssertEqual(model.reports.visible.map(\.text), ["Duration must be a number"])
+        XCTAssertNil(try service.getMeeting(id: meeting.id).durationMin)
+        // The refusal left the counter exactly where the accepted save put it.
+        XCTAssertEqual(model.dataRevision, revision)
+    }
+
+    /// The accepted save updates in place and keeps what the form never
+    /// sees: id, person, and creation instant ride through from the stored
+    /// row (live rebuilt the whole `Meeting` from `getMeeting` for exactly
+    /// this). Summary is trimmed, notes are not (live sent the raw text),
+    /// a blanked channel stores nil, and the edit says nothing — live popped
+    /// back silently.
+    func testSavingAMeetingUpdatesItsFieldsAndKeepsTheRest() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, meeting, items) = try seededDetailShape(service)
+        _ = try service.completeItem(id: items[0].id)
+        let stored = try service.getMeeting(id: meeting.id)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+        let when = utcDate(year: 2026, month: 11, day: 2, hour: 9)
+
+        let saved = try model.saveMeeting(
+            id: meeting.id, summary: "  Sync #2  ", durationText: "30", channel: "   ",
+            notes: "Talked it  through", occurredAt: when
+        )
+
+        XCTAssertTrue(saved)
+        let updated = try service.getMeeting(id: meeting.id)
+        XCTAssertEqual(updated.id, meeting.id)
+        XCTAssertEqual(updated.personId, person.id)
+        XCTAssertEqual(updated.createdAt, stored.createdAt)
+        XCTAssertEqual(updated.summary, "Sync #2")
+        XCTAssertEqual(updated.durationMin, 30)
+        XCTAssertNil(updated.channel) // blanked to nothing, trimmed empty → nil
+        XCTAssertEqual(updated.notesMd, "Talked it  through") // notes ride raw
+        XCTAssertEqual(updated.occurredAt, when)
+        XCTAssertTrue(model.reports.visible.isEmpty)
+        XCTAssertEqual(model.dataRevision, revision + 1)
+        // And a real channel stores as itself — the nil above is the blank,
+        // not a stub that ignores the field.
+        XCTAssertTrue(try model.saveMeeting(
+            id: meeting.id, summary: "Sync #2", durationText: "30", channel: "meet",
+            notes: "", occurredAt: when
+        ))
+        XCTAssertEqual(try service.getMeeting(id: meeting.id).channel, "meet")
+    }
+
+    /// Delete keeps the items it spawned — the confirm dialog's sentence
+    /// promises it, and the whole edit-flow port leans on items outliving
+    /// their meeting. Silent, like live's confirm.
+    func testDeletingAMeetingKeepsTheItemsItSpawned() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let (person, meeting, items) = try seededDetailShape(service)
+        _ = try service.completeItem(id: items[0].id)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        try model.deleteMeeting(id: meeting.id)
+
+        XCTAssertTrue(try service.listMeetings(personId: person.id, offset: 0, limit: 20).isEmpty)
+        XCTAssertEqual(
+            try service.listOpenItemsForPerson(personId: person.id).map(\.text),
+            ["Book offsite"]
+        )
+        XCTAssertEqual(
+            try service.listDoneItemsForPerson(personId: person.id).map(\.text),
+            ["Review deck"]
+        )
+        XCTAssertTrue(model.reports.visible.isEmpty)
+        XCTAssertEqual(model.dataRevision, revision + 1)
+    }
 }
