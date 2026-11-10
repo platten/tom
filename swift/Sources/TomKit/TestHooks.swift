@@ -28,6 +28,19 @@ public enum TestHooks {
         ProcessInfo.processInfo.environment["TOM_TEST_SEED"]
     }
 
+    /// Rail section the shell opens with, a `TomSection` rawValue ("search",
+    /// "due", …). Family of the keys above: a launch seam, so a test can
+    /// drive a detail's *first-frame* focus grant — the one grant this SDK
+    /// lands, while every write after a programmatic navigation is refused
+    /// (the ledger's Task 13 ruling; Task 19's hook-absence grep covers this
+    /// key alongside the others). Deliberately *not* part of `enabled`, for
+    /// `seedJSON`'s reason: a word that names no section is ignored at the
+    /// call site, and honouring an unknown word would be a launch mistake,
+    /// not a test mode.
+    public static var initialSection: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_SECTION"]
+    }
+
     /// Whether this process was launched as a test at all.
     public static var enabled: Bool { dbDirectory != nil || feedBase != nil }
 }

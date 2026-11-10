@@ -108,4 +108,10 @@ internal enum TomIdentifiers {
     static func removeItem(index: Int) -> String { "remove-item-\(index)" }
     static func reopen(itemId: Int64) -> String { "reopen-\(itemId)" }
     static func restore(personId: Int64) -> String { "restore-\(personId)" }
+    // New — Dart's search cards had no keys, only an `onTap`; the debug walk
+    // and the search flow tests need a handle per hit, named for the kind
+    // and the id.
+    static func searchHitItem(itemId: Int64) -> String { "search-hit-item-\(itemId)" }
+    static func searchHitMeeting(meetingId: Int64) -> String { "search-hit-meeting-\(meetingId)" }
+    static func searchHitPerson(personId: Int64) -> String { "search-hit-person-\(personId)" }
 }

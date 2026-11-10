@@ -42,16 +42,37 @@ struct TomApp: App {
                 }
                 #endif
                 let model = AppModel(bridge: bridge, service: service)
+                #if DEBUG
+                // A launched test may name the rail section the shell opens
+                // with. This is the launch seam the Task 13 ruling needed: a
+                // section selected *here* is a first-frame value, and the
+                // first-frame focus grant is the one grant this SDK lands
+                // while every write after a programmatic navigation is
+                // refused (the Task 10 spike rulings) — so a search test
+                // drives the field's autofocus by launching *into* search
+                // rather than navigating to it. An unknown word is ignored
+                // with a log line rather than honoured: naming no section is
+                // a launch mistake, not a test mode (`TestHooks
+                // .initialSection`'s reason carried to its call site).
+                if let raw = TestHooks.initialSection {
+                    if let section = TomSection(rawValue: raw) {
+                        model.selection = section
+                    } else {
+                        NSLog("TOM ignored an unknown TOM_TEST_SECTION: \(raw)")
+                    }
+                }
+                #endif
                 // The shell's root claim: the floor under every screen's
                 // claim. The router's last-claim-wins rule means a view that
                 // claims a command answers it instead — and hands it back
                 // when it goes away. The destination commands deep-link by
                 // selecting their sidebar row — the same move a row click
                 // makes, because selection is the model's, not a route
-                // pushed on top of it. Search already selects its row;
-                // Task 13 refines its handler into putting the caret back in
-                // the open screen's own field, which is exactly what the
-                // last-claim rule makes a swap rather than a rewrite. The
+                // pushed on top of it. Search's floor handler still selects
+                // its row while any other screen is up; once the search
+                // screen is up its own claim answers ⌘F with the caret
+                // instead — exactly what the last-claim rule makes a swap
+                // rather than a rewrite. The
                 // rest are placeholders until the tasks that own the work
                 // (Person form, Export, Restore, Undo) replace them, each
                 // replacing only its own body. The claim is never released —

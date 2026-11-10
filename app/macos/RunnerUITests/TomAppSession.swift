@@ -48,10 +48,13 @@ enum TomAppSession {
 
     /// Launches TOM against scratch space: the database lands under
     /// `dbDirectory` (`TOM_TEST_DB_DIR`), when `feedBase` is given every
-    /// feed request is redirected to that origin (`TOM_TEST_FEED_BASE`), and
-    /// when `seed` is given TOM populates the scratch database from it at
-    /// launch (`TOM_TEST_SEED` — see TomKit's `TestSeed`). All three hooks
-    /// are debug-build behavior — see TomKit's `TestHooks`.
+    /// feed request is redirected to that origin (`TOM_TEST_FEED_BASE`), when
+    /// `seed` is given TOM populates the scratch database from it at launch
+    /// (`TOM_TEST_SEED` — see TomKit's `TestSeed`), and when `section` is
+    /// given TOM opens with that rail section already selected at the first
+    /// frame (`TOM_TEST_SECTION` — a `TomSection` rawValue; see TomKit's
+    /// `TestHooks`). All four hooks are debug-build behavior — see TomKit's
+    /// `TestHooks`.
     /// Waits for the main window titled "TOM" and for TOM to really be the
     /// active app before returning, so the first click of a test lands on its
     /// control rather than merely activating the app (run 16: a tap fired at
@@ -59,7 +62,7 @@ enum TomAppSession {
     /// nothing).
     @MainActor
     static func launch(
-        dbDirectory: URL, feedBase: String? = nil, seed: String? = nil
+        dbDirectory: URL, feedBase: String? = nil, seed: String? = nil, section: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
@@ -68,6 +71,9 @@ enum TomAppSession {
         }
         if let seed {
             app.launchEnvironment["TOM_TEST_SEED"] = seed
+        }
+        if let section {
+            app.launchEnvironment["TOM_TEST_SECTION"] = section
         }
         app.launch()
         let window = app.windows.matching(NSPredicate(format: "title == %@", "TOM")).firstMatch

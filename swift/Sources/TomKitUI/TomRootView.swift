@@ -45,7 +45,7 @@ public struct TomRootView: View {
             case nil, .due: DueView(model: model)
             case .people: PeopleView(model: model)
             case .feeds: FeedsView()
-            case .search: SearchView()
+            case .search: SearchView(model: model)
             }
         }
         .frame(minWidth: 720, minHeight: 560)

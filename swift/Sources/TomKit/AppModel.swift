@@ -52,6 +52,51 @@ public final class AppModel: @unchecked Sendable {
     /// deciding from exactly this bit of information.
     public var personFormPersonId: Int64?
 
+    /// The query the search screen holds. On the model rather than in the
+    /// view because Dart's search screen stayed mounted under a pushed
+    /// person route — backing out returned to the SAME query and results —
+    /// and a native section switch unmounts the screen, so the state has to
+    /// outlive it for the re-entry to show the user the same thing.
+    public var searchQuery = ""
+
+    /// The last fetch's hits, nil meaning "show nothing": either no search
+    /// has run (the screen shows its empty prompt) or the last edit went
+    /// blank. Non-nil with all three groups empty is the "no matches" case
+    /// — so nil-vs-not is the difference between the prompt and that line,
+    /// exactly Dart's `_results == null` test.
+    public private(set) var searchResults: SearchResults?
+
+    /// Runs the query against the core — Dart's `_search` semantics: trim
+    /// first, and blank shows nothing; a throw shows nothing and publishes
+    /// nothing, because a search that cannot reach the database is not an
+    /// event worth a banner. The limit is Dart's 30, unchanged.
+    public func runSearch() {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            searchResults = nil
+            return
+        }
+        searchResults = try? service.search(query: query, limit: 30)
+    }
+
+    /// Bumped when the ⌘F command should take the caret back to the open
+    /// search screen's own field instead of re-opening anything — Dart's
+    /// `_answerSearch`, which "reads as one command with one effect however
+    /// many times it is pressed". The tick stands where a stored closure
+    /// cannot: a handler kept here would hold a *copy* of the view and write
+    /// focus into the copy (the ledger's stored-copy trap), while the view's
+    /// own `onChange` of this number writes on the live instance. Production
+    /// behavior, not debug: the caret is what the user asked for, and so is
+    /// the search screen's own `.search` claim that bumps this.
+    public private(set) var searchFocusTick = 0
+
+    /// Requests the caret. Harmless with no search screen open to hear it:
+    /// everywhere else the base claim answers ⌘F by selecting the section,
+    /// and this simply ticks while nobody observes.
+    public func requestSearchFocus() {
+        searchFocusTick += 1
+    }
+
     /// Bumped whenever rows the screens show have changed through the model.
     /// Dart's home screen refreshed the queue and the people list in one
     /// `_refresh`, because they shared a screen; the split views cannot, so

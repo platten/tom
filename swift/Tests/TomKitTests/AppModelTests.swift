@@ -886,4 +886,88 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(try service.listMeetings(personId: alice.id, offset: 0, limit: 20).isEmpty)
         XCTAssertEqual(model.dataRevision, revision)
     }
+
+    // MARK: - Search state (Task 13)
+
+    /// The person, meeting and item all carrying the word, the shape Dart's
+    /// search fixture keeps: the snippet is the wire's `<mark>`-wrapped text
+    /// exactly as `search_results.json` shows it.
+    private func seededSearchShape(_ service: TomService) throws {
+        let alice = try service.createPerson(
+            draft: PersonDraft(
+                name: "Alice", cadence: .weekly, notes: "Follows the revenue pipeline"
+            )
+        )
+        try service.createMeeting(
+            draft: MeetingDraft(
+                personId: alice.id, occurredAt: Date(), summary: "Coffee chat",
+                notesMd: "Talked about the revenue deck",
+                newActionItems: ["Review revenue deck"]
+            )
+        )
+    }
+
+    /// The query lives on the model, not the view: Dart's search screen stayed
+    /// mounted under a pushed person route, so backing out returned to the
+    /// SAME query and results — a section switch unmounts the native screen,
+    /// and model-held state is what re-renders the same thing on re-entry.
+    /// Blank clears, Dart's `_search` verbatim: trim, blank → results nil.
+    func testSearchBlankClearsResults() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        try seededSearchShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        model.searchQuery = "revenue"
+        model.runSearch()
+        XCTAssertNotNil(model.searchResults)
+        XCTAssertFalse(model.searchResults!.meetings.isEmpty)
+        XCTAssertTrue(model.searchResults!.meetings[0].snippet.contains("<mark>revenue</mark>"))
+
+        model.searchQuery = "   "
+        model.runSearch()
+        XCTAssertNil(model.searchResults)
+    }
+
+    /// One query, three kinds of hit — and the item line carries "revenue
+    /// deck" in its words, which is what the screen renders with the markers
+    /// gone (`Snippet.segments` strips them; raw here still holds them).
+    func testSearchFindsAllThreeKinds() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        try seededSearchShape(service)
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        model.searchQuery = "revenue"
+        model.runSearch()
+        let results = try XCTUnwrap(model.searchResults)
+        XCTAssertGreaterThanOrEqual(results.people.count, 1)
+        XCTAssertGreaterThanOrEqual(results.meetings.count, 1)
+        XCTAssertGreaterThanOrEqual(results.items.count, 1)
+        let item = try XCTUnwrap(results.items.first)
+        XCTAssertTrue(item.item.text.contains("revenue deck"))
+        XCTAssertTrue(item.snippet.contains("revenue"))
+    }
+
+    /// A failed fetch shows NOTHING and reports nothing: Dart's `_search`
+    /// swallowed the throw into `results = null`, and the run must not
+    /// publish either — a search that cannot reach the database is not an
+    /// event worth a banner. (`TomService.close()` is idempotent — TomService.swift:32
+    /// zeroes the handle — so the defer after an early close is safe.)
+    func testSearchFailureShowsNothing() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+        service.close()
+
+        model.searchQuery = "revenue"
+        model.runSearch()
+
+        XCTAssertNil(model.searchResults)
+        XCTAssertEqual(model.reports.visible.map(\.text), [])
+        XCTAssertEqual(model.dataRevision, revision)
+    }
 }
