@@ -1,6 +1,6 @@
 [package]
 name = "tom-bridge"
-description = "flutter_rust_bridge surface over tom-core (M3)"
+description = "FFI surface over tom-core: flutter_rust_bridge (until the Swift migration) and the JSON-over-C ABI"
 version.workspace = true
 edition.workspace = true
 
@@ -14,3 +14,7 @@ tom-core = { path = "../core" }
 flutter_rust_bridge = { version = "=2.13.0", features = ["chrono"] }
 anyhow = { workspace = true }
 chrono = { workspace = true }
+# The C ABI speaks JSON: `Request` deserialization and the `{"ok": …}` /
+# `{"err": …}` envelopes. Already proven in `tom_core::service::restore`.
+serde = { workspace = true }
+serde_json = { workspace = true }

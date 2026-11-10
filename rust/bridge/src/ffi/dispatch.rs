@@ -1,0 +1,320 @@
+//! The request half of the C ABI: one JSON-in, JSON-out call that reaches
+//! every `Service` method, forwarded straight through. This replaces the
+//! flutter_rust_bridge forwarding in `api` with a `Request` enum covering the
+//! same surface method-for-method; `open_in_memory`/`open_file` are absent
+//! because those belong to `tom_open`, not to a request.
+//!
+//! Wire conventions — the Swift side mirrors these exactly, and the fixtures
+//! in `tests/fixtures` pin them:
+//!
+//! - Request: `{"method":"create_person","params":{"draft":{…}}}`. Method
+//!   names and parameter fields are the snake_case Rust names. `params` is
+//!   always present — `{}` when the method takes no parameters. (Chosen over
+//!   "omit it": serde's adjacently-tagged enum wants fieldless variants to
+//!   *omit* `params` and struct variants to *carry* a map, and one always
+//!   present is the simpler rule for both sides to hold to.)
+//! - Envelope: success `{"ok": …}`, failure `{"err": "one sentence"}`. The
+//!   error message is `TomError`'s Display text — written to be shown to the
+//!   user, not to be parsed by anyone.
+//! - Optional response fields always serialize, as `null` when absent.
+//!   Deliberate: Swift's `decodeIfPresent` reads a missing key and a `null`
+//!   alike and serde reads `null` back into `Option`, so explicit nulls cost
+//!   nothing, while `skip_serializing_if` would make a response's *key set*
+//!   depend on its data — a worse contract for a decoder to hold still.
+//!   Optional *request* fields accept both shapes (serde's `Option` reads
+//!   null or missing; `#[serde(default)]` covers the missing case).
+//! - Enums serialize as the same lowercase strings `as_str` writes ("weekly",
+//!   "open", "url"). Dates are "YYYY-MM-DD"; timestamps are ISO-8601 UTC with
+//!   fractional seconds present only when nonzero (chrono's serde default),
+//!   so readers must accept both `…:14:30Z` and `…:14:30.5Z`.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+use tom_core::domain::{FeedSourceKind, Meeting};
+use tom_core::error::Result;
+use tom_core::service::{ImportReport, MeetingDraft, PersonDraft, Service};
+
+/// One feed's result from `sync_feed` — the wire shape the old FRB surface
+/// called `SyncOutcome`; owned here now because it is a wire type, not a
+/// domain or service concept.
+#[derive(Debug, Serialize)]
+pub struct SyncOutcome {
+    pub feed_id: i64,
+    pub report: ImportReport,
+}
+
+/// Every callable method, tagged by its snake_case wire name. Struct fields
+/// are the parameters; `#[serde(default)]` marks the optional ones.
+#[derive(Debug, serde::Deserialize)]
+#[serde(tag = "method", content = "params", rename_all = "snake_case")]
+pub enum Request {
+    // People ----------------------------------------------------------------
+    CreatePerson {
+        draft: PersonDraft,
+    },
+    UpdatePerson {
+        id: i64,
+        draft: PersonDraft,
+    },
+    GetPerson {
+        id: i64,
+    },
+    ListPeople {
+        include_archived: bool,
+    },
+    FindPersonByName {
+        name: String,
+    },
+    SetPersonArchived {
+        id: i64,
+        archived: bool,
+    },
+
+    // Meetings ----------------------------------------------------------------
+    CreateMeeting {
+        draft: MeetingDraft,
+    },
+    GetMeeting {
+        id: i64,
+    },
+    UpdateMeeting {
+        meeting: Meeting,
+    },
+    DeleteMeeting {
+        id: i64,
+    },
+    ListMeetings {
+        person_id: i64,
+        offset: i64,
+        limit: i64,
+    },
+    ListRecentMeetings {
+        limit: i64,
+    },
+    LastMeetingDate {
+        person_id: i64,
+    },
+
+    // Action items ------------------------------------------------------------
+    CreateItem {
+        person_id: i64,
+        #[serde(default)]
+        source_meeting_id: Option<i64>,
+        text: String,
+    },
+    GetItem {
+        id: i64,
+    },
+    ListOpenItems {},
+    ListOpenItemsForPerson {
+        person_id: i64,
+    },
+    ListDoneItemsForPerson {
+        person_id: i64,
+    },
+    OpenItemCount {
+        person_id: i64,
+    },
+    CompleteItem {
+        id: i64,
+    },
+    ReopenItem {
+        id: i64,
+    },
+    CarryItem {
+        id: i64,
+    },
+    SetItemPinned {
+        id: i64,
+        pinned: bool,
+    },
+    EditItemText {
+        id: i64,
+        text: String,
+    },
+
+    // Calendar ----------------------------------------------------------------
+    SyncFeed {
+        label: String,
+        kind: FeedSourceKind,
+        source: String,
+        ics_text: String,
+        #[serde(default)]
+        etag: Option<String>,
+    },
+    ListFeeds {},
+    MarkFeedChecked {
+        id: i64,
+        at: DateTime<Utc>,
+    },
+    GetFeed {
+        id: i64,
+    },
+    FeedRefreshMinutes {},
+    SetFeedRefreshMinutes {
+        #[serde(default)]
+        minutes: Option<i64>,
+    },
+    NextEventForPerson {
+        person_id: i64,
+    },
+    UpcomingEvents {
+        within_days: i64,
+    },
+
+    // Search ------------------------------------------------------------------
+    Search {
+        query: String,
+        limit: i64,
+    },
+
+    // Due report --------------------------------------------------------------
+    DueReport {
+        today: NaiveDate,
+    },
+
+    // Backup ------------------------------------------------------------------
+    ExportJson {},
+    CheckRestoreJson {
+        text: String,
+    },
+    CurrentCounts {},
+    RestoreJson {
+        text: String,
+    },
+    RestoreBackupPath {},
+}
+
+/// A finished call: which envelope, and its serialized bytes. The C shim
+/// writes `json` and returns `ok` as the status code; nothing prefixes or
+/// re-reads the string to decide.
+pub struct Outcome {
+    pub ok: bool,
+    pub json: String,
+}
+
+/// Parse `request_json` and run it. Never fails at the envelope level: a
+/// malformed request, an unknown method, or a service error all come back as
+/// an `err` envelope carrying the one-sentence message.
+pub fn dispatch(service: &Service, request_json: &str) -> Outcome {
+    let result = serde_json::from_str::<Request>(request_json)
+        .map_err(|e| format!("malformed request: {e}"))
+        .and_then(|request| call(service, request).map_err(|e| e.to_string()));
+    match result {
+        Ok(value) => Outcome {
+            ok: true,
+            json: json!({ "ok": value }).to_string(),
+        },
+        Err(message) => Outcome {
+            ok: false,
+            json: err_json(&message),
+        },
+    }
+}
+
+/// The `{"err": …}` envelope. Serialization escapes the message, so a quote
+/// or newline inside an error sentence cannot break the envelope itself —
+/// which is also why a panic message goes through here.
+pub(crate) fn err_json(message: &str) -> String {
+    json!({ "err": message }).to_string()
+}
+
+/// A service result as envelope payload. The `?` inside lifts a
+/// `serde_json::Error` into `TomError` (its `#[from]` arm); serialization of
+/// these plain structs cannot actually fail, but the shape keeps every arm
+/// honest without a `panic` on serialization error.
+fn wire<T: Serialize>(value: T) -> Result<Value> {
+    Ok(serde_json::to_value(value)?)
+}
+
+/// Every method of the old FRB surface, one match arm each, in the same
+/// order and grouping as `api/mod.rs`. Results serialize straight into the
+/// envelope; `()` becomes JSON `null`.
+fn call(service: &Service, request: Request) -> Result<Value> {
+    use Request::*;
+    match request {
+        CreatePerson { draft } => wire(service.create_person(&draft)?),
+        UpdatePerson { id, draft } => wire(service.update_person(id, &draft)?),
+        GetPerson { id } => wire(service.get_person(id)?),
+        ListPeople { include_archived } => wire(service.list_people(include_archived)?),
+        FindPersonByName { name } => wire(service.find_person_by_name(&name)?),
+        SetPersonArchived { id, archived } => {
+            service.set_person_archived(id, archived)?;
+            Ok(Value::Null)
+        }
+
+        CreateMeeting { draft } => wire(service.create_meeting(&draft)?),
+        GetMeeting { id } => wire(service.get_meeting(id)?),
+        UpdateMeeting { meeting } => wire(service.update_meeting(&meeting)?),
+        DeleteMeeting { id } => {
+            service.delete_meeting(id)?;
+            Ok(Value::Null)
+        }
+        ListMeetings {
+            person_id,
+            offset,
+            limit,
+        } => wire(service.list_meetings(person_id, offset, limit)?),
+        ListRecentMeetings { limit } => wire(service.list_recent_meetings(limit)?),
+        LastMeetingDate { person_id } => wire(service.last_meeting_date(person_id)?),
+
+        CreateItem {
+            person_id,
+            source_meeting_id,
+            text,
+        } => wire(service.create_item(person_id, source_meeting_id, &text)?),
+        GetItem { id } => wire(service.get_item(id)?),
+        ListOpenItems {} => wire(service.list_open_items()?),
+        ListOpenItemsForPerson { person_id } => {
+            wire(service.list_open_items_for_person(person_id)?)
+        }
+        ListDoneItemsForPerson { person_id } => {
+            wire(service.list_done_items_for_person(person_id)?)
+        }
+        OpenItemCount { person_id } => wire(service.open_item_count(person_id)?),
+        CompleteItem { id } => wire(service.complete_item(id)?),
+        ReopenItem { id } => wire(service.reopen_item(id)?),
+        CarryItem { id } => wire(service.carry_item(id)?),
+        SetItemPinned { id, pinned } => wire(service.set_item_pinned(id, pinned)?),
+        EditItemText { id, text } => wire(service.edit_item_text(id, &text)?),
+
+        SyncFeed {
+            label,
+            kind,
+            source,
+            ics_text,
+            etag,
+        } => {
+            let (feed_id, report) =
+                service.sync_feed(&label, kind, &source, &ics_text, etag.as_deref())?;
+            wire(SyncOutcome { feed_id, report })
+        }
+        ListFeeds {} => wire(service.list_feeds()?),
+        MarkFeedChecked { id, at } => {
+            service.mark_feed_checked(id, at)?;
+            Ok(Value::Null)
+        }
+        GetFeed { id } => wire(service.get_feed(id)?),
+        FeedRefreshMinutes {} => wire(service.feed_refresh_minutes()?),
+        SetFeedRefreshMinutes { minutes } => {
+            service.set_feed_refresh_minutes(minutes)?;
+            Ok(Value::Null)
+        }
+        NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),
+        UpcomingEvents { within_days } => wire(service.upcoming_events(within_days)?),
+
+        Search { query, limit } => wire(service.search(&query, limit)?),
+
+        DueReport { today } => wire(service.due_report(today)?),
+
+        ExportJson {} => wire(service.export_json()?),
+        CheckRestoreJson { text } => wire(service.check_restore_json(&text)?),
+        CurrentCounts {} => wire(service.current_counts()?),
+        RestoreJson { text } => wire(service.restore_json(&text)?),
+        // Not a `Result`: the answer is simply "no file", and "no file" is a
+        // fact the home screen reads on every refresh, not an error.
+        RestoreBackupPath {} => Ok(json!(service.restore_backup_path())),
+    }
+}
