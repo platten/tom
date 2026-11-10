@@ -42,7 +42,7 @@ public struct TomRootView: View {
             .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         } detail: {
             switch model.selection {
-            case nil, .due: DueView()
+            case nil, .due: DueView(model: model)
             case .people: PeopleView()
             case .feeds: FeedsView()
             case .search: SearchView()

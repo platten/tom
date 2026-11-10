@@ -28,6 +28,19 @@ struct TomApp: App {
             do {
                 let bridge = try Bridge.load()
                 let service = try openDefaultTom(bridge: bridge)
+                // A launched test's seed lands before the first frame — the
+                // whole document is decoded before a single row is written
+                // (`TestSeed`), so a malformed one leaves an empty database
+                // and this log line, never a half-seeded one and a crash:
+                // NSLog-and-continue, because the failing UI test is itself
+                // the loud report, and a test harness that took the app down
+                // would report less, not more.
+                #if DEBUG
+                if let seed = TestHooks.seedJSON {
+                    do { try TestSeed.apply(seed, to: service) }
+                    catch { NSLog("TOM could not apply its test seed: \(error)") }
+                }
+                #endif
                 let model = AppModel(bridge: bridge, service: service)
                 // The shell's root claim: the floor under every screen's
                 // claim. The router's last-claim-wins rule means a view that

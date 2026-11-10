@@ -16,6 +16,8 @@
 		AA810000000000000000000002 /* SpikeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000003 /* SpikeTests.swift */; };
 		AA810000000000000000000003 /* MenuBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000004 /* MenuBarTests.swift */; };
 		AA810000000000000000000004 /* ShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000005 /* ShellTests.swift */; };
+		AA810000000000000000000005 /* DueListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000006 /* DueListTests.swift */; };
+		AA810000000000000000000006 /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000007 /* WidgetTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -54,6 +56,8 @@
 		AA800000000000000000000003 /* SpikeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000004 /* MenuBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000005 /* ShellTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellTests.swift; sourceTree = "<group>"; };
+		AA800000000000000000000006 /* DueListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DueListTests.swift; sourceTree = "<group>"; };
+		AA800000000000000000000007 /* WidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -160,6 +164,8 @@
 				AA800000000000000000000003 /* SpikeTests.swift */,
 				AA800000000000000000000004 /* MenuBarTests.swift */,
 				AA800000000000000000000005 /* ShellTests.swift */,
+				AA800000000000000000000006 /* DueListTests.swift */,
+				AA800000000000000000000007 /* WidgetTests.swift */,
 			);
 			path = RunnerUITests;
 			sourceTree = "<group>";
@@ -351,6 +357,8 @@
 				AA810000000000000000000002 /* SpikeTests.swift in Sources */,
 				AA810000000000000000000003 /* MenuBarTests.swift in Sources */,
 				AA810000000000000000000004 /* ShellTests.swift in Sources */,
+				AA810000000000000000000005 /* DueListTests.swift in Sources */,
+				AA810000000000000000000006 /* WidgetTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

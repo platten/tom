@@ -2,11 +2,11 @@ import Foundation
 
 #if DEBUG
 // Debug-only environment seams that let a UI test aim TOM at scratch space: a
-// temp database directory and a loopback feed origin. Every XCUITest launches
-// the app with these set, so nothing it drives can reach the real `~/.tom` or
-// the real internet. They exist only in debug builds — release TOM never reads
-// them (`#if DEBUG` around the enum is what makes an accidental dependency a
-// compile error there, not a silent hook).
+// temp database directory, a loopback feed origin, and a launch seed. Every
+// XCUITest launches the app with the first two set, so nothing it drives can
+// reach the real `~/.tom` or the real internet. They exist only in debug
+// builds — release TOM never reads them (`#if DEBUG` around the enum is what
+// makes an accidental dependency a compile error there, not a silent hook).
 public enum TestHooks {
     /// Directory to hold `tom.db` instead of `<home>/.tom`; created when the
     /// database opens if it is not there yet.
@@ -18,6 +18,14 @@ public enum TestHooks {
     /// before a request, path and query intact.
     public static var feedBase: String? {
         ProcessInfo.processInfo.environment["TOM_TEST_FEED_BASE"]
+    }
+
+    /// Small JSON describing people, meetings, and feeds to populate the
+    /// scratch database with at launch (see `TestSeed`). Deliberately *not*
+    /// part of `enabled`: a seed without a scratch database would aim at the
+    /// real home, which is a launch mistake, not a test mode to honour.
+    public static var seedJSON: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_SEED"]
     }
 
     /// Whether this process was launched as a test at all.

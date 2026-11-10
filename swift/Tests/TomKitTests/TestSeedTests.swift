@@ -1,0 +1,148 @@
+import Foundation
+import XCTest
+
+@testable import TomKit
+
+// The launch seed the XCUITest ports use (`TestHooks.seedJSON`, applied by the
+// app at launch through `TestSeed.apply`). The point of applying seeds through
+// the *real* service calls is that nothing here bypasses the core: the same
+// `create_person` / `create_meeting` / `sync_feed` validation the user's own
+// forms run is what a seed runs, so a seed that works in a UI test could not
+// hide a wire violation. These tests drive `apply` directly — the app's
+// launch wiring is what the XCUITest ports then ride on.
+//
+// Relative day counts (`anchorDaysAgo`, `occurredDaysAgo`) rather than fixed
+// dates are the shape on purpose: a ported Dart test computed its anchors from
+// `DateTime.now().subtract(...)` at run time, and a seed format that keeps
+// that property stays deterministic on every future run date.
+
+@MainActor
+final class TestSeedTests: XCTestCase {
+    /// The day `days` before today, in UTC — how a test states "the
+    /// `anchorDaysAgo`th day back" without praying about the machine's zone.
+    private func dayMinus(_ days: Int) -> CalendarDay {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let shifted = calendar.date(byAdding: .day, value: -days, to: Date())!
+        let parts = calendar.dateComponents([.year, .month, .day], from: shifted)
+        // Every shifted day is a real day; a nil would be a broken test.
+        return CalendarDay(year: parts.year!, month: parts.month!, day: parts.day!)!
+    }
+
+    /// (a) Seeded people land through `create_person` with their cadence and
+    /// an anchor `anchorDaysAgo` days back — and the due report agrees, which
+    /// is the property the queue ports stand on (Alice weekly 20 days back is
+    /// due; Bob monthly 5 days back is not).
+    func testSeededPeopleLandWithTheirCadenceAndRelativeAnchor() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let json = """
+        {"people":[
+          {"name":"Alice","email":"alice@example.com","cadence":"weekly","anchorDaysAgo":20},
+          {"name":"Bob","cadence":"monthly","anchorDaysAgo":5}
+        ]}
+        """
+        try TestSeed.apply(json, to: service)
+
+        let people = try service.listPeople()
+        XCTAssertEqual(people.map(\.name), ["Alice", "Bob"])
+        let alice = people[0]
+        XCTAssertEqual(alice.email, "alice@example.com")
+        XCTAssertEqual(alice.cadence, .weekly)
+        XCTAssertEqual(alice.cadenceAnchor, dayMinus(20))
+        // The due report agrees with the anchor: exactly Alice is queued.
+        let due = try service.dueReport(today: utcToday())
+        XCTAssertEqual(due.map(\.name), ["Alice"])
+    }
+
+    /// (b) A seeded meeting lands on the person named in it, and moving the
+    /// last-meeting date is what moves the due date — the widget port's
+    /// "1d overdue" comes from a meeting 8 days ago on a weekly person.
+    func testSeededMeetingLandsOnItsPersonAndMovesTheLastMetDate() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let json = """
+        {"people":[{"name":"Alice","cadence":"weekly","anchorDaysAgo":20}],
+         "meetings":[{"person":"Alice","occurredDaysAgo":8,"summary":"Sync"}]}
+        """
+        try TestSeed.apply(json, to: service)
+
+        let alice = try service.listPeople()[0]
+        XCTAssertEqual(try service.lastMeetingDate(personId: alice.id), dayMinus(8))
+        // The meeting carried its summary, and it is the recent meeting the
+        // person screens will list.
+        XCTAssertEqual(try service.listRecentMeetings(limit: 1).first?.summary, "Sync")
+    }
+
+    /// (c) A seeded feed applies its ICS through the same `sync_feed` call the
+    /// feeds screen's paste path drives (no HTTP — pasted text never touches
+    /// the network), and the event's attendee email books it onto the person.
+    func testSeededFeedBringsItsBookedEventToItsPerson() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        // The ICS text carries real CRLF line endings, so the seed document
+        // is assembled and serialized rather than written as a literal.
+        let doc = icsDoc(
+            uid: "seed@booked",
+            summary: "1:1 Alice",
+            attendees: ["alice@example.com"],
+            start: utcDate(year: 2027, month: 6, day: 1, hour: 9)
+        )
+        let payload: [String: Any] = [
+            "people": [["name": "Alice", "email": "alice@example.com",
+                        "cadence": "weekly", "anchorDaysAgo": 20]],
+            "feeds": [["label": "Work", "source": "https://feeds.test/work.ics",
+                       "ics": doc]],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        try TestSeed.apply(String(decoding: data, as: UTF8.self), to: service)
+
+        let feeds = try service.listFeeds()
+        XCTAssertEqual(feeds.map(\.label), ["Work"])
+        XCTAssertEqual(feeds[0].sourceKind, .url)
+        let alice = try service.listPeople()[0]
+        let booked = try service.nextEventForPerson(personId: alice.id)
+        XCTAssertEqual(booked?.summary, "1:1 Alice")
+        XCTAssertEqual(booked?.startAt, utcDate(year: 2027, month: 6, day: 1, hour: 9))
+    }
+
+    /// (d) A malformed seed throws before anything is written — decode-first
+    /// is the guarantee that lets the app NSLog-and-continue at launch
+    /// without leaving a half-seeded database behind a loud log line.
+    func testMalformedSeedRefusesBeforeWritingAnything() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        // Not JSON at all…
+        XCTAssertThrowsError(try TestSeed.apply("not json", to: service))
+        // …and JSON of the wrong shape (a person with no cadence): both are
+        // refusals that wrote nothing.
+        let message = tomErrorMessage {
+            try TestSeed.apply(#"{"people":[{"name":"Solo"}]}"#, to: service)
+        }
+        XCTAssertNotNil(message)
+        XCTAssertTrue(try service.listPeople().isEmpty, "a refused seed wrote people")
+    }
+
+    /// (e) A meeting naming someone the seed's own people list does not add
+    /// is a refusal — a typo'd name fails loudly instead of silently
+    /// attaching the meeting to nobody.
+    func testSeededMeetingNamingAnUnknownPersonRefuses() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let message = tomErrorMessage {
+            try TestSeed.apply(
+                #"""
+                {"people":[{"name":"Alice","cadence":"weekly","anchorDaysAgo":20}],
+                 "meetings":[{"person":"Alicia","occurredDaysAgo":8,"summary":"Sync"}]}
+                """#,
+                to: service
+            )
+        }
+        XCTAssertNotNil(message)
+    }
+}

@@ -137,4 +137,186 @@ final class AppModelTests: XCTestCase {
         model.publish("Backup written")
         XCTAssertEqual(model.reports.visible.map(\.text), ["Backup written"])
     }
+
+    // Task 9 moves the queue screen's two model-side promises into `AppModel`:
+    // a due row selects its person over in People (the People screen reads
+    // `selectedPersonId` once it exists), and the home-screen ⌘R wording —
+    // `home_screen.dart`'s `_refreshFeeds` ported sentence-for-sentence, one
+    // test per branch so the sentence that appears pins the branch that fired.
+
+    /// A row press moves the detail to People and remembers which person,
+    /// the two halves the UI test can then see (the swap) and read (the id).
+    func testShowPersonSelectsPeopleAndRemembersThePerson() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.showPerson(id: alice.id)
+        XCTAssertEqual(model.selection, .people)
+        XCTAssertEqual(model.selectedPersonId, alice.id)
+    }
+
+    /// Branch 1: "unscheduled" outranks everything — even a database with no
+    /// feeds whatsoever reports the missing schedule, not the missing feed,
+    /// exactly as the Dart handler checked `scheduled` first.
+    func testHomeRefreshWithoutScheduleSaysThereIsNothingToRefresh() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.refresher.setPolicy(FeedRefreshPolicy(interval: nil))
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["There is no feed schedule here to refresh"]
+        )
+    }
+
+    /// Branch 2: a schedule on a database with no URL feed says so plainly —
+    /// nothing is fetched, so nothing else is reported.
+    func testHomeRefreshWithNoURLFeedSaysThereIsNothingToFetch() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["No URL feed is stored, so there is nothing to fetch"]
+        )
+    }
+
+    /// Branch 3: while a pass is already in flight the second press sends the
+    /// reader to the feeds screen instead of starting a second pass — and the
+    /// first pass's own line lands afterwards, in order, on the same stack.
+    func testHomeRefreshWhileAPassRunsSendsYouToTheFeedsScreen() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        _ = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "r@home", summary: "1:1 Alice",
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        let gate = Gate()
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.result(.notModified), for: url, gate: gate)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+
+        let pass = Task { await model.refreshFeedsFromHome() }
+        // One request seen and parked at the gate: the pass is genuinely
+        // mid-flight, the same way the refresher's overlap test learns it.
+        try await fetcher.waitedUntilAtLeast(1)
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Already fetching — open the feeds screen to see which"]
+        )
+        // The first pass finishes and reports its own line beside the refusal.
+        await gate.openNow()
+        await pass.value
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            [
+                "Already fetching — open the feeds screen to see which",
+                "Work: up to date",
+            ]
+        )
+    }
+
+    /// Branch 4: every URL feed already checked recently means the due-only
+    /// pass attempts nothing — and the home wording says "nothing was
+    /// fetched", not the feeds-card wording, because on this screen the card
+    /// is the explanation. The fake has no queued answer on purpose: had the
+    /// pass forced every feed, its loud "no answer queued" line would land
+    /// where this assertion expects the quiet one.
+    func testHomeRefreshAfterEveryFeedWasRecentlyCheckedSaysNothingWasFetched() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let stored = try service.syncFeed(
+            label: "Work", kind: .url, source: "https://feeds.test/work.ics",
+            icsText: icsDoc(uid: "n@home", summary: "1:1 Alice",
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        try service.markFeedChecked(id: stored.feedId, at: Date())
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: FakeFetcher()
+        )
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Nothing was fetched — see the card on this screen"]
+        )
+    }
+
+    /// Branch 5: failures outrank ordinary lines, and every failed feed is
+    /// named — the joined sentence the Dart handler built from
+    /// `failed.map(…).join(' · ')`.
+    func testHomeRefreshJoinsEveryFailedFeedLine() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let urlA = "https://feeds.test/a.ics"
+        let urlB = "https://feeds.test/b.ics"
+        let doc = icsDoc(uid: "j@home", summary: "1:1", start: utcDate(year: 2027, month: 6, day: 1))
+        _ = try service.syncFeed(label: "A", kind: .url, source: urlA, icsText: doc, etag: nil)
+        _ = try service.syncFeed(label: "B", kind: .url, source: urlB, icsText: doc, etag: nil)
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.fail(FeedFetchError(url: urlA, status: 500)), for: urlA)
+        await fetcher.offer(.fail(FeedFetchError(url: urlB, status: 503)), for: urlB)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            [
+                "A: feed \(urlA) responded with HTTP 500"
+                    + " · B: feed \(urlB) responded with HTTP 503"
+            ]
+        )
+    }
+
+    /// Branch 6: an ordinary pass reports its attempt lines joined the same
+    /// way — the inserted/updated sentence, not a problem sentence.
+    func testHomeRefreshReportsAnOrdinaryPassLine() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        _ = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "o@home", summary: "1:1 Alice",
+                           attendees: ["alice@example.com"],
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        // The pass re-syncs from a fresh fetch: the fake answers with an ICS
+        // holding one event the import inserts.
+        let fetcher = FakeFetcher()
+        await fetcher.offer(
+            .result(.fresh(
+                text: icsDoc(uid: "new@home", summary: "1:1 Alice",
+                             attendees: ["alice@example.com"],
+                             start: utcDate(year: 2027, month: 7, day: 1, hour: 9)),
+                etag: "e1"
+            )),
+            for: url
+        )
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Work: 1 inserted, 0 updated"]
+        )
+    }
 }

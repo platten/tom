@@ -47,20 +47,27 @@ enum TomAppSession {
     private static let bundleID = "com.platen.tom"
 
     /// Launches TOM against scratch space: the database lands under
-    /// `dbDirectory` (`TOM_TEST_DB_DIR`), and when `feedBase` is given every
-    /// feed request is redirected to that origin (`TOM_TEST_FEED_BASE`). Both
-    /// hooks are debug-build behavior — see TomKit's `TestHooks`.
+    /// `dbDirectory` (`TOM_TEST_DB_DIR`), when `feedBase` is given every
+    /// feed request is redirected to that origin (`TOM_TEST_FEED_BASE`), and
+    /// when `seed` is given TOM populates the scratch database from it at
+    /// launch (`TOM_TEST_SEED` — see TomKit's `TestSeed`). All three hooks
+    /// are debug-build behavior — see TomKit's `TestHooks`.
     /// Waits for the main window titled "TOM" and for TOM to really be the
     /// active app before returning, so the first click of a test lands on its
     /// control rather than merely activating the app (run 16: a tap fired at
     /// t=3.7s while TOM was still settling synthesized cleanly and pressed
     /// nothing).
     @MainActor
-    static func launch(dbDirectory: URL, feedBase: String? = nil) -> XCUIApplication {
+    static func launch(
+        dbDirectory: URL, feedBase: String? = nil, seed: String? = nil
+    ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
         if let feedBase {
             app.launchEnvironment["TOM_TEST_FEED_BASE"] = feedBase
+        }
+        if let seed {
+            app.launchEnvironment["TOM_TEST_SEED"] = seed
         }
         app.launch()
         let window = app.windows.matching(NSPredicate(format: "title == %@", "TOM")).firstMatch
@@ -168,6 +175,43 @@ enum TomAppSession {
     /// string) — callers decide whether absence is a failure.
     static func text(_ app: XCUIApplication, identifier: String) -> String? {
         element(app, identifier: identifier).value as? String
+    }
+
+    /// The content element whose text is exactly `text` — the `value`
+    /// channel Task 8's attribute dump established as this SDK's content
+    /// attribute (List rows and Text alike carry their words there). A flow
+    /// test asserting "the screen says this sentence" asks through here.
+    static func textElement(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "value == %@", text)
+        ).firstMatch
+    }
+
+    /// The content element whose text *contains* `text` — for the subtitles
+    /// that carry more words than an assertion cares to name.
+    static func textElementContaining(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "value CONTAINS %@", text)
+        ).firstMatch
+    }
+
+    /// "Presses" the row named by `identifier` the only way this runner can
+    /// press a plain focusable element: wait for it to hold keyboard focus,
+    /// then type Return at it — the same proven typed-key channel `tap` rides
+    /// for default buttons, aimed at the focused element instead of at a
+    /// field. The precondition is the product's focus contract (a screen
+    /// that owns focus puts it on its rows); a row no view ever focuses
+    /// fails the wait, which is the honest failure — see `enter`.
+    @MainActor
+    static func pressFocused(_ app: XCUIApplication, identifier: String) throws {
+        bringForward(app)
+        let focused = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == 1", identifier)
+        ).firstMatch
+        guard focused.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        focused.typeText("\r")
     }
 
     /// Fires the menu command `itemTitle` and returns. Activates TOM first:

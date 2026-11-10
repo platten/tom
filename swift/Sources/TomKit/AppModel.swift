@@ -31,6 +31,14 @@ public final class AppModel: @unchecked Sendable {
     /// beat and for any future window that shows no section at all.
     public var selection: TomSection?
 
+    /// Which person the People section should be showing, nil meaning "the
+    /// list itself". Set by `showPerson` — the move a due-queue row makes —
+    /// and read by the People screen (Task 10) the way Dart's home screen
+    /// handed a tapped person to `_PeopleScreen` via a pushed route: the
+    /// native shell has no route to push, so the *person* rides along in
+    /// the model while the *section* rides in `selection`.
+    public var selectedPersonId: Int64?
+
     public init(
         bridge: Bridge,
         service: TomService,
@@ -98,5 +106,52 @@ public final class AppModel: @unchecked Sendable {
     /// hand between the menu being drawn and the click.
     public func refreshUndoAvailability() {
         router.setAvailable(.undoRestore, (try? service.restoreBackupPath()) != nil)
+    }
+
+    /// The move a due-queue row makes: the detail goes to People and shows
+    /// *this* person, the two moves one property cannot carry alone (see
+    /// `selectedPersonId`). The People screen consumes it when it exists;
+    /// until then the selection alone is the observable half, and tests pin
+    /// both.
+    public func showPerson(id: Int64) {
+        selection = .people
+        selectedPersonId = id
+    }
+
+    /// The home-screen ⌘R handler, ported sentence-for-sentence from
+    /// `home_screen.dart`'s `_refreshFeeds`, in the Dart order: the missing
+    /// schedule outranks everything, then a pass already running, then the
+    /// feeds there are to try, and finally what the pass made of the try —
+    /// failures joined, nothing-fetched pointing at the card, ordinary lines
+    /// joined. Deliberately never `force`: the due-only pass is what lets the
+    /// quiet "nothing was fetched" branch exist at all.
+    public func refreshFeedsFromHome() async {
+        guard refresher.policy.scheduled else {
+            publish("There is no feed schedule here to refresh")
+            return
+        }
+        guard !refresher.running else {
+            publish("Already fetching — open the feeds screen to see which")
+            return
+        }
+        // A `listFeeds` throw means the database itself is broken; answering
+        // "no feeds" here is the honest fall-through because the pass would
+        // hit the same wall a moment later with its own loud problem line.
+        let fetchable = ((try? service.listFeeds()) ?? []).filter(isFetchable)
+        guard !fetchable.isEmpty else {
+            publish("No URL feed is stored, so there is nothing to fetch")
+            return
+        }
+        let attempts = await refresher.refreshPass()
+        let failed = attempts.filter(\.failed)
+        if !failed.isEmpty {
+            publish(failed.map(\.line).joined(separator: " · "))
+            return
+        }
+        guard !attempts.isEmpty else {
+            publish("Nothing was fetched — see the card on this screen")
+            return
+        }
+        publish(attempts.map(\.line).joined(separator: " · "))
     }
 }

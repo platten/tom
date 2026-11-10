@@ -3,9 +3,10 @@ import XCTest
 
 @testable import TomKit
 
-// The two debug-only environment seams every XCUITest will launch with, plus the
-// file-backed behavior only a file-backed database can prove: the pre-restore
-// snapshot. Everything here lives under `FileManager.default.temporaryDirectory`
+// The debug-only environment seams every XCUITest will launch with — the
+// database directory, the feed origin, and the launch seed Task 9 adds — plus
+// the file-backed behavior only a file-backed database can prove: the
+// pre-restore snapshot. Everything here lives under `FileManager.default.temporaryDirectory`
 // — the real `~/.tom` stays untouched, which is exactly what the `home:` seam of
 // `openDefaultTom` was cut for.
 
@@ -168,5 +169,19 @@ final class HooksTests: XCTestCase {
         let report = try target.restoreJson(text: exported)
         XCTAssertNil(report.backupPath)
         XCTAssertNil(try target.restoreBackupPath())
+    }
+
+    /// The third seam is data, not a mode: `TOM_TEST_SEED` reads through when
+    /// set and closes when not, and a seed on its own does not switch
+    /// `enabled` — without a scratch database a seed would aim at the real
+    /// home, which is a launch mistake, not a test mode worth honouring.
+    /// (`TomAppSession.launch` always sets the database directory, so every
+    /// real seed launch is a full scratch launch anyway.)
+    func testSeedHookIsDataNotAMode() throws {
+        try withEnv("TOM_TEST_SEED", "{\"people\":[]}") {
+            XCTAssertEqual(TestHooks.seedJSON, "{\"people\":[]}")
+            XCTAssertFalse(TestHooks.enabled)
+        }
+        XCTAssertNil(TestHooks.seedJSON)
     }
 }
