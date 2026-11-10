@@ -23,6 +23,25 @@ enum TomAppSession {
     /// How long a wait has before the element is declared gone.
     private static let timeout: TimeInterval = 10
 
+    /// A fresh scratch database directory for one launch, named `prefix`-UUID.
+    /// The test never creates it — creating it is the app's job
+    /// (`TOM_TEST_DB_DIR` makes TomKit build the directory) — and it lives
+    /// inside TOM's own sandbox container because that is the only place
+    /// sandboxed TOM may write. The real home comes from `getpwuid`, not
+    /// `FileManager`'s: the runner process is itself sandboxed into its own
+    /// container and its home redirects there, so a `FileManager`-derived path
+    /// lands double-nested inside the runner's container, where TOM can never
+    /// write (SpikeTests run 4). `SpikeTests` keeps its own copy — the spike
+    /// is a frozen record of what each run learned; every flow test from
+    /// Task 7 on calls this instead.
+    static func scratch(prefix: String) -> URL {
+        let realHome = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+        return URL(fileURLWithPath: realHome, isDirectory: true)
+            .appendingPathComponent("Library/Containers/com.platen.tom/Data", isDirectory: true)
+            .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
+    }
+
     /// TOM's bundle id — the façade is TOM-specific; the menu-bar probe in
     /// run 11 matched on it too.
     private static let bundleID = "com.platen.tom"
