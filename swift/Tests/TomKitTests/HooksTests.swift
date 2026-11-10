@@ -9,37 +9,8 @@ import XCTest
 // — the real `~/.tom` stays untouched, which is exactly what the `home:` seam of
 // `openDefaultTom` was cut for.
 
-/// Runs `body` with `name` set to `value`, restoring whatever was there before
-/// (including nothing) on the way out, so a hook never leaks into the next test.
-private func withEnv(_ name: String, _ value: String, _ body: () throws -> Void) throws {
-    let previous = getenv(name).map { String(cString: $0) }
-    setenv(name, value, 1)
-    defer {
-        if let previous {
-            setenv(name, previous, 1)
-        } else {
-            unsetenv(name)
-        }
-    }
-    try body()
-}
-
-/// The same seam for `await`ing bodies. The body crosses isolation, so it is
-/// `sending`; the environment it mutates is process-global anyway.
-private func withEnv(
-    _ name: String, _ value: String, _ body: sending () async throws -> Void
-) async throws {
-    let previous = getenv(name).map { String(cString: $0) }
-    setenv(name, value, 1)
-    defer {
-        if let previous {
-            setenv(name, previous, 1)
-        } else {
-            unsetenv(name)
-        }
-    }
-    try await body()
-}
+// `withEnv` lives in `TestSupport.swift` since Task 6 — `AppModelTests` reads
+// the same launch gate this file tests.
 
 @MainActor
 final class HooksTests: XCTestCase {

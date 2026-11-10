@@ -62,6 +62,15 @@ enum TestSupport {
         let bridge = try Bridge.load()
         return try TomService(bridge: bridge, handle: bridge.open(path: nil))
     }
+
+    /// The same pair `makeInMemoryService` builds internally, handed out whole:
+    /// whoever owns a service owns the `Bridge` it was opened through
+    /// (`AppModel` takes both), and the service's own reference is
+    /// deliberately private.
+    static func makeInMemoryPair() throws -> (Bridge, TomService) {
+        let bridge = try Bridge.load()
+        return (bridge, try TomService(bridge: bridge, handle: bridge.open(path: nil)))
+    }
 }
 
 extension XCTestCase {
@@ -141,4 +150,112 @@ func icsDoc(
     lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
     return lines.joined(separator: "\r\n")
+}
+
+/// Runs `body` with `name` set to `value`, restoring whatever was there before
+/// (including nothing) on the way out, so a hook never leaks into the next
+/// test. Both spellings live here since Task 6 because two test files now
+/// drive production code off the environment — `HooksTests` against the hooks
+/// themselves, `AppModelTests` against the launch gate that reads them — and
+/// an environment leaking between tests is a lying test.
+func withEnv(_ name: String, _ value: String, _ body: () throws -> Void) throws {
+    let previous = getenv(name).map { String(cString: $0) }
+    setenv(name, value, 1)
+    defer {
+        if let previous {
+            setenv(name, previous, 1)
+        } else {
+            unsetenv(name)
+        }
+    }
+    try body()
+}
+
+/// The same seam for `await`ing bodies. The body crosses isolation, so it is
+/// `sending`; the environment it mutates is process-global anyway.
+func withEnv(
+    _ name: String, _ value: String, _ body: sending () async throws -> Void
+) async throws {
+    let previous = getenv(name).map { String(cString: $0) }
+    setenv(name, value, 1)
+    defer {
+        if let previous {
+            setenv(name, previous, 1)
+        } else {
+            unsetenv(name)
+        }
+    }
+    try await body()
+}
+
+/// A schedule the test drives by hand: every `schedule` is recorded, `fire`
+/// runs a live action, `cancel` retires one for good — and nothing here waits
+/// on a real clock. Promoted from `FeedRefresherTests` by Task 6, because
+/// `AppModel` arms through the same seam: what the refresher was told to
+/// schedule — and what `startSchedule` refused to schedule at all — is read
+/// from one recorder either way.
+/// `@unchecked Sendable` records the lock discipline: every field read or
+/// write happens under `lock`.
+final class FakeScheduler: FeedScheduling, @unchecked Sendable {
+    private struct Entry {
+        let interval: TimeInterval
+        let repeats: Bool
+        let action: @Sendable () -> Void
+        var live = true
+    }
+
+    private let lock = NSLock()
+    private var entries: [Entry] = []
+
+    func schedule(
+        interval: TimeInterval,
+        repeats: Bool,
+        action: @escaping @Sendable () -> Void
+    ) -> any FeedScheduleCancellation {
+        lock.lock()
+        let index = entries.count
+        entries.append(Entry(interval: interval, repeats: repeats, action: action))
+        lock.unlock()
+        return Cancellation(scheduler: self, index: index)
+    }
+
+    func cancelAll() {
+        lock.lock()
+        let live = entries.indices.filter { entries[$0].live }
+        lock.unlock()
+        for index in live { cancel(index) }
+    }
+
+    /// What the refresher armed, in order — intervals, once-vs-repeats, and
+    /// whether each is still live.
+    var scheduled: [(interval: TimeInterval, repeats: Bool, live: Bool)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries.map { ($0.interval, $0.repeats, $0.live) }
+    }
+
+    /// The test's "the timer went off": runs the `index`th schedule's action
+    /// unless it has been cancelled.
+    func fire(_ index: Int) {
+        lock.lock()
+        guard index < entries.count, entries[index].live else {
+            lock.unlock()
+            return
+        }
+        let action = entries[index].action
+        lock.unlock()
+        action()
+    }
+
+    private func cancel(_ index: Int) {
+        lock.lock()
+        entries[index].live = false
+        lock.unlock()
+    }
+
+    private struct Cancellation: FeedScheduleCancellation {
+        let scheduler: FakeScheduler
+        let index: Int
+        func cancel() { scheduler.cancel(index) }
+    }
 }
