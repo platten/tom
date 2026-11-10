@@ -1,0 +1,248 @@
+import AppKit
+import Carbon.HIToolbox
+import XCTest
+
+// The one doorway every TOM flow test launches and drives the app through.
+// Locators are identifier literals written at each call site — the same
+// discipline as Dart's `find.byKey(ValueKey("…"))`: the identifier strings are
+// part of the UI's contract with its tests, and importing them from product
+// code would hide a rename until the next test run instead of failing one.
+
+/// A façade operation could not reach its element in time.
+enum SessionFailure: String, Error, CustomStringConvertible {
+    case missingElement
+
+    var description: String {
+        switch self {
+        case .missingElement: "the element never appeared"
+        }
+    }
+}
+
+enum TomAppSession {
+    /// How long a wait has before the element is declared gone.
+    private static let timeout: TimeInterval = 10
+
+    /// TOM's bundle id — the façade is TOM-specific; the menu-bar probe in
+    /// run 11 matched on it too.
+    private static let bundleID = "com.platen.tom"
+
+    /// Launches TOM against scratch space: the database lands under
+    /// `dbDirectory` (`TOM_TEST_DB_DIR`), and when `feedBase` is given every
+    /// feed request is redirected to that origin (`TOM_TEST_FEED_BASE`). Both
+    /// hooks are debug-build behavior — see TomKit's `TestHooks`.
+    /// Waits for the main window titled "TOM" and for TOM to really be the
+    /// active app before returning, so the first click of a test lands on its
+    /// control rather than merely activating the app (run 16: a tap fired at
+    /// t=3.7s while TOM was still settling synthesized cleanly and pressed
+    /// nothing).
+    @MainActor
+    static func launch(dbDirectory: URL, feedBase: String? = nil) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
+        if let feedBase {
+            app.launchEnvironment["TOM_TEST_FEED_BASE"] = feedBase
+        }
+        app.launch()
+        let window = app.windows.matching(NSPredicate(format: "title == %@", "TOM")).firstMatch
+        XCTAssertTrue(
+            window.waitForExistence(timeout: 30),
+            "TOM launched but no window titled \"TOM\" appeared"
+        )
+        bringForward(app)
+        return app
+    }
+
+    /// Blocks until TOM is the session's frontmost application. `activate()`
+    /// alone only reports the request was accepted; a click racing the
+    /// activation itself becomes the activation. The arbiter is what
+    /// `NSWorkspace` reports as frontmost, not `NSRunningApplication.isActive`
+    /// — the runner process reads that session state truthfully (run 14 saw
+    /// TOM frontmost from here while it was still settling), and `isActive`
+    /// can read true while the window is visually behind something else.
+    @MainActor
+    private static func bringForward(_ app: XCUIApplication) {
+        app.activate()
+        let deadline = Date().addingTimeInterval(timeout)
+        while NSWorkspace.shared.frontmostApplication?.bundleIdentifier != bundleID,
+              Date() < deadline
+        {
+            usleep(100_000)
+        }
+        usleep(500_000) // activation animates; events before it settles race it
+    }
+
+    /// The element every identifier locator resolves through — anywhere in the
+    /// hierarchy, whatever kind it turns out to be.
+    static func element(_ app: XCUIApplication, identifier: String) -> XCUIElement {
+        app.descendants(matching: .any)[identifier].firstMatch
+    }
+
+    /// Waits until an identifier exists, or throws.
+    static func wait(
+        _ app: XCUIApplication, identifier: String, timeout: TimeInterval = timeout
+    ) throws {
+        let found = element(app, identifier: identifier)
+        guard found.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+    }
+
+    /// Fires the action of the control named by `identifier`, where that
+    /// control is the window's **default action** —
+    /// `.keyboardShortcut(.defaultAction)`, which is how TOM's forms declare
+    /// their primary button — triggered by a Return typed at the focused text
+    /// field. The window's key-equivalent handling routes that Return to the
+    /// default button, and typed text is the one event channel this machine
+    /// delivers to a window: no synthesized mouse event has ever reached TOM's
+    /// contents (runs 16–23: element-level and coordinate-level tap, click,
+    /// and press, element-targeted `typeKey`, and raw CGEvents all
+    /// synthesized cleanly and fired nothing, even with the element hittable,
+    /// TOM frontmost, its window focused, and run 20's screenshot showing the
+    /// window centered on the only display), while typed text and menu-bar
+    /// clicks arrived every single time. The precondition is therefore each
+    /// screen's focus contract — its form focuses a field — and a screen
+    /// holding no focused field fails the wait, an honest failure. Commands
+    /// beyond the primary button go through `menu`; a secondary button earns
+    /// a keyboard or menu route the day a flow test needs it fired.
+    @MainActor
+    static func tap(_ app: XCUIApplication, identifier: String) throws {
+        bringForward(app)
+        guard element(app, identifier: identifier).waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        let focusedField = app.textFields.matching(
+            NSPredicate(format: "hasKeyboardFocus == 1")
+        ).firstMatch
+        guard focusedField.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        focusedField.typeText("\r")
+    }
+
+    /// Types `text` into the field named by `identifier`, waiting until the
+    /// field holds keyboard focus. Activates TOM first: launching through the
+    /// runner can leave it settling into the foreground.
+    ///
+    /// The façade cannot focus a field itself, and does not try: no
+    /// synthesized click moves keyboard focus on this runner (run 15: tapping
+    /// an unfocused field left focus where it was), and keystrokes reach only
+    /// the focused element (run 14: typeText into the focused field landed,
+    /// HID-level injection landed nowhere). So focus is the product's to
+    /// grant — `@FocusState` on a form's first field, which is what a real
+    /// macOS form does when it opens — and entering text means waiting for
+    /// that grant, then typing. A field no view ever focuses fails the wait,
+    /// which is the honest failure: the product broke its own focus contract.
+    @MainActor
+    static func enter(_ app: XCUIApplication, _ text: String, identifier: String) throws {
+        app.activate()
+        let focused = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == 1", identifier)
+        ).firstMatch
+        guard focused.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        focused.typeText(text)
+    }
+
+    /// The element's current text, or nil when it is not there (or holds no
+    /// string) — callers decide whether absence is a failure.
+    static func text(_ app: XCUIApplication, identifier: String) -> String? {
+        element(app, identifier: identifier).value as? String
+    }
+
+    /// Fires the menu command `itemTitle` and returns. Activates TOM first:
+    /// the system menu bar carries only the frontmost app's menus, and
+    /// launching through the runner leaves TOM in the background (run 4:
+    /// "File" never existed until the app came forward).
+    ///
+    /// There is no open-then-click on this SDK: the menu bar exposes zero
+    /// top-level containers, and its `menuItems` flatten straight to leaf
+    /// items with empty labels and populated titles (run 11b: `tops = 0`,
+    /// 143 leaves, identifiers are ObjC selector names). Clicking a closed
+    /// leaf fires its command directly — run 13 watched `Close` close the
+    /// last window and take the app down with it. `menuTitle` names the
+    /// owning menu for the call site's readability; the leaf query cannot
+    /// consult it because the flattening dropped the parent, and titles are
+    /// the only populated attribute to match on (run 5: menu items carry no
+    /// accessibility identifier). Two menus sharing an item title would be
+    /// ambiguous here — firstMatch takes the first; no TomCommand does that.
+    @MainActor
+    static func menu(_ app: XCUIApplication, _ menuTitle: String, _ itemTitle: String) throws {
+        app.activate()
+        let item = app.descendants(matching: .menuItem).matching(
+            NSPredicate(format: "title == %@", itemTitle)
+        ).firstMatch
+        guard item.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        item.click()
+    }
+
+    /// Sends ⌘ (and ⇧ when `chord` starts with "⇧") plus the remaining key —
+    /// e.g. `"n"` for ⌘N, `"⇧z"` for ⇧⌘Z. Synthesized keyboard events land on
+    /// the frontmost app, so TOM is activated first.
+    @MainActor
+    static func chord(_ app: XCUIApplication, _ chord: String) throws {
+        app.activate()
+        var flags: CGEventFlags = .maskCommand
+        var key = Array(chord.lowercased())
+        if key.first == "⇧" {
+            flags.insert(.maskShift)
+            key.removeFirst()
+        }
+        guard let virtualKey = Self.virtualKey(for: key.first) else {
+            throw SessionFailure.missingElement
+        }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        let down = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: true)
+        down?.flags = flags
+        let up = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
+        up?.flags = flags
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    /// Letters and digits — the whole alphabet `TomCommand` chords can ask for.
+    private static func virtualKey(for character: Character?) -> CGKeyCode? {
+        switch character {
+        case "a": CGKeyCode(kVK_ANSI_A)
+        case "b": CGKeyCode(kVK_ANSI_B)
+        case "c": CGKeyCode(kVK_ANSI_C)
+        case "d": CGKeyCode(kVK_ANSI_D)
+        case "e": CGKeyCode(kVK_ANSI_E)
+        case "f": CGKeyCode(kVK_ANSI_F)
+        case "g": CGKeyCode(kVK_ANSI_G)
+        case "h": CGKeyCode(kVK_ANSI_H)
+        case "i": CGKeyCode(kVK_ANSI_I)
+        case "j": CGKeyCode(kVK_ANSI_J)
+        case "k": CGKeyCode(kVK_ANSI_K)
+        case "l": CGKeyCode(kVK_ANSI_L)
+        case "m": CGKeyCode(kVK_ANSI_M)
+        case "n": CGKeyCode(kVK_ANSI_N)
+        case "o": CGKeyCode(kVK_ANSI_O)
+        case "p": CGKeyCode(kVK_ANSI_P)
+        case "q": CGKeyCode(kVK_ANSI_Q)
+        case "r": CGKeyCode(kVK_ANSI_R)
+        case "s": CGKeyCode(kVK_ANSI_S)
+        case "t": CGKeyCode(kVK_ANSI_T)
+        case "u": CGKeyCode(kVK_ANSI_U)
+        case "v": CGKeyCode(kVK_ANSI_V)
+        case "w": CGKeyCode(kVK_ANSI_W)
+        case "x": CGKeyCode(kVK_ANSI_X)
+        case "y": CGKeyCode(kVK_ANSI_Y)
+        case "z": CGKeyCode(kVK_ANSI_Z)
+        case "0": CGKeyCode(kVK_ANSI_0)
+        case "1": CGKeyCode(kVK_ANSI_1)
+        case "2": CGKeyCode(kVK_ANSI_2)
+        case "3": CGKeyCode(kVK_ANSI_3)
+        case "4": CGKeyCode(kVK_ANSI_4)
+        case "5": CGKeyCode(kVK_ANSI_5)
+        case "6": CGKeyCode(kVK_ANSI_6)
+        case "7": CGKeyCode(kVK_ANSI_7)
+        case "8": CGKeyCode(kVK_ANSI_8)
+        case "9": CGKeyCode(kVK_ANSI_9)
+        default: nil
+        }
+    }
+}

@@ -331,9 +331,27 @@ on the native app for a while. Only then, as its own commit:
 
 ## Risks
 
-1. **XCUITest viability on this machine** (the -1719 history) — spiked first,
-   debug-hook fallback designed in; worst case shrinks the UI suite's assertions
-   to the hook channel, never the screens themselves.
+1. **XCUITest viability on this machine** (the -1719 history) — spiked, verdict
+   **viable, with one machine-specific firing rule**. Launch with honored
+   environment hooks, window and element observation, typing into the focused
+   field, screenshot capture, and menu-bar command firing all proved reliable.
+   Two findings shape the harness: enabling automation mode is authentication-
+   gated (one human approval at the screen; it has persisted across 20+ test
+   cycles), and **no synthesized mouse event reaches window contents on this
+   machine** — element and coordinate tap/click/press, element-targeted
+   `typeKey`, and raw CGEvents all synthesized cleanly, with the element
+   hittable, TOM frontmost, and its window centered on the only display
+   (screenshot-proved), and fired nothing — while typed text and menu-bar leaf
+   clicks arrived every time. So `TomAppSession.tap` fires the window's default
+   action: every form's primary button declares `.keyboardShortcut(.defaultAction)`
+   and a Return typed at the focused field reaches it; commands beyond the
+   primary button fire through menu-bar clicks. The precondition is each
+   screen's focus contract — its form focuses a field — so a broken contract
+   fails the test honestly. Row selection and Tab traversal remain unproven
+   channels; the flow tasks that need them prove or replace them. The
+   DistributedNotificationCenter fallback stays unbuilt. Cost if this verdict
+   is wrong: a consent lapse makes re-approval a human runbook step; a missed
+   `.defaultAction` makes a button unfirable from tests.
 2. **Sandbox + test hooks**: whether XCUITest can hand a sandboxed app launch
    environment it will honor — part of the same spike; fallback is a test-only
    launch argument read in debug builds, or test builds running unsandboxed (in
