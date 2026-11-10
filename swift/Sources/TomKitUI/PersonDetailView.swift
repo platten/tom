@@ -16,10 +16,10 @@ import TomKit
 /// in either mode; it sits on the leaf because an ancestor's identifier
 /// swallows an inner one (the Task 10 dump).
 ///
-/// Record-meeting is a placeholder that publishes the exact sentence the
-/// Runner's unwired menu commands publish (Ruling M) — the real recording
-/// flow is Task 12's screen and will replace this action then. The detail's
-/// archive asks through the list's shared confirm sheet, and confirming
+/// Record-meeting opens the Task 12 record sheet through this screen's own
+/// hosting — the editor's `sheet(item:)` grammar, so the Ruling M placeholder
+/// ("not wired yet") retires with this commit. The detail's archive asks
+/// through the list's shared confirm sheet, and confirming
 /// *backs out to the list* afterwards, because Dart's detail popped on a
 /// successful archive rather than staying to show the archived card.
 ///
@@ -39,11 +39,12 @@ public struct PersonDetailView: View {
     @State private var doneItems: [ActionItem] = []
     @State private var meetings: [Meeting] = []
     @State private var nextEvent: CalendarEvent?
-    /// The three sheets this screen can present; setting one presents it, as
+    /// The four sheets this screen can present; setting one presents it, as
     /// live's `Navigator.push`/dialog calls did.
     @State private var archiveTarget: ArchiveTarget?
     @State private var itemEditTarget: ItemEditTarget?
     @State private var meetingEditTarget: MeetingEditTarget?
+    @State private var recordTarget: RecordTarget?
     @FocusState private var focused: FocusStop?
     #if DEBUG
     @State private var focusToken: UUID?
@@ -80,7 +81,8 @@ public struct PersonDetailView: View {
                     // including the person form, which the shell hosts above
                     // this view rather than here.
                     if archiveTarget == nil && itemEditTarget == nil
-                        && meetingEditTarget == nil && !model.personFormPresented {
+                        && meetingEditTarget == nil && recordTarget == nil
+                        && !model.personFormPresented {
                         Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
                             .foregroundStyle(.clear)
                             .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -168,6 +170,9 @@ public struct PersonDetailView: View {
         .sheet(item: $meetingEditTarget) { target in
             MeetingEditView(target: target, model: model)
         }
+        .sheet(item: $recordTarget) { target in
+            RecordView(target: target, model: model)
+        }
     }
 
     #if DEBUG
@@ -230,7 +235,7 @@ public struct PersonDetailView: View {
     private func activateWalked() {
         switch walkedStop {
         case .back: back()
-        case .record: recordMeeting()
+        case .record: presentRecord()
         case .edit: editPerson()
         case .archive: askArchive()
         case .unarchive: restore()
@@ -266,7 +271,7 @@ public struct PersonDetailView: View {
             }
             Spacer()
             Button {
-                recordMeeting()
+                presentRecord()
             } label: {
                 Image(systemName: "calendar.badge.plus")
             }
@@ -275,7 +280,7 @@ public struct PersonDetailView: View {
             .accessibilityIdentifier(TomIdentifiers.recordMeeting)
             .focused($focused, equals: .record)
             .onKeyPress(.return) {
-                recordMeeting()
+                presentRecord()
                 return .handled
             }
             Button {
@@ -571,12 +576,12 @@ public struct PersonDetailView: View {
         model.showPersonList()
     }
 
-    /// Ruling M: the recording screen is Task 12's; until then this fires the
-    /// same sentence the Runner's unwired commands publish (the wording
-    /// `TomApp.swift`'s `notWired` uses — that constant lives in the Runner
-    /// target and cannot be imported here, so the literal repeats it).
-    private func recordMeeting() {
-        model.publish("not wired yet")
+    /// Ruling M fulfilled: the record sheet lives here now — the loaded
+    /// person already supplies the name its title needs, so presenting means
+    /// naming the target, exactly as a meeting row names the editor's.
+    private func presentRecord() {
+        guard let person else { return }
+        recordTarget = RecordTarget(id: person.id, personName: person.name)
     }
 
     private func editPerson() {

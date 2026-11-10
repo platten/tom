@@ -396,6 +396,59 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
+    /// The record screen's save, `record_screen.dart`'s `_save` ported: the
+    /// same two guards in live's order — summary before duration, the order
+    /// the snackbars appeared — then `createMeeting` with the form's freshly
+    /// typed item texts. Item rows trim and blanks drop exactly as Dart's
+    /// `_save` mapped-then-filtered them before sending (the core also skips
+    /// blanks, so the words that survive are the same either way — the unit
+    /// test names them). Notes ride *raw*, as `saveMeeting`'s do; a blanked
+    /// channel is nil. A refusal writes nothing and bumps nothing, so the
+    /// sheet can stay open on the words; success says nothing, because live
+    /// popped back silently.
+    @discardableResult
+    public func recordMeeting(
+        personId: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        notes: String,
+        occurredAt: Date,
+        itemTexts: [String]
+    ) throws -> Bool {
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSummary.isEmpty else {
+            publish("A summary is required")
+            return false
+        }
+        let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var durationMin: Int64?
+        if !trimmedDuration.isEmpty {
+            guard let parsed = Int64(trimmedDuration) else {
+                publish("Duration must be a number")
+                return false
+            }
+            durationMin = parsed
+        }
+        let trimmedChannel = channel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let items = itemTexts
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        _ = try service.createMeeting(
+            draft: MeetingDraft(
+                personId: personId,
+                occurredAt: occurredAt,
+                durationMin: durationMin,
+                channel: (trimmedChannel?.isEmpty ?? true) ? nil : trimmedChannel,
+                summary: trimmedSummary,
+                notesMd: notes,
+                newActionItems: items
+            )
+        )
+        dataRevision += 1
+        return true
+    }
+
     /// The delete dialog's confirm: the meeting goes, its items stay (the
     /// core's delete leaves spawned rows on the person's list — the dialog
     /// says so), and nothing is said — live confirmed into silence.

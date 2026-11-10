@@ -103,6 +103,9 @@ internal enum TomIdentifiers {
     // tooltip only, and the detail's walk names its stop.
     static func pinItem(itemId: Int64) -> String { "pin-item-\(itemId)" }
     static func refresh(feedId: Int64) -> String { "refresh-\(feedId)" }
+    // New — Dart's item-row remove button carried a tooltip but no key; the
+    // record sheet's walk and its tests need the per-row handle.
+    static func removeItem(index: Int) -> String { "remove-item-\(index)" }
     static func reopen(itemId: Int64) -> String { "reopen-\(itemId)" }
     static func restore(personId: Int64) -> String { "restore-\(personId)" }
 }

@@ -100,15 +100,18 @@ struct TomApp: App {
             TomCommands(model: model)
             #if DEBUG
             // The debug focus walk's two levers (`AppModel`'s router comment
-            // tells why menus and not Tab and Return): gated on
-            // `TestHooks.enabled` as well as `#if DEBUG`, so a debug build
-            // launched normally — with no test hooks in its environment —
-            // shows no menu nobody asked for, and a release build has none
-            // of it at all.
+            // tells why menus and not Tab and Return) plus the section jump
+            // Task 12 needed — rail clicks stay inert under automation, so
+            // the queue test moves through a leaf that writes the very
+            // `selection` the rail would. Gated on `TestHooks.enabled` as
+            // well as `#if DEBUG`, so a debug build launched normally — with
+            // no test hooks in its environment — shows no menu nobody asked
+            // for, and a release build has none of it at all.
             if TestHooks.enabled {
                 CommandMenu("TOM Test") {
                     Button("Focus Next") { model?.advanceTestFocus() }
                     Button("Activate Focused") { model?.advanceTestActivation() }
+                    Button("Go to Due List") { model?.selection = .due }
                 }
             }
             #endif

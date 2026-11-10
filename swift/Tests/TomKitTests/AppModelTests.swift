@@ -788,4 +788,102 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.reports.visible.isEmpty)
         XCTAssertEqual(model.dataRevision, revision + 1)
     }
+
+    // Task 12 moves the record screen's model side here: the meeting created
+    // with its spawned items (`createMeeting(draft:)`'s `newActionItems`), and
+    // the two refusal sentences `record_screen.dart`'s `_save` checked before
+    // anything was sent — in Dart's order, summary before duration, because
+    // that is the order the snackbars appeared.
+
+    /// A record creates the meeting and its items: the summary trims, a blank
+    /// duration is genuinely *no* duration, a blanked channel is nil, and the
+    /// notes ride raw — Dart passed `_notes.text` untrimmed. Item texts trim
+    /// per Dart's `_save` (map-then-where-notEmpty), blank rows dropped, and
+    /// the survivors spawn from the new meeting in order — Review deck first,
+    /// Book offsite second, the exact ids the flow test later fires. Success
+    /// says nothing, the way live popped back.
+    func testRecordingAMeetingCreatesItWithTrimmedItemsAndDropsBlankRows() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        let recorded = try model.recordMeeting(
+            personId: alice.id,
+            summary: " Sync ",
+            durationText: "",
+            channel: "   ",
+            notes: " Talked through Q4 ",
+            occurredAt: Date(),
+            itemTexts: ["Review deck", "   ", "Book offsite"]
+        )
+
+        XCTAssertTrue(recorded)
+        let meetings = try service.listMeetings(personId: alice.id, offset: 0, limit: 20)
+        XCTAssertEqual(meetings.count, 1)
+        XCTAssertEqual(meetings[0].summary, "Sync")
+        XCTAssertNil(meetings[0].durationMin)
+        XCTAssertNil(meetings[0].channel)
+        XCTAssertEqual(meetings[0].notesMd, " Talked through Q4 ")
+        let items = try service.listOpenItemsForPerson(personId: alice.id)
+        XCTAssertEqual(items.map(\.text), ["Review deck", "Book offsite"])
+        XCTAssertEqual(items.map(\.sourceMeetingId), [meetings[0].id, meetings[0].id])
+        XCTAssertTrue(model.reports.visible.isEmpty)
+        XCTAssertEqual(model.dataRevision, revision + 1)
+    }
+
+    /// The empty-summary refusal: one sentence, no meeting, no revision —
+    /// live's guard ran before `createMeeting`, so a refused record writes
+    /// nothing and the sheet can stay open on the words.
+    func testRecordingWithoutASummaryRefusesAndSaysWhy() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        let recorded = try model.recordMeeting(
+            personId: alice.id,
+            summary: "  ",
+            durationText: "",
+            channel: "",
+            notes: "",
+            occurredAt: Date(),
+            itemTexts: ["Review deck"]
+        )
+
+        XCTAssertFalse(recorded)
+        XCTAssertEqual(model.reports.visible.map(\.text), ["A summary is required"])
+        XCTAssertTrue(try service.listMeetings(personId: alice.id, offset: 0, limit: 20).isEmpty)
+        XCTAssertEqual(model.dataRevision, revision)
+    }
+
+    /// The duration refusal: neither empty nor a whole number, and — in
+    /// Dart's order — only reached once the summary has already passed.
+    func testRecordingWithANonNumericDurationRefusesAndSaysWhy() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let revision = model.dataRevision
+
+        let recorded = try model.recordMeeting(
+            personId: alice.id,
+            summary: "Sync",
+            durationText: "soon",
+            channel: "",
+            notes: "",
+            occurredAt: Date(),
+            itemTexts: []
+        )
+
+        XCTAssertFalse(recorded)
+        XCTAssertEqual(model.reports.visible.map(\.text), ["Duration must be a number"])
+        XCTAssertTrue(try service.listMeetings(personId: alice.id, offset: 0, limit: 20).isEmpty)
+        XCTAssertEqual(model.dataRevision, revision)
+    }
 }

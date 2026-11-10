@@ -1,0 +1,142 @@
+import XCTest
+
+// Port of the Dart `recording_flow_test.dart` beats — record a 1:1 from the
+// person detail, spawn two items through the form's own fields, complete one,
+// and watch the due queue answer the meeting. Dart built its fixture through
+// widget callbacks in setup; this port launches into the same state through
+// `TestSeed` (a weekly person anchored twenty days back with no meeting is
+// due by construction), and drives the record sheet through `TomAppSession`'
+// walk channels exactly as `EditFlowTests` drives the editor's.
+//
+// The save is fired through the walk rather than `tap`: the notes field holds
+// real focus when save is reached, and a typed Return out of a plain-style
+// field never routes to the default button on this OS (the Task 11 finding).
+// The exit to the people list relies on the walk's stale-stop rule — the
+// complete stop for item 1 vanishes once the item is done, and the walk wraps
+// to its first stop, the back arrow. The queue beat ends on a debug menu
+// leaf, "Go to Due List", because rail clicks stay inert under automation
+// (the ledger's ruling); it writes the same `selection` the rail would.
+//
+// Item ids are 1 ("Review deck") and 2 ("Book offsite"); the meeting is 1.
+// Identifier literals at the call sites, as everywhere here.
+
+@MainActor
+final class RecordingFlowTests: XCTestCase {
+    /// Serializes a seed document, as in `EditFlowTests`.
+    private func seed(_ payload: [String: Any]) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// The whole Dart flow: due row → record sheet → two typed items and
+    /// notes → save → complete one item → back out → the queue reads nobody
+    /// due.
+    func testRecordAOneOnOneGetItsItemsCompleteOneAndClearTheQueue() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "recording-flow"),
+            seed: try seed([
+                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 20]],
+            ])
+        )
+        defer { app.terminate() }
+
+        // Fire the focused due row: the detail opens, and its name line is
+        // the landmark the people list vends. Nothing is open, nothing has
+        // been met — both empty lines are on screen, waiting to be wrong.
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Open items").waitForExistence(timeout: 10),
+            "the detail never drew its open-items section"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElementContaining(app, "No meetings yet")
+                .waitForExistence(timeout: 10),
+            "a person never met did not read as never met"
+        )
+
+        // The record sheet: the toolbar button opens it, and it titles
+        // itself with the person it is about. Real focus parks on the summary
+        // on open — Dart's autofocus — so the first typing needs no walk.
+        try TomAppSession.focus(app, identifier: "record-meeting", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "summary")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "1:1 with Alice").waitForExistence(timeout: 10),
+            "the record sheet never named the person"
+        )
+        try TomAppSession.enter(app, "Sync", identifier: "summary")
+
+        // The item rows: type the first, press the add button to grow a
+        // second, type it too — the blank starter row is filled, not skipped.
+        try TomAppSession.focus(app, identifier: "item-0", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Review deck", identifier: "item-0")
+        try TomAppSession.focus(app, identifier: "add-item", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.focus(app, identifier: "item-1", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Book offsite", identifier: "item-1")
+
+        // Notes, then save — through the walk, because the notes field holds
+        // real focus and this OS will not route its Return to the default
+        // button. The save fires, and the rows underneath are already the
+        // meeting's spawn.
+        try TomAppSession.focus(app, identifier: "notes", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Talked through Q4", identifier: "notes")
+        try TomAppSession.focus(app, identifier: "save", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "complete-item-1")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Review deck").exists,
+            "the first spawned item never reached the detail"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Book offsite").exists,
+            "the second spawned item never reached the detail"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Sync").exists,
+            "the meeting row never carried its summary"
+        )
+
+        // Complete the first item: its reopen arrives, the done list's empty
+        // line leaves, the done row keeps its words, and only the still-open
+        // item keeps a complete button.
+        try TomAppSession.focus(app, identifier: "complete-item-1", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "reopen-1")
+        XCTAssertFalse(
+            TomAppSession.textElementContaining(app, "Nothing completed yet.").exists,
+            "the done list claimed to be empty while its item sat completed"
+        )
+        XCTAssertFalse(
+            TomAppSession.element(app, identifier: "complete-item-1").exists,
+            "a completed item kept its complete button"
+        )
+        XCTAssertTrue(TomAppSession.textElement(app, "Review deck").exists)
+        XCTAssertTrue(TomAppSession.textElement(app, "Book offsite").exists)
+
+        // Back to the people list: the walked stop this walk stands on has
+        // vanished with the completed item, so the walk wraps to its first
+        // stop — the back arrow — and the list reads Dart's line: one open
+        // item left standing.
+        try TomAppSession.focus(app, identifier: "person-back", maxHops: 24)
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "weekly · 1 open items").waitForExistence(timeout: 10),
+            "the people list never counted the one item left open"
+        )
+
+        // And the queue answers the meeting: a 1:1 recorded today moves the
+        // weekly due date out past the horizon — Dart's last beat, verbatim.
+        try TomAppSession.menu(app, "TOM Test", "Go to Due List")
+        XCTAssertTrue(
+            TomAppSession.textElementContaining(app, "Nobody is due. 🎉")
+                .waitForExistence(timeout: 10),
+            "recording the meeting today left Alice due"
+        )
+    }
+}

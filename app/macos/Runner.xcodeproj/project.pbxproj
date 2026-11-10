@@ -20,6 +20,7 @@
 		AA810000000000000000000006 /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000007 /* WidgetTests.swift */; };
 		AA810000000000000000000007 /* PersonFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000008 /* PersonFlowTests.swift */; };
 		AA810000000000000000000008 /* EditFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000009 /* EditFlowTests.swift */; };
+		AA81000000000000000000000A /* RecordingFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000A /* RecordingFlowTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -62,6 +63,7 @@
 		AA800000000000000000000007 /* WidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000008 /* PersonFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonFlowTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000009 /* EditFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditFlowTests.swift; sourceTree = "<group>"; };
+		AA80000000000000000000000A /* RecordingFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFlowTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -172,6 +174,7 @@
 				AA800000000000000000000007 /* WidgetTests.swift */,
 				AA800000000000000000000008 /* PersonFlowTests.swift */,
 				AA800000000000000000000009 /* EditFlowTests.swift */,
+				AA80000000000000000000000A /* RecordingFlowTests.swift */,
 			);
 			path = RunnerUITests;
 			sourceTree = "<group>";
@@ -367,6 +370,7 @@
 				AA810000000000000000000006 /* WidgetTests.swift in Sources */,
 				AA810000000000000000000007 /* PersonFlowTests.swift in Sources */,
 				AA810000000000000000000008 /* EditFlowTests.swift in Sources */,
+				AA81000000000000000000000A /* RecordingFlowTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
