@@ -1,0 +1,302 @@
+import XCTest
+
+@testable import TomKit
+
+/// The service round-trip over a real Rust core: every test opens a fresh
+/// in-memory database through the loaded dylib — the `bridge_smoke_test.dart`
+/// trick (dlopen the debug cdylib), with typed calls instead of a smoke ping.
+/// Nothing here touches the real `~/.tom`.
+///
+/// These calls run on the main actor; Rust serializes them behind its
+/// `Arc<Mutex<…>>` anyway, which is what makes the single-thread discipline of
+/// `TomService` satisfied here by construction.
+@MainActor
+final class BridgeAndServiceTests: XCTestCase {
+    func testPersonCreateUpdateAndOverwriteSemantics() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let alice = try service.createPerson(
+            draft: PersonDraft(
+                name: "Alice",
+                email: "alice@example.com",
+                cadence: .weekly,
+                cadenceAnchor: CalendarDay(year: 2026, month: 10, day: 1)
+            )
+        )
+        XCTAssertEqual(alice.id, 1)
+        XCTAssertEqual(alice.name, "Alice")
+        XCTAssertEqual(alice.email, "alice@example.com")
+        XCTAssertEqual(alice.cadence, .weekly)
+        XCTAssertEqual(alice.cadenceAnchor, CalendarDay(year: 2026, month: 10, day: 1))
+        XCTAssertFalse(alice.isArchived)
+
+        // A draft replaces, it does not merge: omitting the anchor clears it.
+        // This is the load-bearing behavior the person form is built around.
+        let updated = try service.updatePerson(
+            id: 1,
+            draft: PersonDraft(name: "Alice B.", cadence: .weekly)
+        )
+        XCTAssertEqual(updated.name, "Alice B.")
+        XCTAssertNil(updated.email)
+        XCTAssertNil(updated.cadenceAnchor)
+        XCTAssertEqual(try service.getPerson(id: 1), updated)
+    }
+
+    func testMeetingWithNewItemsAndTheDueReport() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(
+            draft: PersonDraft(
+                name: "Alice",
+                cadence: .weekly,
+                cadenceAnchor: CalendarDay(year: 2026, month: 10, day: 1)
+            )
+        )
+        let meeting = try service.createMeeting(
+            draft: MeetingDraft(
+                personId: 1,
+                occurredAt: utcDate(year: 2026, month: 11, day: 1, hour: 10),
+                summary: "Coffee plans",
+                // A stray Enter and a field of spaces: blanks are skipped
+                // silently when the meeting is written.
+                newActionItems: ["First thing", "", "  ", "Second thing"]
+            )
+        )
+        XCTAssertEqual(meeting.summary, "Coffee plans")
+        let open = try service.listOpenItemsForPerson(personId: 1)
+        XCTAssertEqual(open.count, 2)
+        XCTAssertEqual(try service.openItemCount(personId: 1), 2)
+        XCTAssertEqual(
+            try service.lastMeetingDate(personId: 1),
+            CalendarDay(year: 2026, month: 11, day: 1)
+        )
+
+        // Weekly, last met 2026-11-01: due 2026-11-08, owed as of 2026-11-09.
+        let due = try service.dueReport(today: CalendarDay(year: 2026, month: 11, day: 9)!)
+        XCTAssertEqual(due.count, 1)
+        XCTAssertEqual(due[0].personId, 1)
+        XCTAssertEqual(due[0].name, "Alice")
+        XCTAssertEqual(due[0].lastMet, CalendarDay(year: 2026, month: 11, day: 1))
+        XCTAssertEqual(due[0].dueOn, CalendarDay(year: 2026, month: 11, day: 8))
+    }
+
+    func testItemLifecycle() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .none))
+        let item = try service.createItem(personId: 1, sourceMeetingId: nil, text: "Ship the ABI")
+        XCTAssertEqual(item.status, .open)
+        XCTAssertNil(item.doneAt)
+
+        let done = try service.completeItem(id: item.id)
+        XCTAssertEqual(done.status, .done)
+        XCTAssertNotNil(done.doneAt)
+        var refusal = tomErrorMessage { _ = try service.completeItem(id: item.id) }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.contains("only open items can be completed"), refusal!)
+
+        let reopened = try service.reopenItem(id: item.id)
+        XCTAssertEqual(reopened.status, .open)
+        XCTAssertNil(reopened.doneAt)
+        refusal = tomErrorMessage { _ = try service.reopenItem(id: item.id) }
+        XCTAssertTrue(refusal!.contains("only done items can be reopened"), refusal!)
+
+        // Carry: the clone comes back open with its count bumped; the original
+        // becomes `carried`, which stops it counting as open. (The item is
+        // already open here — the refusal above changed nothing.)
+        let clone = try service.carryItem(id: item.id)
+        XCTAssertEqual(clone.status, .open)
+        XCTAssertEqual(clone.carryCount, 1)
+        XCTAssertEqual(clone.carriedFromId, item.id)
+        XCTAssertEqual(try service.getItem(id: item.id).status, .carried)
+
+        let second = try service.createItem(personId: 1, sourceMeetingId: nil, text: "Another")
+        _ = try service.completeItem(id: second.id)
+        refusal = tomErrorMessage { _ = try service.carryItem(id: second.id) }
+        XCTAssertTrue(refusal!.contains("only open items can be carried"), refusal!)
+        XCTAssertEqual(try service.openItemCount(personId: 1), 1)
+
+        let pinned = try service.setItemPinned(id: clone.id, pinned: true)
+        XCTAssertTrue(pinned.pinned)
+        let edited = try service.editItemText(id: clone.id, text: "Ship the C ABI")
+        XCTAssertEqual(edited.text, "Ship the C ABI")
+    }
+
+    func testSearchSnippetsAndBlanks() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .none))
+        try service.createMeeting(
+            draft: MeetingDraft(
+                personId: 1,
+                occurredAt: utcDate(year: 2026, month: 11, day: 1, hour: 10),
+                summary: "Coffee plans"
+            )
+        )
+        let hits = try service.search(query: "cof", limit: 10)
+        XCTAssertEqual(hits.meetings.count, 1)
+        // The `<mark>` markers arrive in the snippet (the exact surrounding
+        // punctuation is the core's snippet business; the marker is the rule).
+        XCTAssertTrue(hits.meetings[0].snippet.contains("<mark>Coffee</mark>"))
+        XCTAssertTrue(hits.people.isEmpty)
+        XCTAssertTrue(hits.items.isEmpty)
+
+        let miss = try service.search(query: "zzz-miss", limit: 10)
+        XCTAssertTrue(miss.people.isEmpty)
+        XCTAssertTrue(miss.meetings.isEmpty)
+        XCTAssertTrue(miss.items.isEmpty)
+
+        // A blank query is refused, not answered with everything.
+        let refusal = tomErrorMessage { _ = try service.search(query: "   ", limit: 10) }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.contains("must not be empty"), refusal!)
+    }
+
+    func testFeedSyncEventsAndTheCheckStampRule() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let bob = try service.createPerson(
+            draft: PersonDraft(name: "Bob", email: "bob@example.com", cadence: .none)
+        )
+        let start = Date().addingTimeInterval(3 * 86400)
+        let doc = icsDoc(
+            uid: "e1@feed",
+            summary: "1:1 with Bob",
+            attendees: ["bob@example.com"],
+            start: start,
+            end: start.addingTimeInterval(1800)
+        )
+        let outcome = try service.syncFeed(
+            label: "Work",
+            kind: .url,
+            source: "https://cal.example/work.ics",
+            icsText: doc,
+            etag: nil
+        )
+        XCTAssertEqual(outcome.feedId, 1)
+        XCTAssertEqual(outcome.report, ImportReport(inserted: 1, updated: 0))
+
+        // The attendee email matched the person (the core compares lowercased).
+        let events = try service.upcomingEvents(withinDays: 14)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events[0].personId, bob.id)
+        XCTAssertEqual(events[0].attendees, ["bob@example.com"])
+        XCTAssertEqual(try service.nextEventForPerson(personId: bob.id), events[0])
+
+        let feed = try service.getFeed(id: 1)
+        XCTAssertNotNil(feed.lastSyncAt)
+        XCTAssertNil(feed.etag)
+        // `sync_feed` does not stamp the check: a new feed is immediately due,
+        // which is what makes the refresher's first pass fetch it.
+        XCTAssertNil(feed.lastCheckedAt)
+    }
+
+    func testMissingRowNamesItself() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let refusal = tomErrorMessage { _ = try service.getPerson(id: 999_999) }
+        XCTAssertNotNil(refusal)
+        // The message is written to be shown — it should name what is missing.
+        XCTAssertTrue(refusal!.contains("999999"), refusal!)
+    }
+
+    func testRefreshIntervalChoices() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        // A database nobody has chosen in answers the hour every earlier build
+        // used.
+        XCTAssertEqual(try service.feedRefreshMinutes(), 60)
+        try service.setFeedRefreshMinutes(minutes: 5)
+        XCTAssertEqual(try service.feedRefreshMinutes(), 5)
+        try service.setFeedRefreshMinutes(minutes: nil)
+        XCTAssertNil(try service.feedRefreshMinutes())
+        let refusal = tomErrorMessage { try service.setFeedRefreshMinutes(minutes: 0) }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.contains("must be between 1 minute and 7 days"), refusal!)
+        // A refused store leaves the previous answer in place.
+        XCTAssertNil(try service.feedRefreshMinutes())
+    }
+
+    func testMalformedRequestAndClosedHandle() throws {
+        try skipUnlessBridgeBuilt()
+        let bridge = try Bridge.load()
+        let handle = try bridge.open(path: nil)
+
+        // The dispatch writes an error envelope even for nonsense — it is the
+        // envelope, not the return code, that says so.
+        let nonsense = try bridge.callRaw(handle: handle, request: "{\"method\":\"nonsense\",\"params\":{}}")
+        var refusal = tomErrorMessage {
+            _ = try makeTomDecoder().decode(WireEnvelope<NoPayload>.self, from: Data(nonsense.utf8))
+        }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.hasPrefix("malformed request"), refusal!)
+
+        // Even a closed or null handle answers with an envelope rather than
+        // saying nothing.
+        let closed = try bridge.callRaw(handle: 0, request: "{\"method\":\"list_people\",\"params\":{}}")
+        refusal = tomErrorMessage {
+            _ = try makeTomDecoder().decode(WireEnvelope<[Person]>.self, from: Data(closed.utf8))
+        }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.contains("tom_call on a closed or null handle"), refusal!)
+        bridge.close(handle: handle)
+    }
+
+    func testCloseIsIdempotent() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        service.close()
+        service.close()  // the zeroed handle is a no-op — no double-free path
+        // Calls after close surface the bridge's own refusal, not a crash.
+        let refusal = tomErrorMessage { _ = try service.listPeople() }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.contains("tom_call on a closed or null handle"), refusal!)
+    }
+
+    func testArchiveRoundTrip() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .none))
+        // Exact match, trimmed and case-insensitive.
+        XCTAssertEqual(try service.findPersonByName(name: "  ALICE "), 1)
+        XCTAssertNil(try service.findPersonByName(name: "nobody"))
+
+        try service.setPersonArchived(id: 1, archived: true)
+        XCTAssertTrue(try service.listPeople().isEmpty)
+        let withArchived = try service.listPeople(includeArchived: true)
+        XCTAssertEqual(withArchived.count, 1)
+        XCTAssertTrue(withArchived[0].isArchived)
+
+        try service.setPersonArchived(id: 1, archived: false)
+        XCTAssertEqual(try service.listPeople().count, 1)
+    }
+
+    func testExportCheckRestoreRoundTrip() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(
+            draft: PersonDraft(name: "Alice", cadence: .weekly)
+        )
+        try service.createMeeting(
+            draft: MeetingDraft(
+                personId: 1,
+                occurredAt: utcDate(year: 2026, month: 11, day: 1, hour: 10),
+                summary: "Coffee plans",
+                newActionItems: ["First thing", "Second thing"]
+            )
+        )
+        let text = try service.exportJson()
+        let preview = try service.checkRestoreJson(text: text)
+        XCTAssertEqual(preview.counts, try service.currentCounts())
+        XCTAssertNotNil(preview.exportedAt)
+
+        let report = try service.restoreJson(text: text)
+        XCTAssertEqual(report.counts, preview.counts)
+        // An in-memory database has no directory to write a copy beside.
+        XCTAssertNil(report.backupPath)
+        XCTAssertNil(try service.restoreBackupPath())
+        // The database is what the file said: the same rows, the same counts.
+        XCTAssertEqual(try service.listPeople().count, 1)
+        XCTAssertEqual(try service.openItemCount(personId: 1), 2)
+    }
+}

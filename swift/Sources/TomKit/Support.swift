@@ -1,0 +1,92 @@
+import Foundation
+
+// Verbatim ports of the helpers in `app/lib/ui/common.dart` and the two summary
+// sentences in `app/lib/ui/restore_backup.dart`. These are tested prose: the
+// sentences reached the user unchanged for the whole life of the Flutter app,
+// so they cross to Swift unchanged.
+
+/// File-backed database at `~/.tom/tom.db`, or in-memory when there is no home
+/// directory.
+///
+/// The same `HOME` the Dart side read is what a sandboxed app is given — the
+/// container directory — so inside the sandbox this lands exactly at the path
+/// the README documents (`…/Containers/com.platen.tom/Data/.tom/tom.db`), and
+/// outside it at the plain home directory, where the Flutter app's database
+/// already sits. Deliberately without a test of its own: it would create files
+/// under the real `~/.tom`, which no test is allowed to touch; the opening
+/// itself (`Bridge.open`) is tested through in-memory handles.
+public func openDefaultTom(bridge: Bridge) throws -> TomService {
+    guard let home = ProcessInfo.processInfo.environment["HOME"]
+        ?? ProcessInfo.processInfo.environment["USERPROFILE"]
+    else {
+        return try TomService(bridge: bridge, handle: bridge.open(path: nil))
+    }
+    let directory = URL(fileURLWithPath: home).appendingPathComponent(".tom", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let database = directory.appendingPathComponent("tom.db").path
+    return try TomService(bridge: bridge, handle: bridge.open(path: database))
+}
+
+/// Today as a calendar day, in UTC — the day `due_report` is asked about,
+/// ported from `todayUtc` (which read the UTC clock's date parts; a `CalendarDay`
+/// says the same thing without pretending to be an instant).
+public func utcToday() -> CalendarDay {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let parts = calendar.dateComponents([.year, .month, .day], from: Date())
+    // Every `Date` names a real UTC Gregorian day, so the day it names is a
+    // valid `CalendarDay`; these unwraps cannot fire.
+    return CalendarDay(year: parts.year!, month: parts.month!, day: parts.day!)!
+}
+
+/// `2026-11-09`, in local time — the year unpadded, month and day padded, as
+/// Dart wrote it.
+public func ymd(_ date: Date) -> String {
+    let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+    return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+}
+
+/// `2026-11-09 14:05`, in local time.
+public func ymdHm(_ date: Date) -> String {
+    let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+    return String(
+        format: "%d-%02d-%02d %02d:%02d",
+        parts.year!, parts.month!, parts.day!, parts.hour!, parts.minute!
+    )
+}
+
+public func cadenceLabel(_ cadence: Cadence) -> String {
+    switch cadence {
+    case .none: "no cadence"
+    case .weekly: "weekly"
+    case .biweekly: "biweekly"
+    case .monthly: "monthly"
+    }
+}
+
+/// "2 people · 1 meeting · 3 items · 1 feed · 1 event", skipping empty tables.
+public func countsSummary(_ counts: TableCounts) -> String {
+    let parts: [(Int64, String, String)] = [
+        (counts.people, "person", "people"),
+        (counts.meetings, "meeting", "meetings"),
+        (counts.actionItems, "item", "items"),
+        (counts.calendarFeeds, "feed", "feeds"),
+        (counts.calendarEvents, "event", "events"),
+    ]
+    let nonEmpty = parts.filter { $0.0 > 0 }.map { count in
+        "\(count.0) \(count.0 == 1 ? count.1 : count.2)"
+    }
+    return nonEmpty.isEmpty ? "nothing" : nonEmpty.joined(separator: " · ")
+}
+
+/// The file's own stamp, in local time; nil says the file carried none rather
+/// than inventing a date. Anything unparseable is shown as written, since it is
+/// the file's claim, not ours — `TomTimestamp.parse` is stricter here than
+/// Dart's `DateTime.tryParse` on purpose: a hand-edited backup's odd stamp (a
+/// bare date, an offset) is quoted verbatim rather than shown as a time we
+/// guessed at.
+public func backupStamp(_ exportedAt: String?) -> String {
+    guard let exportedAt else { return "no timestamp in the file" }
+    guard let date = TomTimestamp.parse(exportedAt) else { return exportedAt }
+    return ymdHm(date)
+}

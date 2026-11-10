@@ -1,0 +1,323 @@
+import Foundation
+
+/// A live database, reached over the C ABI. This is the whole reason the app
+/// exists: one method per method of the old flutter_rust_bridge surface
+/// (`rust/bridge/src/api/mod.rs`), camelCased, with the doc comments — including
+/// the load-bearing ones — carried across. It is a plain synchronous type on
+/// purpose, matching the Dart `Tom` the UI used to hold: calls block, and their
+/// errors are thrown, so callers read like the logic they run.
+///
+/// `@unchecked Sendable` is honest here, not a shrug. The Rust `Service` is an
+/// `Arc<Mutex<…>>`, so it serializes concurrent calls itself and moving the
+/// handle between threads cannot corrupt it — but this class mutates one handle
+/// without locking, so the rule is a single-thread discipline, exactly the one
+/// flutter_rust_bridge's synchronous surface assumed. Call it from the main
+/// actor, as the app does.
+public final class TomService: @unchecked Sendable {
+    private let bridge: Bridge
+    private var handle: UInt64
+
+    init(bridge: Bridge, handle: UInt64) {
+        self.bridge = bridge
+        self.handle = handle
+    }
+
+    deinit {
+        bridge.close(handle: handle)
+    }
+
+    /// Releases the database. Idempotent — a second call, or the implicit one
+    /// from `deinit` after an explicit close, sees the zeroed handle and does
+    /// nothing, so no path can close the same Rust box twice.
+    public func close() {
+        guard handle != 0 else { return }
+        bridge.close(handle: handle)
+        handle = 0
+    }
+
+    // MARK: - Call plumbing
+
+    /// Builds a `params` object from literal snake_case keys (see `Bridge`).
+    private func params(_ pairs: (String, any Encodable)...) -> [String: AnyEncodable] {
+        var object: [String: AnyEncodable] = [:]
+        for (key, value) in pairs {
+            object[key] = AnyEncodable(value)
+        }
+        return object
+    }
+
+    private func send(_ method: String, _ params: [String: AnyEncodable] = [:]) throws -> String {
+        let data = try makeTomEncoder().encode(WireRequest(method: method, params: params))
+        guard let request = String(data: data, encoding: .utf8) else {
+            throw TomError(message: "the bridge could not encode its own request as UTF-8")
+        }
+        return try bridge.callRaw(handle: handle, request: request)
+    }
+
+    /// A call whose reply must carry a value. A Rust refusal surfaces as `TomError`
+    /// during decoding (`WireEnvelope` raises it); a missing value where one was
+    /// promised is itself an error, because the caller has nothing to use.
+    private func call<Result: Decodable>(
+        _ method: String,
+        _ params: [String: AnyEncodable] = [:]
+    ) throws -> Result {
+        let envelope = try makeTomDecoder().decode(
+            WireEnvelope<Result>.self,
+            from: Data(try send(method, params).utf8)
+        )
+        guard let value = envelope.ok else {
+            throw TomError(message: "the bridge answered \(method) with no value to use")
+        }
+        return value
+    }
+
+    /// A call whose reply may legitimately be `null` — "no person by that name",
+    /// "no meeting yet", "no next event", "no undo file". Absence is an answer,
+    /// not a failure, so these return an optional.
+    private func callOptional<Result: Decodable>(
+        _ method: String,
+        _ params: [String: AnyEncodable] = [:]
+    ) throws -> Result? {
+        let envelope = try makeTomDecoder().decode(
+            WireEnvelope<Result>.self,
+            from: Data(try send(method, params).utf8)
+        )
+        return envelope.ok
+    }
+
+    /// A call that returns `()` — Rust answers `{"ok": null}` and there is nothing
+    /// to read back. An error still throws; only the payload is discarded.
+    private func callVoid(_ method: String, _ params: [String: AnyEncodable] = [:]) throws {
+        _ = try makeTomDecoder().decode(
+            WireEnvelope<NoPayload>.self,
+            from: Data(try send(method, params).utf8)
+        )
+    }
+
+    // MARK: - People
+
+    @discardableResult
+    public func createPerson(draft: PersonDraft) throws -> Person {
+        try call("create_person", params(("draft", draft)))
+    }
+
+    /// Overwrites every field the draft carries, including the cadence anchor —
+    /// a draft with a nil anchor clears it. This is why the person form is one
+    /// form for add and edit and must carry the anchor through, rather than an
+    /// edit form that forgets it and silently resets the schedule.
+    @discardableResult
+    public func updatePerson(id: Int64, draft: PersonDraft) throws -> Person {
+        try call("update_person", params(("id", id), ("draft", draft)))
+    }
+
+    public func getPerson(id: Int64) throws -> Person {
+        try call("get_person", params(("id", id)))
+    }
+
+    public func listPeople(includeArchived: Bool = false) throws -> [Person] {
+        try call("list_people", params(("include_archived", includeArchived)))
+    }
+
+    /// Id of a person by exact (case-insensitive, trimmed) name, or nil.
+    public func findPersonByName(name: String) throws -> Int64? {
+        try callOptional("find_person_by_name", params(("name", name)))
+    }
+
+    public func setPersonArchived(id: Int64, archived: Bool) throws {
+        try callVoid("set_person_archived", params(("id", id), ("archived", archived)))
+    }
+
+    // MARK: - Meetings
+
+    @discardableResult
+    public func createMeeting(draft: MeetingDraft) throws -> Meeting {
+        try call("create_meeting", params(("draft", draft)))
+    }
+
+    public func getMeeting(id: Int64) throws -> Meeting {
+        try call("get_meeting", params(("id", id)))
+    }
+
+    /// Writes the meeting back whole. Rust validates it and re-stamps
+    /// `updated_at` itself; the caller sends the row it read, edited.
+    @discardableResult
+    public func updateMeeting(_ meeting: Meeting) throws -> Meeting {
+        try call("update_meeting", params(("meeting", meeting)))
+    }
+
+    public func deleteMeeting(id: Int64) throws {
+        try callVoid("delete_meeting", params(("id", id)))
+    }
+
+    public func listMeetings(personId: Int64, offset: Int64, limit: Int64) throws -> [Meeting] {
+        try call(
+            "list_meetings",
+            params(("person_id", personId), ("offset", offset), ("limit", limit))
+        )
+    }
+
+    public func listRecentMeetings(limit: Int64) throws -> [Meeting] {
+        try call("list_recent_meetings", params(("limit", limit)))
+    }
+
+    /// Date (UTC) of the most recent meeting with a person, or nil if there are
+    /// none — the answer to "last met".
+    public func lastMeetingDate(personId: Int64) throws -> CalendarDay? {
+        try callOptional("last_meeting_date", params(("person_id", personId)))
+    }
+
+    // MARK: - Action items
+
+    @discardableResult
+    public func createItem(personId: Int64, sourceMeetingId: Int64?, text: String) throws -> ActionItem {
+        try call(
+            "create_item",
+            params(("person_id", personId), ("source_meeting_id", sourceMeetingId), ("text", text))
+        )
+    }
+
+    public func getItem(id: Int64) throws -> ActionItem {
+        try call("get_item", params(("id", id)))
+    }
+
+    public func listOpenItems() throws -> [ActionItem] {
+        try call("list_open_items")
+    }
+
+    public func listOpenItemsForPerson(personId: Int64) throws -> [ActionItem] {
+        try call("list_open_items_for_person", params(("person_id", personId)))
+    }
+
+    /// Completed items, most recently done first.
+    public func listDoneItemsForPerson(personId: Int64) throws -> [ActionItem] {
+        try call("list_done_items_for_person", params(("person_id", personId)))
+    }
+
+    public func openItemCount(personId: Int64) throws -> Int64 {
+        try call("open_item_count", params(("person_id", personId)))
+    }
+
+    @discardableResult
+    public func completeItem(id: Int64) throws -> ActionItem {
+        try call("complete_item", params(("id", id)))
+    }
+
+    @discardableResult
+    public func reopenItem(id: Int64) throws -> ActionItem {
+        try call("reopen_item", params(("id", id)))
+    }
+
+    /// Rolls an open item forward: the clone comes back `.open` with its carry
+    /// count bumped, and the original the caller passed becomes `.carried`.
+    @discardableResult
+    public func carryItem(id: Int64) throws -> ActionItem {
+        try call("carry_item", params(("id", id)))
+    }
+
+    @discardableResult
+    public func setItemPinned(id: Int64, pinned: Bool) throws -> ActionItem {
+        try call("set_item_pinned", params(("id", id), ("pinned", pinned)))
+    }
+
+    @discardableResult
+    public func editItemText(id: Int64, text: String) throws -> ActionItem {
+        try call("edit_item_text", params(("id", id), ("text", text)))
+    }
+
+    // MARK: - Calendar feeds
+
+    /// Imports ICS text into a feed (creating the feed if its source is new).
+    /// Throws if the ICS is invalid — nothing is written in that case, so a bad
+    /// paste cannot half-update a feed.
+    public func syncFeed(
+        label: String,
+        kind: FeedSourceKind,
+        source: String,
+        icsText: String,
+        etag: String?
+    ) throws -> SyncOutcome {
+        try call(
+            "sync_feed",
+            params(("label", label), ("kind", kind), ("source", source), ("ics_text", icsText), ("etag", etag))
+        )
+    }
+
+    public func listFeeds() throws -> [CalendarFeed] {
+        try call("list_feeds")
+    }
+
+    /// Says "this feed's source was asked at `at`, whichever answer came back".
+    /// Called after every fetch attempt — a 200, a 304 and a failed request
+    /// alike — because that check stamp, not the sync stamp, is what decides
+    /// whether a feed is due; stamping failures too is what keeps an unreachable
+    /// URL from being retried on every tick.
+    public func markFeedChecked(id: Int64, at: Date) throws {
+        try callVoid("mark_feed_checked", params(("id", id), ("at", at)))
+    }
+
+    public func getFeed(id: Int64) throws -> CalendarFeed {
+        try call("get_feed", params(("id", id)))
+    }
+
+    /// The chosen check interval in minutes, or nil for "never". A database nobody
+    /// has chosen in answers the hour every earlier build used.
+    public func feedRefreshMinutes() throws -> Int64? {
+        try callOptional("feed_refresh_minutes")
+    }
+
+    /// Records the check interval. Throws on an interval outside the bounds,
+    /// leaving the previous answer in place; nil is "never".
+    public func setFeedRefreshMinutes(minutes: Int64?) throws {
+        try callVoid("set_feed_refresh_minutes", params(("minutes", minutes)))
+    }
+
+    /// The next not-yet-started event matched to a person, or nil.
+    public func nextEventForPerson(personId: Int64) throws -> CalendarEvent? {
+        try callOptional("next_event_for_person", params(("person_id", personId)))
+    }
+
+    public func upcomingEvents(withinDays: Int64) throws -> [CalendarEvent] {
+        try call("upcoming_events", params(("within_days", withinDays)))
+    }
+
+    public func search(query: String, limit: Int64) throws -> SearchResults {
+        try call("search", params(("query", query), ("limit", limit)))
+    }
+
+    /// Who is owed a 1:1 as of `today`, the due queue's source.
+    public func dueReport(today: CalendarDay) throws -> [DueEntry] {
+        try call("due_report", params(("today", today)))
+    }
+
+    // MARK: - Backup and restore
+
+    /// The whole database as JSON text, so the UI can hand the string to a native
+    /// save panel rather than having the core touch the filesystem.
+    public func exportJson() throws -> String {
+        try call("export_json")
+    }
+
+    /// Reads a backup's shape and counts with nothing written anywhere, so the
+    /// user is never asked to confirm a restore that cannot happen — a malformed
+    /// or unreadable file throws here, before any dialog.
+    public func checkRestoreJson(text: String) throws -> RestorePreview {
+        try call("check_restore_json", params(("text", text)))
+    }
+
+    public func currentCounts() throws -> TableCounts {
+        try call("current_counts")
+    }
+
+    /// Either the database becomes what the file says, or it stays exactly as it
+    /// was. What it was is written to a copy beside the database first, so the
+    /// swap can be undone once.
+    public func restoreJson(text: String) throws -> RestoreReport {
+        try call("restore_json", params(("text", text)))
+    }
+
+    /// The one copy an earlier restore left to undo itself, or nil. Not a failure
+    /// when absent: the answer is simply "no file".
+    public func restoreBackupPath() throws -> String? {
+        try callOptional("restore_backup_path")
+    }
+}

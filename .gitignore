@@ -29,3 +29,6 @@ tool/AuthKey*.p8
 # Misc
 .DS_Store
 .env
+
+# Swift
+swift/.build/
