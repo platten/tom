@@ -6,6 +6,15 @@ import XCTest
 // APIs are a different mechanism, and these tests are the proof). They are
 // permanent: if a future SDK change or entitlement slip breaks the harness
 // itself, this suite says so before any real flow test does.
+//
+// Two spike tests retired with Task 8: the typing probe and the identifier-
+// tap probe lived in the placeholder view's harness probes, and the
+// placeholder is gone now that the real root view arrived. Their proofs are
+// inherited by Task 10's person form — its @FocusState first-field focus and
+// its .defaultAction primary button are those same channels, and the form's
+// flow tests drive them. The three survivors pin harness channels that
+// outlive any view: launching and seeing the window, honoring the
+// environment hooks, and firing menu commands.
 
 @MainActor
 final class SpikeTests: XCTestCase {
@@ -55,33 +64,6 @@ final class SpikeTests: XCTestCase {
         let app = TomAppSession.launch(dbDirectory: scratchDirectory())
         defer { app.terminate() }
         try TomAppSession.menu(app, "File", "Close")
-    }
-
-    /// Can a field be typed into and its text read back? The field is one of
-    /// the harness probes in the placeholder view (see TomApp.swift).
-    func testKeyboardTypingIntoField() throws {
-        let app = TomAppSession.launch(dbDirectory: scratchDirectory())
-        defer { app.terminate() }
-        try TomAppSession.enter(app, "Ada", identifier: "spike-field")
-        XCTAssertEqual(TomAppSession.text(app, identifier: "spike-field"), "Ada")
-    }
-
-    /// Can a control's action be fired and the resulting UI change observed?
-    /// The button and label are harness probes in the placeholder view (see
-    /// TomApp.swift). The firing is the window's default action reached by a
-    /// typed Return — the one channel proven to arrive (see TomAppSession.tap)
-    /// — and the identifier still gates the call: the control must exist.
-    func testIdentifierTap() throws {
-        let app = TomAppSession.launch(dbDirectory: scratchDirectory())
-        defer { app.terminate() }
-        try TomAppSession.wait(app, identifier: "spike-label")
-        let label = TomAppSession.element(app, identifier: "spike-label")
-        XCTAssertEqual(TomAppSession.text(app, identifier: "spike-label"), "not tapped")
-        try TomAppSession.tap(app, identifier: "spike-button")
-        let flipped = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "tapped"), object: label
-        )
-        wait(for: [flipped], timeout: 10)
     }
 
 }

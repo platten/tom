@@ -1,0 +1,61 @@
+import SwiftUI
+import TomKit
+
+/// The shell: a sidebar of destinations over a detail that shows the selected
+/// one, per the spec's Navigation section — Due / People / Feeds, Search below
+/// the divider. Selection lives in `AppModel.selection`, not in a navigation
+/// stack: a row click *selects*, and the commands deep-link by setting the
+/// same property (which is why `View → Calendar Feeds…` moves this detail
+/// without any row being touched).
+///
+/// The first beat has no selection — `AppModel`'s doc calls nil the honest
+/// answer — and the detail shows the due queue anyway, because Dart's home
+/// screen was that queue. The window's minimum content size moved here from
+/// the placeholder it replaced.
+@MainActor
+public struct TomRootView: View {
+    @Bindable private var model: AppModel
+
+    public init(model: AppModel) {
+        self._model = Bindable(model)
+    }
+
+    public var body: some View {
+        NavigationSplitView {
+            List(selection: $model.selection) {
+                Section {
+                    row(.due, title: "Due", icon: "list.bullet.clipboard",
+                        identifier: TomIdentifiers.sectionDue)
+                    row(.people, title: "People", icon: "person.2",
+                        identifier: TomIdentifiers.sectionPeople)
+                    row(.feeds, title: "Feeds", icon: "cloud",
+                        identifier: TomIdentifiers.sectionFeeds)
+                }
+                Section {
+                    row(.search, title: "Search", icon: "magnifyingglass",
+                        identifier: TomIdentifiers.sectionSearch)
+                }
+            }
+            // The brief asked for a 180-point floor; this SDK's modifier
+            // demands an ideal alongside it, so the rail opens at a normal
+            // macOS sidebar width and may still shrink to 180.
+            .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+        } detail: {
+            switch model.selection {
+            case nil, .due: DueView()
+            case .people: PeopleView()
+            case .feeds: FeedsView()
+            case .search: SearchView()
+            }
+        }
+        .frame(minWidth: 720, minHeight: 560)
+    }
+
+    private func row(
+        _ section: TomSection, title: String, icon: String, identifier: String
+    ) -> some View {
+        Label(title, systemImage: icon)
+            .tag(section)
+            .accessibilityIdentifier(identifier)
+    }
+}

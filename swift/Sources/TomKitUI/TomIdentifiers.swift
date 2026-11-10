@@ -1,0 +1,86 @@
+import Foundation
+
+/// One home for the accessibility identifiers TOM's views put on screen.
+///
+/// These strings are the app's contract with its UI tests (and with assistive
+/// technology), and the contract's other half — `RunnerUITests` — writes the
+/// same strings as *literals* at each call site, the Dart discipline
+/// (`find.byKey(const Key('…'))`): a rename the tests cannot see must fail a
+/// test, not hide behind a shared import. The duplication is deliberate; drift
+/// shows as a failing flow test, which is exactly where it should show.
+///
+/// Except where a group says otherwise, every string equals a Dart key from
+/// the migrated app verbatim — the whole audit list transcribed here once so
+/// later tasks reach for a constant instead of retyping (and mistyping) a key.
+/// The parameterized forms are Dart's interpolations read literally:
+/// `Key('item-$i')`, `Key('feed-${f.id}')`, and their siblings.
+internal enum TomIdentifiers {
+    // New — Dart had no sidebar rail to identify, and its queue and people
+    // screens carried no heading key (its feeds and search screens did, and
+    // those two are carried verbatim below). `section-*` names the rows;
+    // `due`/`people` name the detail headings Tasks 9–10 will surround.
+    static let due = "due"
+    static let people = "people"
+    static let sectionDue = "section-due"
+    static let sectionPeople = "section-people"
+    static let sectionFeeds = "section-feeds"
+    static let sectionSearch = "section-search"
+
+    // People, and the person form.
+    static let addItem = "add-item"
+    static let archivePerson = "archive-person"
+    static let confirmArchive = "confirm-archive"
+    static let editPerson = "edit-person"
+    static let personEmail = "person-email"
+    static let personName = "person-name"
+    static let personNotes = "person-notes"
+    static let personSave = "person-save"
+    static let personTeam = "person-team"
+    static let toggleArchived = "toggle-archived"
+    static let unarchivePerson = "unarchive-person"
+
+    // Meetings and action items.
+    static let confirmDelete = "confirm-delete"
+    static let delete = "delete"
+    static let itemEdit = "item-edit"
+    static let itemEditSave = "item-edit-save"
+    static let meetingNotes = "notes"
+    static let pickDate = "pick-date"
+    static let pickTime = "pick-time"
+    static let recordMeeting = "record-meeting"
+    static let meetingSave = "save"
+    static let summary = "summary"
+    static let duration = "duration"
+    static let channel = "channel"
+
+    // Calendar feeds.
+    static let feeds = "feeds"
+    static let feedIcs = "feed-ics"
+    static let feedInterval = "feed-interval"
+    static let feedKind = "feed-kind"
+    static let feedLabel = "feed-label"
+    static let feedProblem = "feed-problem"
+    static let feedSource = "feed-source"
+    static let refreshAll = "refresh-all"
+    static let sync = "sync"
+
+    // Search, and the backup commands.
+    static let query = "query"
+    static let search = "search"
+    static let export = "export"
+    static let restoreBackup = "restore-backup"
+    static let restoreConfirm = "restore-confirm"
+    static let restoreDialog = "restore-dialog"
+    static let undoRestore = "undo-restore"
+
+    // Parameterized keys — Dart's interpolations, id- and index-keyed.
+    static func archived(personId: Int64) -> String { "archived-\(personId)" }
+    static func due(personId: Int64) -> String { "due-\(personId)" }
+    static func editItem(itemId: Int64) -> String { "edit-item-\(itemId)" }
+    static func feed(feedId: Int64) -> String { "feed-\(feedId)" }
+    static func item(index: Int) -> String { "item-\(index)" }
+    static func meeting(meetingId: Int64) -> String { "meeting-\(meetingId)" }
+    static func refresh(feedId: Int64) -> String { "refresh-\(feedId)" }
+    static func reopen(itemId: Int64) -> String { "reopen-\(itemId)" }
+    static func restore(personId: Int64) -> String { "restore-\(personId)" }
+}

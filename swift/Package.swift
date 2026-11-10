@@ -2,9 +2,11 @@
 import PackageDescription
 
 // TOM's logic, separated from its views. Everything the macOS app knows about
-// people, meetings, items, feeds and backups lives here, so it can be tested
-// without launching a window — the same reason `app/lib/feed_refresh.dart` and
-// `commands.dart` had their own tests apart from the widget tree.
+// people, meetings, items, feeds and backups lives in TomKit, so it can be
+// tested without launching a window — the same reason `app/lib/feed_refresh.dart`
+// and `commands.dart` had their own tests apart from the widget tree. TomKitUI
+// is the SwiftUI layer on top: the shell and the screens, tested only through
+// the app itself (XCUITest), because a view's contract is what it shows.
 //
 // Swift 6 language mode is the default for targets built under tools-version
 // 6.2 (which is also the first manifest API to know the `.macOS(.v26)` case);
@@ -18,11 +20,16 @@ let package = Package(
         .macOS(.v26)
     ],
     products: [
-        .library(name: "TomKit", targets: ["TomKit"])
+        .library(name: "TomKit", targets: ["TomKit"]),
+        .library(name: "TomKitUI", targets: ["TomKitUI"])
     ],
     targets: [
         .target(
             name: "TomKit"
+        ),
+        .target(
+            name: "TomKitUI",
+            dependencies: ["TomKit"]
         ),
         .testTarget(
             name: "TomKitTests",

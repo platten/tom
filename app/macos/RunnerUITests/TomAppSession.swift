@@ -8,8 +8,8 @@ import XCTest
 // part of the UI's contract with its tests, and importing them from product
 // code would hide a rename until the next test run instead of failing one.
 
-/// A façade operation could not reach its element in time.
-enum SessionFailure: String, Error, CustomStringConvertible {
+/// A façade operation could not reach its element.
+enum SessionFailure: Error, CustomStringConvertible {
     case missingElement
 
     var description: String {

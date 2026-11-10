@@ -11,9 +11,11 @@
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
 		AA200000000000000000000001 /* TomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA300000000000000000000001 /* TomApp.swift */; };
 		AA200000000000000000000002 /* TomKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA400000000000000000000001 /* TomKit */; };
+		AA200000000000000000000003 /* TomKitUI in Frameworks */ = {isa = PBXBuildFile; productRef = AA400000000000000000000002 /* TomKitUI */; };
 		AA810000000000000000000001 /* TomAppSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000002 /* TomAppSession.swift */; };
 		AA810000000000000000000002 /* SpikeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000003 /* SpikeTests.swift */; };
 		AA810000000000000000000003 /* MenuBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000004 /* MenuBarTests.swift */; };
+		AA810000000000000000000004 /* ShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000005 /* ShellTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -51,6 +53,7 @@
 		AA800000000000000000000002 /* TomAppSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TomAppSession.swift; sourceTree = "<group>"; };
 		AA800000000000000000000003 /* SpikeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpikeTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000004 /* MenuBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarTests.swift; sourceTree = "<group>"; };
+		AA800000000000000000000005 /* ShellTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -66,6 +69,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA200000000000000000000002 /* TomKit in Frameworks */,
+				AA200000000000000000000003 /* TomKitUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -155,6 +159,7 @@
 				AA800000000000000000000002 /* TomAppSession.swift */,
 				AA800000000000000000000003 /* SpikeTests.swift */,
 				AA800000000000000000000004 /* MenuBarTests.swift */,
+				AA800000000000000000000005 /* ShellTests.swift */,
 			);
 			path = RunnerUITests;
 			sourceTree = "<group>";
@@ -196,6 +201,7 @@
 			name = Runner;
 			packageProductDependencies = (
 				AA400000000000000000000001 /* TomKit */,
+				AA400000000000000000000002 /* TomKitUI */,
 			);
 			productName = Runner;
 			productReference = 33CC10ED2044A3C60003C045 /* TOM.app */;
@@ -344,6 +350,7 @@
 				AA810000000000000000000001 /* TomAppSession.swift in Sources */,
 				AA810000000000000000000002 /* SpikeTests.swift in Sources */,
 				AA810000000000000000000003 /* MenuBarTests.swift in Sources */,
+				AA810000000000000000000004 /* ShellTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -725,6 +732,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "../../swift" */;
 			productName = TomKit;
+		};
+		AA400000000000000000000002 /* TomKitUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 781AD8BC2B33823900A9FFBB /* XCLocalSwiftPackageReference "../../swift" */;
+			productName = TomKitUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};
