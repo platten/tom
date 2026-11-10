@@ -17,6 +17,9 @@ let package = Package(
     platforms: [
         .macOS(.v26)
     ],
+    products: [
+        .library(name: "TomKit", targets: ["TomKit"])
+    ],
     targets: [
         .target(
             name: "TomKit"

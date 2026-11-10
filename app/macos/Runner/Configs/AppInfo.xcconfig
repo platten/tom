@@ -12,3 +12,10 @@ PRODUCT_BUNDLE_IDENTIFIER = com.platen.tom
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 Paul Pietkiewicz. All rights reserved.
+
+// The app version. These were FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER while
+// the Flutter tooling generated the Info.plist values; the native shell pins
+// them here instead. Bump both in lockstep with app/pubspec.yaml until the
+// Dart side is gone.
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
