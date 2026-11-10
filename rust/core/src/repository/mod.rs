@@ -9,6 +9,7 @@ pub mod search;
 pub mod settings;
 
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, TomError};
 
@@ -18,7 +19,7 @@ use crate::error::{Result, TomError};
 /// side by side. Content only, and `settings` is deliberately not in it: a
 /// preference would be a number in that comparison that changes for neither
 /// side, and the two columns would stop meaning "what you would lose".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableCounts {
     pub people: i64,
     pub meetings: i64,

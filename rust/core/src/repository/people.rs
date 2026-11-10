@@ -6,14 +6,21 @@ use rusqlite::{Connection, params};
 use crate::domain::{Cadence, Person, color_seed_for, fmt_date, fmt_dt, parse_date, parse_dt};
 use crate::error::{Result, TomError};
 use crate::repository::{clean_email, clean_opt, required_text};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersonDraft {
     pub name: String,
+    // `#[serde(default)]` so a wire request may omit an optional field, not
+    // just send it as null (the C ABI's contract; see `tom_bridge.h`).
+    #[serde(default)]
     pub email: Option<String>,
+    #[serde(default)]
     pub team: Option<String>,
     pub cadence: Cadence,
+    #[serde(default)]
     pub cadence_anchor: Option<NaiveDate>,
+    #[serde(default)]
     pub notes: String,
 }
 

@@ -10,8 +10,9 @@ use rusqlite::{Connection, params};
 use crate::domain::{CalendarEvent, CalendarFeed, FeedSourceKind, ParsedEvent, fmt_dt, parse_dt};
 use crate::error::{Result, TomError};
 use crate::repository::required_text;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportReport {
     pub inserted: i64,
     pub updated: i64,

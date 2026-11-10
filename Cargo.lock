@@ -161,6 +161,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -988,6 +989,8 @@ dependencies = [
  "anyhow",
  "chrono",
  "flutter_rust_bridge",
+ "serde",
+ "serde_json",
  "tom-core",
 ]
 

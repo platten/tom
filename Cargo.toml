@@ -8,7 +8,7 @@ edition = "2024"
 
 [workspace.dependencies]
 anyhow = "1"
-chrono = { version = "0.4", features = ["clock"] }
+chrono = { version = "0.4", features = ["clock", "serde"] }
 chrono-tz = "0.10"
 # Pinned to match rusqlite_migration's direct dependency: both crates link
 # libsqlite3-sys (cargo `links` allows only one copy), so the versions must unify.

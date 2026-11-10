@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
 use rusqlite::Connection;
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::db;
@@ -38,7 +39,7 @@ use crate::repository::{self, calendar, items, meetings, people, search, setting
 /// What a restore did: the rows it wrote, and where the copy of what it replaced
 /// went. `None` for an in-memory database, which has no directory to keep one in
 /// — and no reason to want one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreReport {
     pub counts: TableCounts,
     /// Path of `RESTORE_SLOT`, written *before* the replace, so that the state a
@@ -529,7 +530,7 @@ fn restore_slot(db: &Path) -> PathBuf {
 }
 
 /// A non-archived person whose next 1:1 is due on or before the queried day.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DueEntry {
     pub person_id: i64,
     pub name: String,

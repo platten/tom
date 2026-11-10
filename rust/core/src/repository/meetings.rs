@@ -4,15 +4,22 @@ use rusqlite::{Connection, params};
 use crate::domain::{Meeting, fmt_dt, parse_date, parse_dt};
 use crate::error::{Result, TomError};
 use crate::repository::{clean_opt, items, people, required_text};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeetingDraft {
     pub person_id: i64,
     pub occurred_at: DateTime<Utc>,
+    // `#[serde(default)]` so a wire request may omit an optional field, not
+    // just send it as null (the C ABI's contract; see `tom_bridge.h`).
+    #[serde(default)]
     pub duration_min: Option<i64>,
+    #[serde(default)]
     pub channel: Option<String>,
     pub summary: String,
+    #[serde(default)]
     pub notes_md: String,
+    #[serde(default)]
     pub new_action_items: Vec<String>,
 }
 

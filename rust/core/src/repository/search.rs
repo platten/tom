@@ -18,28 +18,29 @@ use rusqlite::{Connection, params};
 use crate::domain::{ActionItem, Meeting, Person};
 use crate::error::{Result, TomError};
 use crate::repository::{items, meetings, people};
+use serde::{Deserialize, Serialize};
 
 /// A row plus a `<mark>`-marked snippet of where the query hit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonHit {
     pub person: Person,
     pub snippet: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MeetingHit {
     pub meeting: Meeting,
     pub snippet: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemHit {
     pub item: ActionItem,
     pub snippet: String,
 }
 
 /// The three sections of a unified search, each ranked best-first.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchResults {
     pub people: Vec<PersonHit>,
     pub meetings: Vec<MeetingHit>,

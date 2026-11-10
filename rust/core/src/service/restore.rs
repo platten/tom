@@ -20,7 +20,7 @@ use std::collections::HashSet;
 use std::str::FromStr;
 
 use rusqlite::Connection;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     parse_date, parse_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind,
@@ -34,7 +34,7 @@ use crate::repository::{self, calendar, items, meetings, people, TableCounts};
 pub const BACKUP_VERSION: i64 = 1;
 
 /// A backup's contents as reported *before* anything is written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestorePreview {
     /// When the backup was taken, as its export stamped it — `None` only for a
     /// hand-written file that left the field out.

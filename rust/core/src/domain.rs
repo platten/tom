@@ -4,6 +4,7 @@
 use std::str::FromStr;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, TomError};
 
@@ -26,7 +27,8 @@ pub fn parse_date(s: &str) -> Result<NaiveDate> {
     Ok(NaiveDate::parse_from_str(s, DATE_FMT)?)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Cadence {
     None,
     Weekly,
@@ -69,7 +71,8 @@ impl FromStr for Cadence {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ItemStatus {
     Open,
     Done,
@@ -100,7 +103,8 @@ impl FromStr for ItemStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum FeedSourceKind {
     Url,
     File,
@@ -138,7 +142,7 @@ pub fn color_seed_for(name: &str) -> i64 {
     acc
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub id: i64,
     pub name: String,
@@ -153,7 +157,7 @@ pub struct Person {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meeting {
     pub id: i64,
     pub person_id: i64,
@@ -166,7 +170,7 @@ pub struct Meeting {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActionItem {
     pub id: i64,
     pub person_id: i64,
@@ -181,7 +185,7 @@ pub struct ActionItem {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarFeed {
     pub id: i64,
     pub label: String,
@@ -197,7 +201,7 @@ pub struct CalendarFeed {
     pub last_checked_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarEvent {
     pub id: i64,
     pub feed_id: i64,
@@ -280,6 +284,49 @@ mod tests {
             FeedSourceKind::from_str("ftp"),
             Err(TomError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn wire_serde_shapes_the_cross_language_contract() {
+        // The Swift side decodes exactly these shapes: enums as the same
+        // lowercase strings `as_str` writes, dates as YYYY-MM-DD, timestamps
+        // as ISO-8601 UTC. Drift here breaks the app without any compile error.
+        let person = Person {
+            id: 1,
+            name: "Ada".into(),
+            email: None,
+            team: None,
+            cadence: Cadence::Biweekly,
+            cadence_anchor: chrono::NaiveDate::from_ymd_opt(2026, 2, 28),
+            color_seed: 7,
+            notes: String::new(),
+            is_archived: false,
+            created_at: chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 11, 9, 14, 30, 0)
+                .unwrap(),
+            updated_at: chrono::TimeZone::with_ymd_and_hms(&chrono::Utc, 2026, 11, 9, 14, 30, 0)
+                .unwrap(),
+        };
+        let text = serde_json::to_string(&person).unwrap();
+        assert!(text.contains("\"cadence\":\"biweekly\""), "{text}");
+        assert!(text.contains("\"cadence_anchor\":\"2026-02-28\""), "{text}");
+        assert!(
+            text.contains("\"created_at\":\"2026-11-09T14:30:00Z\""),
+            "{text}"
+        );
+        let back: Person = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, person);
+
+        // Same lowercase strings as `as_str`/`FromStr` — one vocabulary.
+        assert_eq!(
+            serde_json::to_string(&ItemStatus::Carried).unwrap(),
+            "\"carried\""
+        );
+        assert_eq!(
+            serde_json::to_string(&FeedSourceKind::Url).unwrap(),
+            "\"url\""
+        );
+        let status: ItemStatus = serde_json::from_str("\"done\"").unwrap();
+        assert_eq!(status, ItemStatus::Done);
     }
 
     #[test]
