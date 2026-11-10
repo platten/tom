@@ -77,6 +77,12 @@ public struct DueView: View {
         .onChange(of: model.refresher.running) { _, running in
             if !running { reload() }
         }
+        // The other screen's writes move this queue too — archiving someone
+        // due takes them out of it — and the revision counter is the only
+        // signal the two split halves share.
+        .onChange(of: model.dataRevision) { _, _ in
+            reload()
+        }
     }
 
     /// One person owed a 1:1. Identifier and focus live on the same element:

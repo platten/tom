@@ -26,7 +26,9 @@ internal enum TomIdentifiers {
     static let sectionFeeds = "section-feeds"
     static let sectionSearch = "section-search"
 
-    // People, and the person form.
+    // People, and the person form. `add-person` is New — live's FAB carried no
+    // key; it is the people list's last Tab stop and ⌘N's on-screen twin.
+    static let addPerson = "add-person"
     static let addItem = "add-item"
     static let archivePerson = "archive-person"
     static let confirmArchive = "confirm-archive"
@@ -73,6 +75,13 @@ internal enum TomIdentifiers {
     static let restoreDialog = "restore-dialog"
     static let undoRestore = "undo-restore"
 
+    // New, debug-only — the debug walk's report line (see `AppModel`'s router):
+    // an invisible text on a walking screen whose value names the stop the
+    // walk points at, so a test can read *where the walk stands* even though
+    // this SDK refuses to let a split detail hold real keyboard focus after a
+    // programmatic navigation (the ledger's Task 10 spike rulings).
+    static let focusReport = "focus-report"
+
     // Parameterized keys — Dart's interpolations, id- and index-keyed.
     static func archived(personId: Int64) -> String { "archived-\(personId)" }
     static func due(personId: Int64) -> String { "due-\(personId)" }
@@ -80,6 +89,9 @@ internal enum TomIdentifiers {
     static func feed(feedId: Int64) -> String { "feed-\(feedId)" }
     static func item(index: Int) -> String { "item-\(index)" }
     static func meeting(meetingId: Int64) -> String { "meeting-\(meetingId)" }
+    // New — live's active people rows carried no key (only archived ones did);
+    // the flow tests find a row to fire it, so the native row gets an id.
+    static func person(personId: Int64) -> String { "person-\(personId)" }
     static func refresh(feedId: Int64) -> String { "refresh-\(feedId)" }
     static func reopen(itemId: Int64) -> String { "reopen-\(itemId)" }
     static func restore(personId: Int64) -> String { "restore-\(personId)" }

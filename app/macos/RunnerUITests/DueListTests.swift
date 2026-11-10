@@ -108,9 +108,18 @@ final class DueListTests: XCTestCase {
             "the queue never said how overdue Alice is"
         )
         // Bob stays out of the queue. Dart also found him in the home screen's
-        // people list — that half of the screen is Task 10's PeopleView, so
-        // until it exists his *absence* is the half observable here.
+        // people list — the split view separates those halves, so the test
+        // crosses the same divide a click would: fire Alice's row to land on
+        // People, where Bob now sits (Task 10's PeopleView), because everyone
+        // who is not due still belongs to the list.
         XCTAssertFalse(TomAppSession.textElement(app, "Bob").exists)
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        XCTAssertEqual(TomAppSession.text(app, identifier: "people"), "People")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Bob").waitForExistence(timeout: 10),
+            "the people list left out the person who was not due"
+        )
     }
 
     /// Dart's second beat, staged through the seed instead of the paste form:

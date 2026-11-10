@@ -18,6 +18,7 @@
 		AA810000000000000000000004 /* ShellTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000005 /* ShellTests.swift */; };
 		AA810000000000000000000005 /* DueListTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000006 /* DueListTests.swift */; };
 		AA810000000000000000000006 /* WidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000007 /* WidgetTests.swift */; };
+		AA810000000000000000000007 /* PersonFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000008 /* PersonFlowTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -58,6 +59,7 @@
 		AA800000000000000000000005 /* ShellTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000006 /* DueListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DueListTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000007 /* WidgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetTests.swift; sourceTree = "<group>"; };
+		AA800000000000000000000008 /* PersonFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonFlowTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -166,6 +168,7 @@
 				AA800000000000000000000005 /* ShellTests.swift */,
 				AA800000000000000000000006 /* DueListTests.swift */,
 				AA800000000000000000000007 /* WidgetTests.swift */,
+				AA800000000000000000000008 /* PersonFlowTests.swift */,
 			);
 			path = RunnerUITests;
 			sourceTree = "<group>";
@@ -359,6 +362,7 @@
 				AA810000000000000000000004 /* ShellTests.swift in Sources */,
 				AA810000000000000000000005 /* DueListTests.swift in Sources */,
 				AA810000000000000000000006 /* WidgetTests.swift in Sources */,
+				AA810000000000000000000007 /* PersonFlowTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

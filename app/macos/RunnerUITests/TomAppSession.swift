@@ -172,9 +172,15 @@ enum TomAppSession {
     }
 
     /// The element's current text, or nil when it is not there (or holds no
-    /// string) — callers decide whether absence is a failure.
+    /// string) — callers decide whether absence is a failure. The existence
+    /// guard is load-bearing, not politeness: reading `.value` on an element
+    /// that never matches throws a snapshot error out of the test rather
+    /// than answering nil (the Task 10 walk run died exactly there while
+    /// probing a not-yet-visible report).
     static func text(_ app: XCUIApplication, identifier: String) -> String? {
-        element(app, identifier: identifier).value as? String
+        let found = element(app, identifier: identifier)
+        guard found.exists else { return nil }
+        return found.value as? String
     }
 
     /// The content element whose text is exactly `text` — the `value`
@@ -212,6 +218,57 @@ enum TomAppSession {
             throw SessionFailure.missingElement
         }
         focused.typeText("\r")
+    }
+
+    /// The button whose visible label is exactly `label` — the `label`
+    /// channel, where Task 10's hierarchy dump found SwiftUI's button titles
+    /// (a button here carries its words on `label`, not on `value`, so
+    /// `textElement` can never answer "the form named its button Add").
+    static func buttonElement(_ app: XCUIApplication, _ label: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// Walks the screen's stops through the debug router — a "TOM Test" >
+    /// "Focus Next" menu click is one hop, and each screen's *logical* walk
+    /// pointer answers it, reported in the invisible `focus-report` text the
+    /// walking screen draws (`FOCUS <stop identifier>`; `AppModel`'s router
+    /// comment tells why the walk is logical and not AppKit focus: after a
+    /// programmatic split navigation this SDK refuses every focus write a
+    /// detail makes, the Task 10 spike rulings) — until the report names
+    /// `identifier`. Like the Tab walk it replaces, it advances by predicate
+    /// rather than counting hops: a screen whose visible stops change beneath
+    /// the walk (an archived section expanding) would make a remembered hop
+    /// count a lie. Throws when the walk never arrives within `maxHops` —
+    /// an honest failure: the screen broke its walk contract by not
+    /// declaring that control a stop, or not claiming it to the router.
+    @MainActor
+    static func focus(_ app: XCUIApplication, identifier: String, maxHops: Int = 12) throws {
+        bringForward(app)
+        let wanted = "FOCUS \(identifier)"
+        let report = element(app, identifier: "focus-report")
+        for _ in 0..<maxHops {
+            // A short existence wait covers the moment a freshly navigated
+            // screen has not drawn its report yet; after that the read is a
+            // plain equality poll.
+            if report.waitForExistence(timeout: 1), (report.value as? String) == wanted {
+                return
+            }
+            try menu(app, "TOM Test", "Focus Next")
+        }
+        throw SessionFailure.missingElement
+    }
+
+    /// Fires the walk's current stop: a "TOM Test" > "Activate Focused"
+    /// menu click bumps `testActivateTick` and the owning screen runs that
+    /// stop's real action — its own button code (`AppModel`'s router tells
+    /// why a menu stands in for Return: a typed Return reaches only what
+    /// really holds keyboard focus, and a split detail never gets it here).
+    /// There is nothing to wait for here, as with `pressFocused`: what the
+    /// fire did is the assertion — or the next `focus` — that follows.
+    @MainActor
+    static func activate(_ app: XCUIApplication) throws {
+        bringForward(app)
+        try menu(app, "TOM Test", "Activate Focused")
     }
 
     /// Fires the menu command `itemTitle` and returns. Activates TOM first:

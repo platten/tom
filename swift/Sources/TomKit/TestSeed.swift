@@ -7,7 +7,8 @@ import Foundation
 // state those callbacks produced.
 //
 // Every row lands through the *real* service calls — `createPerson`,
-// `createMeeting`, `syncFeed` — because the point is that a seed cannot
+// `setPersonArchived`, `createMeeting`, `syncFeed` — because the point is
+// that a seed cannot
 // bypass the core: whatever the user's own forms must satisfy, a seed must
 // satisfy too. Feeds arrive as pasted ICS text through `syncFeed`, which is
 // the pure-import path; a seeded feed therefore never touches HTTP.
@@ -31,6 +32,10 @@ public enum TestSeed {
         var cadence: Cadence
         var anchorDaysAgo: Int?
         var notes: String?
+        /// Someone the ported flow starts *archived* (the disclosure ports):
+        /// applied through the real `set_person_archived` after creation, so
+        /// the flag lands by the same call the user's own confirm makes.
+        var archived: Bool?
     }
 
     private struct MeetingSeed: Decodable {
@@ -64,6 +69,9 @@ public enum TestSeed {
                     notes: seed.notes ?? ""
                 )
             )
+            if seed.archived == true {
+                try service.setPersonArchived(id: person.id, archived: true)
+            }
             idsByName[person.name] = person.id
         }
         for seed in payload.meetings ?? [] {

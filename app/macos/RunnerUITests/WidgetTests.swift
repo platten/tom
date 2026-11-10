@@ -1,11 +1,14 @@
 import XCTest
 
-// Port of `widget_test.dart`'s launch smoke: the home screen as one screen a
-// launch lands on, seeded with one overdue person whose last meeting moves
-// the due date to yesterday. Dart pumped the widget and tapped its way to an
-// added person; the add-person half of that test belongs to PeopleView and
-// the person form (Task 10), where it will be ported along with the
-// cadence-line assertion — this file is the launch smoke and nothing else.
+// Port of `widget_test.dart`'s one test, "due list, people list and
+// add-person dialog", beat for beat in its order. The queue beat: a launch
+// lands on the due list, seeded with one overdue person whose last meeting
+// moves the due date to yesterday. The people beat: opening her moves the
+// detail to People, where the cadence line reads as Dart's. The dialog beat:
+// the add command opens the form, the form focuses its name field (Dart's
+// autofocus), a Return fires its default save button, and Bob appears — the
+// 'Added Bob' snackbar sentence is Task 15's banners, per the ledgered
+// ruling; the row is proof enough today.
 //
 // Same ritual as every flow test here: a scratch database (`TOM_TEST_DB_DIR`)
 // filled by the launch seed (`TOM_TEST_SEED`) — the meeting eight days back
@@ -24,7 +27,7 @@ final class WidgetTests: XCTestCase {
         return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 
-    func testHomeSmoke() throws {
+    func testDueListPeopleListAndAddPersonDialog() throws {
         let payload: [String: Any] = [
             "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 20]],
             "meetings": [["person": "Alice", "occurredDaysAgo": 8, "summary": "Sync"]],
@@ -51,8 +54,42 @@ final class WidgetTests: XCTestCase {
                 .waitForExistence(timeout: 10),
             "the subtitle never named when the meeting was"
         )
-        // Dart's remaining two assertions — the 'weekly · 0 open items'
-        // people-list line and the add-person dialog ('Added Bob', then
-        // 'Bob') — need PeopleView and the person form, Task 10's port.
+        // The people beat: firing the row moves the detail to People, and
+        // there Alice's line is Dart's verbatim — cadence label, zero open
+        // items, no email segment because the seed gave her none.
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "weekly · 0 open items").waitForExistence(timeout: 10),
+            "the people list never read Alice's cadence line"
+        )
+
+        // The dialog beat: the command opens the form — the menu leaf click
+        // is the reliable injection channel (Task 8's rulings) and ⌘N's
+        // claim body is the command's — and the form greets a guest by label:
+        // add, not save, because nothing was handed to it to edit.
+        try TomAppSession.menu(app, "File", "New Person…")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "New person").waitForExistence(timeout: 10),
+            "the add command opened no form"
+        )
+        XCTAssertTrue(
+            TomAppSession.buttonElement(app, "Add").waitForExistence(timeout: 10),
+            "the new-person form did not name its button Add"
+        )
+        // Dart's typing: its TextField was first and focused; here the form's
+        // focus contract puts the caret in `person-name` on open (live's
+        // autofocus), so `enter` arrives and a typed Return fires the save
+        // button the form declares its default action — both proven
+        // keystroke channels (`enter`, `tap`).
+        try TomAppSession.enter(app, "Bob", identifier: "person-name")
+        try TomAppSession.pressFocused(app, identifier: "person-name")
+        // Dart snacked 'Added Bob' and then found 'Bob' on the home screen;
+        // we are already standing in People, so the row is the assertion —
+        // a weekly newcomer anchored today needs no edit to sit in the list.
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Bob").waitForExistence(timeout: 10),
+            "the added person never appeared in the people list"
+        )
     }
 }

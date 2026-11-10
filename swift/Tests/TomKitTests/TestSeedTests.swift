@@ -145,4 +145,33 @@ final class TestSeedTests: XCTestCase {
         }
         XCTAssertNotNil(message)
     }
+
+    /// (f) A person seeded `"archived": true` arrives archived — out of the
+    /// active list, out of the due queue, and present only when archived
+    /// people are asked for. The flag lands through the real
+    /// `set_person_archived` after `create_person`, so the seed's one extra
+    /// step stays on the real service path the whole file exists to keep.
+    /// This is what lets the archived-disclosure port launch into a collapsed
+    /// section instead of driving an archive dialog it has not built yet.
+    func testSeededArchivedPersonArrivesArchived() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let json = """
+        {"people":[
+          {"name":"Alice","cadence":"weekly","anchorDaysAgo":20,"archived":true},
+          {"name":"Bob","cadence":"monthly","anchorDaysAgo":5}
+        ]}
+        """
+        try TestSeed.apply(json, to: service)
+
+        // The active list never sees her, and neither does the queue — an
+        // anchored-20 weekly is exactly the person who *would* be due.
+        XCTAssertEqual(try service.listPeople().map(\.name), ["Bob"])
+        XCTAssertEqual(try service.dueReport(today: utcToday()).map(\.name), [])
+        let everyone = try service.listPeople(includeArchived: true)
+        XCTAssertEqual(everyone.map(\.name), ["Alice", "Bob"])
+        XCTAssertTrue(everyone[0].isArchived)
+        XCTAssertFalse(everyone[1].isArchived)
+    }
 }

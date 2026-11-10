@@ -59,7 +59,7 @@ struct TomApp: App {
                 // keeps it alive.
                 let notWired = "not wired yet"
                 _ = model.router.claim([
-                    .addPerson: { model.publish(notWired) },
+                    .addPerson: { model.presentPersonForm() },
                     .exportBackup: { model.publish(notWired) },
                     .restoreBackup: { model.publish(notWired) },
                     .undoRestore: { model.publish(notWired) },
@@ -98,6 +98,20 @@ struct TomApp: App {
             // menu's.
             CommandGroup(replacing: .newItem) {}
             TomCommands(model: model)
+            #if DEBUG
+            // The debug focus walk's two levers (`AppModel`'s router comment
+            // tells why menus and not Tab and Return): gated on
+            // `TestHooks.enabled` as well as `#if DEBUG`, so a debug build
+            // launched normally — with no test hooks in its environment —
+            // shows no menu nobody asked for, and a release build has none
+            // of it at all.
+            if TestHooks.enabled {
+                CommandMenu("TOM Test") {
+                    Button("Focus Next") { model?.advanceTestFocus() }
+                    Button("Activate Focused") { model?.advanceTestActivation() }
+                }
+            }
+            #endif
         }
     }
 }

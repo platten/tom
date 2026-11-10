@@ -43,12 +43,19 @@ public struct TomRootView: View {
         } detail: {
             switch model.selection {
             case nil, .due: DueView(model: model)
-            case .people: PeopleView()
+            case .people: PeopleView(model: model)
             case .feeds: FeedsView()
             case .search: SearchView()
             }
         }
         .frame(minWidth: 720, minHeight: 560)
+        // The shell hosts the person form — the one sheet ⌘N and any
+        // on-screen add button share, because `presentPersonForm` sets the
+        // flag the command and the sheet both agree on. The archive-confirm
+        // sheet is PeopleView's own, per the ledger's Task 10 ruling.
+        .sheet(isPresented: $model.personFormPresented) {
+            PersonFormView(model: model)
+        }
     }
 
     private func row(
