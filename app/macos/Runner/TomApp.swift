@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TomKit
 import TomKitUI
@@ -160,6 +161,29 @@ struct TomApp: App {
                     Button("Focus Next") { model?.advanceTestFocus() }
                     Button("Activate Focused") { model?.advanceTestActivation() }
                     Button("Go to Due List") { model?.selection = .due }
+                    // The key-window re-grant the harness asks for when the
+                    // session denies TOM its key window while still handing it
+                    // the menu bar (the Task 16 forensics: deep in a full suite
+                    // the launched app was frontmost — its menus owned the menu
+                    // bar in the failure snapshot — yet no window of the
+                    // process held keyboard focus, and re-activation from the
+                    // runner's side, three offers of it, could not heal that).
+                    // An app taking its own window is the move a user makes by
+                    // clicking the window, and the only actor that reliably
+                    // holds that lever is the app itself: `NSApp.activate`
+                    // in-process plus `makeKeyAndOrderFront` on the visible
+                    // main window. The runner cannot reach it any other way —
+                    // synthesized mouse events never enter window contents on
+                    // this machine, and the menu leaf is the one press that
+                    // does.
+                    Button("Take Key Window") {
+                        NSApp.activate(ignoringOtherApps: true)
+                        if let window = NSApp.windows.first(where: {
+                            $0.isVisible && $0.title == "TOM"
+                        }) {
+                            window.makeKeyAndOrderFront(nil)
+                        }
+                    }
                 }
             }
             #endif

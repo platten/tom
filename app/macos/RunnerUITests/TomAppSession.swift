@@ -109,6 +109,21 @@ enum TomAppSession {
     /// — the runner process reads that session state truthfully (run 14 saw
     /// TOM frontmost from here while it was still settling), and `isActive`
     /// can read true while the window is visually behind something else.
+    ///
+    /// Once frontmost, it asks the one question frontmost does not answer:
+    /// whether any of TOM's windows actually holds keyboard focus. The Task
+    /// 16 forensics showed a deep-suite launch that was frontmost — its menus
+    /// owned the menu bar in the failure snapshot — while no window of the
+    /// process was key and every typed key landed nowhere; three runner-side
+    /// re-activations did not heal that, because the lever that takes a key
+    /// window back belongs to the app, not to the process asking from outside.
+    /// So when no window is key the façade presses the debug "Take Key
+    /// Window" leaf: an in-process `activate` plus `makeKeyAndOrderFront`,
+    /// delivered through the menu channel that answers even when windows
+    /// refuse (the same leaf-click route `focus` and `activate` ride, which
+    /// kept working at the very tail where `pressFocused` died). When a
+    /// window is already key the leaf stays unpressed — healthy launches pay
+    /// one predicate read and nothing else.
     @MainActor
     private static func bringForward(_ app: XCUIApplication) {
         app.activate()
@@ -119,6 +134,20 @@ enum TomAppSession {
             usleep(100_000)
         }
         usleep(500_000) // activation animates; events before it settles race it
+        if !windowIsKey(app) {
+            try? menu(app, "TOM Test", "Take Key Window")
+        }
+    }
+
+    /// Whether any of TOM's windows holds keyboard focus — asked as a query
+    /// predicate, because `hasKeyboardFocus` exists on this SDK as a query
+    /// attribute and not as a Swift property of `XCUIElement` (the Task 16
+    /// compile proved it).
+    @MainActor
+    private static func windowIsKey(_ app: XCUIApplication) -> Bool {
+        app.windows.matching(
+            NSPredicate(format: "hasKeyboardFocus == 1")
+        ).firstMatch.exists
     }
 
     /// The element every identifier locator resolves through — anywhere in the
@@ -232,16 +261,19 @@ enum TomAppSession {
     /// that owns focus puts it on its rows); a row no view ever focuses
     /// fails the wait, which is the honest failure — see `enter`.
     ///
-    /// The wait is offered three times, and the last offer raises the window
-    /// through its own accessibility action before waiting. That is the
-    /// ledger's Task 16 ruling: deep in a full suite (the last class, after
-    /// ~25 launches, twice in a row, on a binary that passes when run in
-    /// isolation) the due row's keyboard focus simply never arrives — the
-    /// window exists, its rows exist, text reads work, but no element in the
-    /// process holds keyboard focus, which is what a denied *key window*
-    /// looks like from outside. Re-activation is the move a user makes in
-    /// that moment (click the app's Dock tile), and raising the window is the
-    /// move a user makes in the app's own window list; neither weakens the
+    /// The wait is offered three times, and every offer goes through
+    /// `bringForward`, which now asks the app to take its own key window
+    /// whenever none holds focus. That is the ledger's Task 16 ruling: deep
+    /// in a full suite (the last class, after ~25 launches, three runs in a
+    /// row, on a binary that passes when run in isolation) the due row's
+    /// keyboard focus simply never arrives — the window exists, its rows
+    /// exist, text reads work, and the failure snapshot's hierarchy shows the
+    /// app owning the menu bar while its windows are all not-key, which is
+    /// what a *denied key window* looks like from outside. Runner-side
+    /// re-activation and an accessibility raise of the window were both
+    /// offered and both witnessed powerless at the tail (attempt 3 carried
+    /// them and failed identically); the app's own `makeKeyAndOrderFront`,
+    /// pressed through the menu leaf, is the lever left. No offer weakens the
     /// assertion — every offer still demands the row itself hold focus. If
     /// all three offers fail, the throw reports the window's keyboard focus
     /// and whatever element holds it (`focusReport`): "window not key" names
@@ -255,7 +287,6 @@ enum TomAppSession {
         ).firstMatch
         for offer in 1...3 {
             bringForward(app)
-            if offer == 3 { try? app.windows.firstMatch.click() }
             if focused.waitForExistence(timeout: timeout) {
                 focused.typeText("\r")
                 return
