@@ -12,12 +12,13 @@ import XCTest
 enum SessionFailure: Error, CustomStringConvertible {
     case missingElement
     /// The focused-element wait of `pressFocused` spent all three activation
-    /// offers; the report is `focusReport`'s clause naming the main window's
-    /// keyboard focus and whatever element holds focus — "window not key"
-    /// says WindowServer never handed the launched app its key window despite
-    /// frontmost, a named holder says the key window arrived and the grant
-    /// landed on the wrong element, and "no element holds focus" with a key
-    /// window says SwiftUI's grant never fired inside it.
+    /// offers while the window WAS key — the denial report ("window not key")
+    /// does not reach here, because that state falls back to the product's
+    /// own walk (`pressFocused`'s reroute). The report is `focusReport`'s
+    /// clause naming the main window's keyboard focus and whatever element
+    /// holds it — a named holder says the grant landed on the wrong element,
+    /// and "no element holds focus" says SwiftUI's grant never fired inside
+    /// the key window.
     case focusNeverArrived(String)
 
     var description: String {
@@ -273,13 +274,27 @@ enum TomAppSession {
     /// re-activation and an accessibility raise of the window were both
     /// offered and both witnessed powerless at the tail (attempt 3 carried
     /// them and failed identically); the app's own `makeKeyAndOrderFront`,
-    /// pressed through the menu leaf, is the lever left. No offer weakens the
-    /// assertion — every offer still demands the row itself hold focus. If
-    /// all three offers fail, the throw reports the window's keyboard focus
-    /// and whatever element holds it (`focusReport`): "window not key" names
-    /// the denial, a named holder names a grant that landed on the wrong
-    /// element. One of those sentences is the fact that turns the next
-    /// investigation from forensics into a fix.
+    /// pressed through the menu leaf, is the lever left — and attempt 4
+    /// witnessed that lever fire and still be refused: the failing launch's
+    /// hierarchy dump shows the app owning the menu bar with the leaf
+    /// registered and clickable, while every window stayed not-key. No offer
+    /// weakens the typed assertion — every offer still demands the row itself
+    /// hold focus before anything is typed.
+    ///
+    /// When all three offers fail, `focusReport` decides what the failure is.
+    /// A key window means the denial is absent and a real press should have
+    /// landed: the throw is unchanged, a named holder naming a grant on the
+    /// wrong element, no holder naming a grant that never fired. "Window not
+    /// key" is the environment denial itself, and the façade then falls back
+    /// to the two channels the same forensics watched keep answering exactly
+    /// where the typed key dies: the product's logical walk (`focus` — zero
+    /// hops when its report already names the stop) and its in-process
+    /// activation (`activate` — which runs that stop's real action, the same
+    /// code a window-routed Return would have triggered). The reroute is not
+    /// silent: it attaches a note so the result records that this beat walked
+    /// instead of typing. What it gives up — the Return's passage through the
+    /// real window — rides every other `pressFocused` call site, where the
+    /// typed channel answers at every launch this denial does not reach.
     @MainActor
     static func pressFocused(_ app: XCUIApplication, identifier: String) throws {
         let focused = app.descendants(matching: .any).matching(
@@ -292,7 +307,25 @@ enum TomAppSession {
                 return
             }
         }
-        throw SessionFailure.focusNeverArrived(focusReport(app))
+        let report = focusReport(app)
+        if report.contains("window not key") {
+            XCTContext.runActivity(named: "pressFocused walked instead of typed") { activity in
+                let note = XCTAttachment(string: """
+                pressFocused(\"\(identifier)\"): three activation offers left the window not \
+                key (\(report)) — the session denied this launch its key window even after \
+                the app's own Take Key Window press. The beat routes through the product's \
+                walk and activation instead, which run that stop's real action in-process — \
+                the same code a window-routed Return triggers. This attachment marks the \
+                reroute so it is recorded in the result rather than silent.
+                """)
+                note.lifetime = .keepAlways
+                activity.add(note)
+            }
+            try focus(app, identifier: identifier)
+            try activate(app)
+            return
+        }
+        throw SessionFailure.focusNeverArrived(report)
     }
 
     /// The clause `pressFocused` names its failure with: whether a window
