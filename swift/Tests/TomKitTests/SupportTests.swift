@@ -32,6 +32,32 @@ final class SupportTests: XCTestCase {
         XCTAssertEqual(countsSummary(one), "1 person")
     }
 
+    func testRestoredLineReadsTheCountsThenTheWayBack() {
+        // The confirmation's sentence: the counts it promised, then where the
+        // replaced state went (`_restoredLine` in `home_screen.dart`).
+        let some = TableCounts(
+            actionItems: 1, calendarEvents: 0, calendarFeeds: 0, meetings: 1, people: 1
+        )
+        XCTAssertEqual(
+            restoredLine(what: "Restored", counts: some, backupPath: "/x/before-restore.json"),
+            "Restored 1 person · 1 meeting · 1 item · copy saved to /x/before-restore.json"
+        )
+        // An in-memory database cannot write a copy beside it — the way back is
+        // simply not part of the sentence, not an empty promise of one.
+        let one = TableCounts(
+            actionItems: 0, calendarEvents: 0, calendarFeeds: 0, meetings: 0, people: 1
+        )
+        XCTAssertEqual(restoredLine(what: "Restored", counts: one, backupPath: nil), "Restored 1 person")
+        // The undo says the same sentence with its own word for what happened.
+        let two = TableCounts(
+            actionItems: 0, calendarEvents: 0, calendarFeeds: 0, meetings: 0, people: 2
+        )
+        XCTAssertEqual(
+            restoredLine(what: "Undid the last restore", counts: two, backupPath: "/x/before-restore.json"),
+            "Undid the last restore 2 people · copy saved to /x/before-restore.json"
+        )
+    }
+
     func testBackupStamp() {
         XCTAssertEqual(backupStamp(nil), "no timestamp in the file")
         // A real stamp is shown in local time — and the test compares it with

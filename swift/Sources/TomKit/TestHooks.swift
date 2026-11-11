@@ -65,6 +65,50 @@ public enum TestHooks {
         ProcessInfo.processInfo.environment["TOM_TEST_SECTION"]
     }
 
+    /// Directory the save/open panels open in. Family of the keys above: a
+    /// launch seam, because the panel service remembers the last *committed*
+    /// directory per client bundle id — witness: green2's dumps, where a
+    /// fresh test's open panel opened in a directory a previous test's save
+    /// panel had saved into, and a cancelled or stuck panel never updates
+    /// the memory either (the ledger's Task 17 ruling). Without a seam here
+    /// a UI test inherits whatever the last launch left, so a file it wrote
+    /// this run may be several directories away from where the panel is
+    /// looking. Deliberately *not* part of `enabled`: the panels work
+    /// without it (a launch with no key opens wherever AppKit left them),
+    /// and `seedJSON`'s reason applies — naming a directory no test can
+    /// write to would be a launch mistake, not a test mode.
+    public static var panelDirectory: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_PANEL_DIR"]
+    }
+
+    /// File the open panel opens with already selected. Sibling of the key
+    /// above, and born of its witnesses: plain keystrokes reach the open panel
+    /// only *sometimes* — green3's `app.typeText` of a file name selected its
+    /// row and won the flow's refusal in one launch, and watched the same
+    /// typing die in mid-air in four others of the very same run, and green2's
+    /// ⇧G chord never raised a go-to sheet at all — while *element-targeted*
+    /// typing at the save panel's name field never once failed. The open panel
+    /// has no field of its own to aim such typing at, and its rows refuse
+    /// hit-targeting: they report frames beyond their own dialog, so no click
+    /// or press can reach them either (the ledger's Task 17 rulings). A
+    /// launched test therefore *names* its file: the panel opens on it
+    /// selected, and the test presses the panel's real Open button — only the
+    /// finger-selection is replaced by a launch fact; the URL grant the panel
+    /// hands back and the app's read of the file are entirely real.
+    /// Deliberately *not* part of `enabled`: naming a file that is not there
+    /// would be a launch mistake, not a test mode — and the panel says so
+    /// itself, with its Open button staying disabled, which is exactly the
+    /// gate the launching test fails on. The mechanism is the panel's own
+    /// public `directoryURL` handed the file itself — witnessed on this
+    /// machine against a parent-only control: shown a file, the live panel
+    /// reported its `url` on that file from its first moment; shown the
+    /// directory alone, it reported none. The look-for-setter doors are both
+    /// locked by AppKit (`setURL:` throws as internal API; `URLs` is not
+    /// KVC-compliant), so the seam steers through the door that is open.
+    public static var panelFile: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_PANEL_FILE"]
+    }
+
     /// Whether this process was launched as a test at all.
     public static var enabled: Bool {
         dbDirectory != nil || feedBase != nil || feedSpec != nil

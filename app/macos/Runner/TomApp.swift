@@ -101,17 +101,17 @@ struct TomApp: App {
                 // instead — exactly what the last-claim rule makes a swap
                 // rather than a rewrite. The
                 // rest are placeholders until the tasks that own the work
-                // (Restore, Undo, the feed pass) replace them, each
-                // replacing only its own body — Person form and Export are
-                // wired now. The claim is never released —
+                // replace them, each replacing only its own body — Person
+                // form, Export, Restore and Undo are wired now; the feed
+                // pass is the last placeholder. The claim is never released —
                 // an application has one for its whole life, and the router
                 // keeps it alive.
                 let notWired = "not wired yet"
                 _ = model.router.claim([
                     .addPerson: { model.presentPersonForm() },
                     .exportBackup: { TomRootView.runExportBackup(model: model) },
-                    .restoreBackup: { model.publish(notWired) },
-                    .undoRestore: { model.publish(notWired) },
+                    .restoreBackup: { TomRootView.runRestoreBackup(model: model) },
+                    .undoRestore: { TomRootView.runUndoRestore(model: model) },
                     .search: { model.selection = .search },
                     .calendarFeeds: { model.selection = .feeds },
                     .refreshFeeds: { model.publish(notWired) },
@@ -161,6 +161,7 @@ struct TomApp: App {
                     Button("Focus Next") { model?.advanceTestFocus() }
                     Button("Activate Focused") { model?.advanceTestActivation() }
                     Button("Go to Due List") { model?.selection = .due }
+                    Button("Go to People") { model?.selection = .people }
                     // The key-window re-grant the harness asks for when the
                     // session denies TOM its key window while still handing it
                     // the menu bar (the Task 16 forensics: deep in a full suite

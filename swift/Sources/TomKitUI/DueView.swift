@@ -25,7 +25,8 @@ import TomKit
 /// is what a keyboard-first macOS queue would offer a user anyway. The
 /// debug walk joins the queue's own focus with the app-wide one (SearchView's
 /// protocol): the stops are the feed-problem card while it is shown — above
-/// the heading, first in focus order, exactly where Dart's card sat — then
+/// the heading, first in focus order, exactly where Dart's card sat — the
+/// undo card while a copy exists beside the database, then
 /// the queue's rows, rebuilt each hop because a settled feed pass moves
 /// people in and out from underneath a walk that had counted the old set,
 /// and a stop's activation is that stop's real action: the card's deep link
@@ -46,11 +47,13 @@ public struct DueView: View {
     #endif
 
     /// The screen's focus vocabulary and the walk's stops, together: the
-    /// feed-problem card when it is shown, and the queue's rows. The card
-    /// is production — its caret and its tap are real behavior; only the
+    /// feed-problem card when it is shown, the undo card while an undo copy
+    /// exists beside the database, and the queue's rows. Both cards are
+    /// production — their carets and their taps are real behavior; only the
     /// walk that counts these stops is debug.
     private enum DueStop: Hashable {
         case problemCard
+        case undoCard
         case row(Int64)
     }
 
@@ -67,6 +70,13 @@ public struct DueView: View {
                 if !model.refresher.problems.isEmpty {
                     problemCard
                 }
+                // The undo card above the heading too, gated on the same
+                // stat the menu greys from — Dart drew it on the home screen
+                // while the copy beside the database existed, and dropped it
+                // the moment that stopped being true.
+                if model.undoBackupPath != nil {
+                    undoCard
+                }
                 Text(entries.isEmpty ? "Due for a 1:1" : "Due for a 1:1 (\(entries.count))")
                     .font(.title2.weight(.semibold))
                     .accessibilityIdentifier(TomIdentifiers.due)
@@ -78,10 +88,11 @@ public struct DueView: View {
                     row(entry)
                 }
                 #if DEBUG
-                // The person form's sheet stacks above this screen (the shell
-                // hosts it), so the report yields while that sheet is open —
-                // SearchView's gate, and only one visible report at a time.
-                if !model.personFormPresented {
+                // The person form's and the restore confirmation's sheets
+                // stack above this screen (the shell hosts both), so the
+                // report yields while either is open — SearchView's gate,
+                // and only one visible report at a time.
+                if !model.personFormPresented, model.restorePrompt == nil {
                     Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -222,12 +233,17 @@ public struct DueView: View {
     }
 
     /// The stops the screen offers, in focus order: the feed-problem card
-    /// while problems are shown, then the queue's rows. Shared by the appear
-    /// caret and (debug) the walk, so both name the same first stop.
+    /// while problems are shown, the undo card while a copy exists — each
+    /// card before the queue, the body's order top to bottom — then the
+    /// queue's rows. Shared by the appear caret and (debug) the walk, so
+    /// both name the same first stop.
     private var walkStops: [DueStop] {
         var stops: [DueStop] = []
         if !model.refresher.problems.isEmpty {
             stops.append(.problemCard)
+        }
+        if model.undoBackupPath != nil {
+            stops.append(.undoCard)
         }
         stops.append(contentsOf: entries.map { DueStop.row($0.personId) })
         return stops
@@ -299,9 +315,53 @@ public struct DueView: View {
         return problems.map { "\($0.label): \($0.message)" }.joined(separator: "\n")
     }
 
+    /// Dart's home-screen undo card: the whole card is the button, and its
+    /// press opens the same confirmation the menu's keyless "Undo Last
+    /// Restore" reaches — one flow, two doors, the export toolbar's ruling
+    /// carried here. Dart drew it as a default Card, which is a *neutral*
+    /// fill: this is an offer, not a problem, so it borrows the problem
+    /// card's shape and explicitly not its red. Like that card it is a
+    /// Button, which folds its nested Text into one AX element — the path
+    /// lives nowhere below it — so the label names both spoken lines
+    /// explicitly, and the flow tests read the card by its identifier and
+    /// the path inside its label.
+    @ViewBuilder
+    private var undoCard: some View {
+        Button {
+            TomRootView.runUndoRestore(model: model)
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Undo the last restore")
+                    Text(model.undoBackupPath ?? "")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(TomIdentifiers.undoRestore)
+        .accessibilityLabel(Text("Undo the last restore, ") + Text(model.undoBackupPath ?? ""))
+        .focusable()
+        .focused($focusedStop, equals: .undoCard)
+        .onKeyPress(.return) {
+            TomRootView.runUndoRestore(model: model)
+            return .handled
+        }
+    }
+
     #if DEBUG
-    /// The stops the walk visits: the problem card while it is shown, then
-    /// the queue's rows in body order — rebuilt each hop, because a settled
+    /// The stops the walk visits: the problem card while it is shown, the
+    /// undo card while a copy exists, then the queue's rows in body order —
+    /// rebuilt each hop, because a settled
     /// feed pass moves people in and out (and the card itself in and out)
     /// from underneath a walk that had counted the old set. An empty queue
     /// with no problems is walked honestly as nothing: there is no next of
@@ -327,6 +387,9 @@ public struct DueView: View {
         case .problemCard:
             guard !model.refresher.problems.isEmpty else { return }
             model.selection = .feeds
+        case .undoCard:
+            guard model.undoBackupPath != nil else { return }
+            TomRootView.runUndoRestore(model: model)
         case .row(let id):
             guard entries.contains(where: { $0.personId == id }) else { return }
             model.showPerson(id: id)
@@ -339,17 +402,17 @@ public struct DueView: View {
     private func stopIdentifier(_ stop: DueStop) -> String {
         switch stop {
         case .problemCard: TomIdentifiers.feedProblem
+        case .undoCard: TomIdentifiers.undoRestore
         case .row(let id): TomIdentifiers.due(personId: id)
         }
     }
     #endif
 
     /// Dart's `_refresh` minus the home screen's other sections (people and
-    /// archived ride with PeopleView, Task 10; the undo card is Task 17 —
-    /// the feed-problem card is drawn above the heading, not re-read here) —
-    /// the queue, its booked events, and
-    /// the same stat that greys "Undo Last Restore" riding along so the menu
-    /// stays honest about a copy deleted by hand.
+    /// archived ride with PeopleView, Task 10) — the queue, its booked
+    /// events, and the same stat that greys "Undo Last Restore" riding
+    /// along, so the menu stays honest about a copy deleted by hand and the
+    /// undo card is drawn or dropped from that very read.
     private func reload() {
         do {
             let due = try model.service.dueReport(today: utcToday())

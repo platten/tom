@@ -67,7 +67,16 @@ enum TomAppSession {
     /// scratch database from it at launch (`TOM_TEST_SEED` — see TomKit's
     /// `TestSeed`), and when `section` is given TOM opens with that rail
     /// section already selected at the first frame (`TOM_TEST_SECTION` — a
-    /// `TomSection` rawValue; see TomKit's `TestHooks`). All five hooks are
+    /// `TomSection` rawValue; see TomKit's `TestHooks`), and when
+    /// `panelDirectory` is given TOM's save/open panels open there
+    /// (`TOM_TEST_PANEL_DIR` — the panel service's directory memory is
+    /// per-bundle-id and survives launches, so a flow test that writes its
+    /// file this run must name where the panel should be looking; see TomKit's
+    /// `TestHooks`), and when `panelFile` is given TOM's open panel opens
+    /// already standing on that file, selected (`TOM_TEST_PANEL_FILE` —
+    /// hand-held selection needs a keystroke channel green3 watched arrive
+    /// alive in one launch and die in four, so the file is named to the
+    /// launch instead; see TomKit's `TestHooks`). All seven hooks are
     /// debug-build behavior — see TomKit's `TestHooks`.
     /// Waits for the main window titled "TOM" and for TOM to really be the
     /// active app before returning, so the first click of a test lands on its
@@ -77,7 +86,8 @@ enum TomAppSession {
     @MainActor
     static func launch(
         dbDirectory: URL, feedBase: String? = nil, feedSpec: String? = nil,
-        seed: String? = nil, section: String? = nil
+        seed: String? = nil, section: String? = nil, panelDirectory: URL? = nil,
+        panelFile: URL? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
@@ -92,6 +102,12 @@ enum TomAppSession {
         }
         if let section {
             app.launchEnvironment["TOM_TEST_SECTION"] = section
+        }
+        if let panelDirectory {
+            app.launchEnvironment["TOM_TEST_PANEL_DIR"] = panelDirectory.path
+        }
+        if let panelFile {
+            app.launchEnvironment["TOM_TEST_PANEL_FILE"] = panelFile.path
         }
         app.launch()
         let window = app.windows.matching(NSPredicate(format: "title == %@", "TOM")).firstMatch
@@ -493,6 +509,33 @@ enum TomAppSession {
         down?.flags = flags
         let up = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
         up?.flags = flags
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    /// Sends one unmodified key — `"escape"` or `"return"` — to the frontmost
+    /// app: the chord channel minus the ⌘ (activate first, the same combined
+    /// session source, posted to the same HID tap), with the modifier flags
+    /// explicitly cleared so a stale modifier cannot ride along. The open
+    /// panel is why it exists: hosted out of process with no name field,
+    /// `typeText` has no focused AX element to type into there — but the
+    /// panel's buttons are its keys (Task 16's machine fact, learned on the
+    /// save panel's identical hosting), and bare Return and bare Escape are
+    /// the panel's Open and Cancel.
+    @MainActor
+    static func press(_ app: XCUIApplication, _ key: String) throws {
+        app.activate()
+        let virtualKey: CGKeyCode
+        switch key.lowercased() {
+        case "escape": virtualKey = CGKeyCode(kVK_Escape)
+        case "return": virtualKey = CGKeyCode(kVK_Return)
+        default: throw SessionFailure.missingElement
+        }
+        let source = CGEventSource(stateID: .combinedSessionState)
+        let down = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: true)
+        down?.flags = []
+        let up = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
+        up?.flags = []
         down?.post(tap: .cghidEventTap)
         up?.post(tap: .cghidEventTap)
     }

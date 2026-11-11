@@ -5,8 +5,10 @@ import PackageDescription
 // people, meetings, items, feeds and backups lives in TomKit, so it can be
 // tested without launching a window — the same reason `app/lib/feed_refresh.dart`
 // and `commands.dart` had their own tests apart from the widget tree. TomKitUI
-// is the SwiftUI layer on top: the shell and the screens, tested only through
-// the app itself (XCUITest), because a view's contract is what it shows.
+// is the SwiftUI layer on top: the shell and the screens, whose visible
+// contract is what they show (XCUITest) — but whose flow functions the runner
+// can never reach (a sandboxed test process has no hands inside TOM's
+// container) are pinned as logic by `TomKitTests` importing this target.
 //
 // Swift 6 language mode is the default for targets built under tools-version
 // 6.2 (which is also the first manifest API to know the `.macOS(.v26)` case);
@@ -33,7 +35,7 @@ let package = Package(
         ),
         .testTarget(
             name: "TomKitTests",
-            dependencies: ["TomKit"]
+            dependencies: ["TomKit", "TomKitUI"]
         ),
     ]
 )

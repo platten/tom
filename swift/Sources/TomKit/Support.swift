@@ -125,6 +125,15 @@ public func countsSummary(_ counts: TableCounts) -> String {
     return nonEmpty.isEmpty ? "nothing" : nonEmpty.joined(separator: " · ")
 }
 
+/// "Restored 2 people · 1 meeting · copy saved to …" — the counts the
+/// confirmation promised, then where the replaced state went. The copy is the
+/// reason there is a way back, so naming it is the point; an in-memory database
+/// cannot write one, and the sentence stays short.
+public func restoredLine(what: String, counts: TableCounts, backupPath: String?) -> String {
+    let way = backupPath.map { " · copy saved to \($0)" } ?? ""
+    return "\(what) \(countsSummary(counts))\(way)"
+}
+
 /// The file's own stamp, in local time; nil says the file carried none rather
 /// than inventing a date. Anything unparseable is shown as written, since it is
 /// the file's claim, not ours — `TomTimestamp.parse` is stricter here than

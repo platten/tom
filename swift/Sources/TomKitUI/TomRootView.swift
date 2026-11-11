@@ -81,6 +81,14 @@ public struct TomRootView: View {
         .sheet(isPresented: $model.personFormPresented) {
             PersonFormView(model: model)
         }
+        // The restore/undo confirmation — the shell hosts it exactly like the
+        // person form (one sheet, two doors: the floor claim behind ⌘O and
+        // the due screen's undo card), and it is `item:` rather than
+        // `isPresented:` because what the sheet says *is* its payload (see
+        // `restorePrompt`'s comment).
+        .sheet(item: $model.restorePrompt) { prompt in
+            RestoreConfirmView(model: model, prompt: prompt)
+        }
     }
 
     private func row(
@@ -111,6 +119,15 @@ public struct TomRootView: View {
         }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exportSuggestedName()
+        #if DEBUG
+        // A launched test may aim the panel at its own scratch directory: the
+        // panel service's per-bundle-id directory memory survives across
+        // launches and tests, so without this a test would find its panel
+        // looking wherever the last committed save left it (the ledger's
+        // Task 17 ruling; `TestHooks.panelDirectory`'s witness). A release
+        // build has no seam to honour — AppKit's own memory stands.
+        panel.directoryURL = TestHooks.panelDirectory.map { URL(fileURLWithPath: $0) }
+        #endif
         guard panel.runModal() == .OK, let url = panel.url else {
             model.publish("Export cancelled")
             return
@@ -121,5 +138,107 @@ public struct TomRootView: View {
         } catch {
             model.publishProblem("\(error)")
         }
+    }
+
+    /// The restore flow, called from the floor claim behind File → Restore
+    /// from Backup… / ⌘O. A plain open panel run modally, the sibling of
+    /// export's save panel: the same user-selected read-write grant that lets
+    /// the app write where the user pointed is what lets it read there. Dart
+    /// sequenced the file ahead of the question (`_restoreFrom`: read,
+    /// `checkRestoreJson`, `currentCounts`, and the dialog last), so a file
+    /// that is not a backup refuses with Rust's one sentence and shows no
+    /// dialog — Review Focus 1: nothing written anywhere. A dismissed panel
+    /// is a plain report, export's rule for the same reason: nothing went
+    /// wrong, the user changed their mind.
+    public static func runRestoreBackup(model: AppModel) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        #if DEBUG
+        // The open panel's twin of the save panel's seam above: an open panel
+        // inherits the directory the last *save* committed (green2's dumps
+        // watched a restore test's panel open on another test's save
+        // directory), so a launched test names where its file actually
+        // stands. Release builds keep AppKit's memory untouched.
+        panel.directoryURL = TestHooks.panelDirectory.map { URL(fileURLWithPath: $0) }
+        // And the file itself, when the launch names one: plain keystrokes
+        // reach this panel only sometimes and its rows deny hit-targeting,
+        // so selection cannot be driven by hand — TomKit's
+        // `TestHooks.panelFile` tells the full witness. The mechanism is
+        // `directoryURL` handed the *file*: a panel run on this machine
+        // reported its `url` standing on the file from its first moment
+        // while the parent-only control reported nil — AppKit navigates to
+        // the parent and stands on the file, public API alone. The two
+        // doors that look natural are both locked: `setURL:` throws as
+        // internal API, and `URLs` is not KVC-compliant. The panel opens
+        // *on* the file, and the test still presses the real Open button
+        // and this function really reads whatever the panel hands back;
+        // only the finger-selection is a launch fact. An AppKit that
+        // ignored this would leave Open disabled, which is the gate the
+        // test fails on.
+        if let file = TestHooks.panelFile {
+            panel.directoryURL = URL(fileURLWithPath: file)
+        }
+        #endif
+        guard panel.runModal() == .OK, let url = panel.url else {
+            model.publish("Restore cancelled")
+            return
+        }
+        promptRestore(model, undo: false, source: url)
+    }
+
+    /// The undo door: the app's own copy beside the database, offered by the
+    /// due card and the "Undo Last Restore" menu. Dart's guard before the
+    /// dialog was one question (`restoreLastBackup`: the card was drawn from
+    /// a stat and the file can be gone by the time it is tapped), so a
+    /// missing copy says so plainly, re-reads availability — the card goes
+    /// and the menu greys from the same read — and never opens a dialog.
+    /// What *is* there is read and checked exactly as an outside file is:
+    /// undo is an ordinary restore, and that is what buys it its own undo.
+    public static func runUndoRestore(model: AppModel) {
+        let path: String?
+        do {
+            path = try model.service.restoreBackupPath()
+        } catch {
+            model.publishProblem("\(error)")
+            return
+        }
+        guard let path, FileManager.default.fileExists(atPath: path) else {
+            model.publish("That copy is no longer there — nothing to undo")
+            model.refreshUndoAvailability()
+            model.noteDataChanged()
+            return
+        }
+        promptRestore(model, undo: true, source: URL(fileURLWithPath: path))
+    }
+
+    /// What both restore doors share, up to the dialog: read the file, ask
+    /// the core what it holds with nothing written (`checkRestoreJson`), and
+    /// read what is live to set beside it. A throw at any step is a published
+    /// refusal and no prompt — the two-call rule leaves the dialog's own
+    /// confirm as the only writer in the whole flow.
+    private static func promptRestore(_ model: AppModel, undo: Bool, source: URL) {
+        let text: String
+        do {
+            text = try String(contentsOf: source, encoding: .utf8)
+        } catch {
+            model.publishProblem("\(error)")
+            return
+        }
+        let preview: RestorePreview
+        do {
+            preview = try model.service.checkRestoreJson(text: text)
+        } catch {
+            model.publishProblem("\(error)")
+            return
+        }
+        let live: TableCounts
+        do {
+            live = try model.service.currentCounts()
+        } catch {
+            model.publishProblem("\(error)")
+            return
+        }
+        model.restorePrompt = RestorePrompt(preview: preview, live: live, undo: undo, text: text)
     }
 }

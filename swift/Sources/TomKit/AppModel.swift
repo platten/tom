@@ -52,6 +52,18 @@ public final class AppModel: @unchecked Sendable {
     /// deciding from exactly this bit of information.
     public var personFormPersonId: Int64?
 
+    /// What the restore/undo confirmation sheet should say, nil whenever it
+    /// is closed. The person form gets a Bool because its content is derived
+    /// state the form computes itself; a restore prompt cannot — the preview,
+    /// the live counts, the checked file's own text and which flow asked *are*
+    /// the content, so payload and presentation are one optional value
+    /// (`.sheet(item:)`), and a prompt that exists before its dialog cannot
+    /// exist at all. R5's payload of a "source path" is carried as the *text*
+    /// instead, because Dart's two-call rule is that the file written is the
+    /// file that was checked (`_restoreFrom` holds its `text` across the
+    /// dialog); a path could point at different bytes by confirm time.
+    public var restorePrompt: RestorePrompt?
+
     /// The query the search screen holds. On the model rather than in the
     /// view because Dart's search screen stayed mounted under a pushed
     /// person route — backing out returned to the SAME query and results —
@@ -117,6 +129,14 @@ public final class AppModel: @unchecked Sendable {
     /// they watch this counter instead — archiving someone due removes them
     /// from the queue, and only a shared signal makes both views agree.
     public private(set) var dataRevision = 0
+
+    /// Says "the rows changed" from outside this class — the restore flow's
+    /// report is made in `TomRootView`'s statics, which cannot write the
+    /// counter directly (`private(set)` is this class's line of defense) but
+    /// must still make every screen re-read after a database-wide swap.
+    public func noteDataChanged() {
+        dataRevision += 1
+    }
 
     public init(
         bridge: Bridge,
@@ -279,14 +299,26 @@ public final class AppModel: @unchecked Sendable {
     }
     #endif
 
+    /// The one copy an earlier restore left to undo itself, as the last
+    /// `refreshUndoAvailability` read it — the due screen's undo card hangs
+    /// its visibility on this (Dart's home screen drew the card from the same
+    /// `restore_backup_path` stat), nil meaning "no way back to offer".
+    public private(set) var undoBackupPath: String?
+
     /// Re-reads the one command availability the app can know before being
     /// asked: "Undo Last Restore" has something to act on exactly while the
-    /// last restore's safety copy exists. Callers that restore — or that
-    /// delete the file behind the copy — call this; the router's own rule
-    /// that unavailability never mutes `invoke` covers the file vanishing by
-    /// hand between the menu being drawn and the click.
+    /// last restore's safety copy exists — and the card and the menu grey-out
+    /// are the same fact seen twice, so one read feeds both. Callers that
+    /// restore — or that delete the file behind the copy — call this; the
+    /// router's own rule that unavailability never mutes `invoke` covers the
+    /// file vanishing by hand between the menu being drawn and the click.
     public func refreshUndoAvailability() {
-        router.setAvailable(.undoRestore, (try? service.restoreBackupPath()) != nil)
+        // `try?` of an optional-returning call doubles the optional; `?? nil`
+        // flattens it (`startSchedule`'s rule), so a path that cannot be read
+        // says "no card, greyed menu" rather than pretending to know.
+        let path = (try? service.restoreBackupPath()) ?? nil
+        undoBackupPath = path
+        router.setAvailable(.undoRestore, path != nil)
     }
 
     /// The move a due-queue row makes: the detail goes to People and shows
@@ -642,5 +674,31 @@ public final class AppModel: @unchecked Sendable {
         }
         startSchedule()
         return true
+    }
+}
+
+/// What the restore/undo confirmation sheet shows: what the file claims, what
+/// the database holds, which of the two flows asked, and the file's own text.
+/// The sheet decides nothing itself — title, stamp sentence and button word
+/// are all functions of these four (`restore_backup.dart`'s dialog
+/// parameters, carried as a payload because the presenter has already read
+/// and checked the file before the sheet exists).
+public struct RestorePrompt: Identifiable {
+    /// `.sheet(item:)`'s identity — fresh per prompt, so two prompts in a
+    /// row are two presentations even when their numbers match.
+    public let id = UUID()
+    public let preview: RestorePreview
+    public let live: TableCounts
+    public let undo: Bool
+    /// The exact bytes `checkRestoreJson` answered for: confirm restores
+    /// *these*, not whatever the path holds by then (Dart held its `text`
+    /// across the dialog for exactly this reason).
+    public let text: String
+
+    public init(preview: RestorePreview, live: TableCounts, undo: Bool, text: String) {
+        self.preview = preview
+        self.live = live
+        self.undo = undo
+        self.text = text
     }
 }
