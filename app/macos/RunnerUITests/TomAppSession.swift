@@ -11,10 +11,20 @@ import XCTest
 /// A façade operation could not reach its element.
 enum SessionFailure: Error, CustomStringConvertible {
     case missingElement
+    /// The focused-element wait of `pressFocused` spent all three activation
+    /// offers; the report is `focusReport`'s clause naming the main window's
+    /// keyboard focus and whatever element holds focus — "window not key"
+    /// says WindowServer never handed the launched app its key window despite
+    /// frontmost, a named holder says the key window arrived and the grant
+    /// landed on the wrong element, and "no element holds focus" with a key
+    /// window says SwiftUI's grant never fired inside it.
+    case focusNeverArrived(String)
 
     var description: String {
         switch self {
         case .missingElement: "the element never appeared"
+        case .focusNeverArrived(let report):
+            "no element held keyboard focus after three activation offers (\(report))"
         }
     }
 }
@@ -221,16 +231,66 @@ enum TomAppSession {
     /// field. The precondition is the product's focus contract (a screen
     /// that owns focus puts it on its rows); a row no view ever focuses
     /// fails the wait, which is the honest failure — see `enter`.
+    ///
+    /// The wait is offered three times, and the last offer raises the window
+    /// through its own accessibility action before waiting. That is the
+    /// ledger's Task 16 ruling: deep in a full suite (the last class, after
+    /// ~25 launches, twice in a row, on a binary that passes when run in
+    /// isolation) the due row's keyboard focus simply never arrives — the
+    /// window exists, its rows exist, text reads work, but no element in the
+    /// process holds keyboard focus, which is what a denied *key window*
+    /// looks like from outside. Re-activation is the move a user makes in
+    /// that moment (click the app's Dock tile), and raising the window is the
+    /// move a user makes in the app's own window list; neither weakens the
+    /// assertion — every offer still demands the row itself hold focus. If
+    /// all three offers fail, the throw reports the window's keyboard focus
+    /// and whatever element holds it (`focusReport`): "window not key" names
+    /// the denial, a named holder names a grant that landed on the wrong
+    /// element. One of those sentences is the fact that turns the next
+    /// investigation from forensics into a fix.
     @MainActor
     static func pressFocused(_ app: XCUIApplication, identifier: String) throws {
-        bringForward(app)
         let focused = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == 1", identifier)
         ).firstMatch
-        guard focused.waitForExistence(timeout: timeout) else {
-            throw SessionFailure.missingElement
+        for offer in 1...3 {
+            bringForward(app)
+            if offer == 3 { try? app.windows.firstMatch.click() }
+            if focused.waitForExistence(timeout: timeout) {
+                focused.typeText("\r")
+                return
+            }
         }
-        focused.typeText("\r")
+        throw SessionFailure.focusNeverArrived(focusReport(app))
+    }
+
+    /// The clause `pressFocused` names its failure with: whether a window
+    /// holds keyboard focus (a real user's click would make one key; a
+    /// test's `activate` can leave the app frontmost-but-without-a-key-
+    /// window), and which element, if any, currently holds focus at all.
+    /// Both are asked as query predicates — `hasKeyboardFocus` exists as a
+    /// query attribute on this SDK but not as a Swift property of
+    /// `XCUIElement` (the Task 16 compile proved it) — which is also how
+    /// every other focus read in this file works.
+    @MainActor
+    private static func focusReport(_ app: XCUIApplication) -> String {
+        let key = app.windows.matching(
+            NSPredicate(format: "hasKeyboardFocus == 1")
+        ).firstMatch
+        let keyState = key.exists ? "key" : "not key"
+        let holder = app.descendants(matching: .any).matching(
+            NSPredicate(format: "hasKeyboardFocus == 1")
+        ).firstMatch
+        let holderState: String
+        if holder.exists {
+            let name = holder.identifier.isEmpty
+                ? "an element without an identifier"
+                : "\"\(holder.identifier)\""
+            holderState = "focus is on \(name)"
+        } else {
+            holderState = "no element holds focus"
+        }
+        return "window \(keyState), \(holderState)"
     }
 
     /// Opens the popup button named by `identifier` by pressing its own
