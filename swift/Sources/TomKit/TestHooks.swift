@@ -47,10 +47,16 @@ public enum TestHooks {
 
     /// Small JSON describing people, meetings, and feeds to populate the
     /// scratch database with at launch (see `TestSeed`). Deliberately *not*
-    /// part of `enabled`: a seed without a scratch database would aim at the
-    /// real home, which is a launch mistake, not a test mode to honour.
+    /// part of `enabled`, and *refused* without one: the app's launch hands
+    /// this value to the service it already opened, so honouring a seed with
+    /// no `TOM_TEST_DB_DIR` would write seed rows into the user's real
+    /// database — a launch mistake, not a test mode to honour, so the
+    /// answer here is nil and the seed never reaches a service at all
+    /// (`HooksTests.testSeedHookRefusesWithoutScratchAndIsNeverAMode` pins
+    /// both directions).
     public static var seedJSON: String? {
-        ProcessInfo.processInfo.environment["TOM_TEST_SEED"]
+        guard dbDirectory != nil else { return nil }
+        return ProcessInfo.processInfo.environment["TOM_TEST_SEED"]
     }
 
     /// Rail section the shell opens with, a `TomSection` rawValue ("search",

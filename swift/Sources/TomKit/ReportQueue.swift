@@ -25,15 +25,23 @@ public struct Report: Identifiable, Equatable, Sendable {
 /// The stack of reports the views show. The design's ruling for this area
 /// was the Dart's — "transient reports keep the queue": "brief messages
 /// stack and appear in order, so back-to-back operations both report" — and
-/// that sentence is the whole specification of this class: `publish` appends
-/// under whatever is still visible and never replaces it, and `dismiss`
-/// drops exactly the one report it names.
+/// that sentence is the stacking specification of this class: `publish`
+/// appends under whatever is still visible and never replaces it, and
+/// `dismiss` drops exactly the one report it names. The lifetime
+/// specification is the next paragraph.
 ///
-/// Nothing here decides how long anything stays. Dart's snackbars timed
-/// themselves out on the messenger's fixed four-second duration; here that
-/// choice belongs to whoever draws the stack (the banner view, Task 8), so
-/// the queue keeps one job — order — and an order is testable without
-/// anybody owning a clock.
+/// Nothing here decides how long anything stays — that choice belongs to
+/// whoever draws the stack (the banner view, Task 8), so the queue keeps one
+/// job — order — and an order is testable without anybody owning a clock.
+/// Dart's snackbars needed no such care: the messenger timed them out on a
+/// fixed four-second duration, so its wall never grew. Here dismissal
+/// belongs to the user (Task 15's ruling), and a stack that nothing ages
+/// out would bury the content the reports were reporting on, so the
+/// *count* is bounded where the order lives: the queue keeps its newest
+/// `capacity` reports and the oldest fall off when a newer one arrives —
+/// the same bound Dart's clock bought, taken without a clock, so no view
+/// test can race an expiry and the "stack and appear in order" property
+/// survives untouched inside the cap.
 ///
 /// `@unchecked Sendable` records the same discipline as the router and the
 /// refresher beside it: main-actor isolation makes every access serialized,
@@ -42,6 +50,12 @@ public struct Report: Identifiable, Equatable, Sendable {
 @Observable
 @MainActor
 public final class ReportQueue: @unchecked Sendable {
+    /// How many reports the stack ever holds at once. Four: two stack deep
+    /// is the deepest any flow test asserts, and two more of headroom keeps
+    /// a back-to-back burst fully visible while the wall a whole session
+    /// would otherwise build stays out of the content's way.
+    public static let capacity = 4
+
     /// What is on screen, oldest first. The queue stores the stacking order
     /// rather than a view reversing it: the spec's "appear in order" is a
     /// property of the reports, not of any one widget that might show them.
@@ -50,9 +64,13 @@ public final class ReportQueue: @unchecked Sendable {
     public init() {}
 
     /// Puts a report at the end of the stack, leaving everything earlier
-    /// standing.
+    /// standing — until the stack is full, when the oldest makes room for
+    /// the newest.
     public func publish(_ report: Report) {
         visible.append(report)
+        if visible.count > Self.capacity {
+            visible.removeFirst(visible.count - Self.capacity)
+        }
     }
 
     /// Takes one report out; the stack closes over it. An unknown id is a

@@ -171,16 +171,26 @@ final class HooksTests: XCTestCase {
         XCTAssertNil(try target.restoreBackupPath())
     }
 
-    /// The third seam is data, not a mode: `TOM_TEST_SEED` reads through when
-    /// set and closes when not, and a seed on its own does not switch
-    /// `enabled` — without a scratch database a seed would aim at the real
-    /// home, which is a launch mistake, not a test mode worth honouring.
-    /// (`TomAppSession.launch` always sets the database directory, so every
-    /// real seed launch is a full scratch launch anyway.)
-    func testSeedHookIsDataNotAMode() throws {
+    /// A seed is refused unless a scratch database stands ready to land on.
+    /// The app's launch hands whatever `seedJSON` answers to the service it
+    /// already opened, so honouring a seed alone would write seed rows into
+    /// the user's real database — a launch mistake, not a test mode, and the
+    /// refusal named in `TestHooks.seedJSON`'s comment lives right here.
+    /// With scratch it is honoured, and even then it stays data, not a mode:
+    /// it never switches `enabled` on its own. (`TomAppSession.launch` always
+    /// sets the database directory, so every real seed launch is a full
+    /// scratch launch anyway; the unit tests that drive `TestSeed.apply`
+    /// directly hand it literal JSON, which this guard does not gate.)
+    func testSeedHookRefusesWithoutScratchAndIsNeverAMode() throws {
         try withEnv("TOM_TEST_SEED", "{\"people\":[]}") {
-            XCTAssertEqual(TestHooks.seedJSON, "{\"people\":[]}")
+            XCTAssertNil(TestHooks.seedJSON)
             XCTAssertFalse(TestHooks.enabled)
+        }
+        try withEnv("TOM_TEST_DB_DIR", NSTemporaryDirectory() + "tom-seed-scratch-none") {
+            try withEnv("TOM_TEST_SEED", "{\"people\":[]}") {
+                XCTAssertEqual(TestHooks.seedJSON, "{\"people\":[]}")
+                XCTAssertTrue(TestHooks.enabled)
+            }
         }
         XCTAssertNil(TestHooks.seedJSON)
     }
