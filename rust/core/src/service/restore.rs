@@ -1020,7 +1020,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db_path = dir.path().join("tom.db");
         let db = on_disk(dir.path());
-        let saved = db.restore_json(&seeded().export_json().unwrap()).unwrap().backup_path.unwrap();
+        // One seed, exported once. A fresh seed stamps its rows with *now*,
+        // so a second `seeded()` is the same content with different
+        // timestamps — and seconds apart that is a coin flip, which is how
+        // this test once failed on a rolled-over wall-clock second. The
+        // assertion below wants the very document this restore installed,
+        // not a re-seeded lookalike.
+        let doc = seeded().export_json().unwrap();
+        let saved = db.restore_json(&doc).unwrap().backup_path.unwrap();
         let text = std::fs::read_to_string(&saved).unwrap();
 
         // Re-opened, as a later launch would find it: the copy is on disk and the
