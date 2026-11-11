@@ -267,21 +267,24 @@ Two layers; UI tests only where behavior is only reachable through a screen.
   file below, running against the test-hook isolation (temp DB, local feed
   server).
 
+Every row below landed in Stage 1 — the ✓ is that record; the acceptance run
+(Task 20) is what earns it, two consecutive full-suite passes with no flake.
+
 | Dart file | Where its promises land |
 | --- | --- |
-| `bridge_smoke_test.dart` | already ported — `BridgeAndServiceTests` (nothing to do) |
-| `commands_test.dart` | `CommandRouterTests` (claims, done) + new XCUITest class for menu layout, chords against live screens, grey-out, the four ⌘R sentences, undo-restore liveness |
-| `due_list_test.dart` | XCUITest: overdue severity; booked-beats-overdue precedence |
-| `edit_flow_test.dart` | XCUITest: item rename, reopen, meeting edit, meeting delete keeps items |
-| `export_test.dart` | XCUITest: save-panel save/cancel sentences; document contents |
-| `feed_fetch_test.dart` | `FeedFetcherTests` (HTTP done) + XCUITest: refresh buttons, "up to date"/combined lines, failure keeps events and stamps the attempt |
-| `feed_refresh_test.dart` | `FeedRefresherTests` (passes done) + new TomKit clock tests (startup delay, ticks, live setPolicy, never, resume trigger) + XCUITest: problem card lifecycle and deep link |
-| `feeds_flow_test.dart` | XCUITest: paste ICS, UID re-sync in place, "Next up" on person, interval picker incl. out-of-range display |
-| `person_flow_test.dart` | XCUITest: pre-filled edit, in-place save, anchor carried (assert via re-opened due math), archive round trip via collapsed section |
-| `recording_flow_test.dart` | XCUITest: record loop end-to-end incl. "Nobody is due. 🎉" |
-| `restore_test.dart` | XCUITest: validation-before-dialog, counts side-by-side, replace sentence, undo card lifecycle incl. hand-deleted copy |
-| `search_flow_test.dart` | XCUITest: sectioned highlighted hits, drill-in, no-match sentence, field stays mounted |
-| `widget_test.dart` | XCUITest: home smoke (header, severity, last-met, cadence line, add person) |
+| ✓ `bridge_smoke_test.dart` | already ported — `BridgeAndServiceTests` (nothing to do) |
+| ✓ `commands_test.dart` | `CommandRouterTests` (claims, done) + new XCUITest class for menu layout, chords against live screens, grey-out, the four ⌘R sentences, undo-restore liveness |
+| ✓ `due_list_test.dart` | XCUITest: overdue severity; booked-beats-overdue precedence |
+| ✓ `edit_flow_test.dart` | XCUITest: item rename, reopen, meeting edit, meeting delete keeps items |
+| ✓ `export_test.dart` | XCUITest: save-panel save/cancel sentences; document contents |
+| ✓ `feed_fetch_test.dart` | `FeedFetcherTests` (HTTP done) + XCUITest: refresh buttons, "up to date"/combined lines, failure keeps events and stamps the attempt |
+| ✓ `feed_refresh_test.dart` | `FeedRefresherTests` (passes done) + new TomKit clock tests (startup delay, ticks, live setPolicy, never, resume trigger) + XCUITest: problem card lifecycle and deep link |
+| ✓ `feeds_flow_test.dart` | XCUITest: paste ICS, UID re-sync in place, "Next up" on person, interval picker incl. out-of-range display |
+| ✓ `person_flow_test.dart` | XCUITest: pre-filled edit, in-place save, anchor carried (assert via re-opened due math), archive round trip via collapsed section |
+| ✓ `recording_flow_test.dart` | XCUITest: record loop end-to-end incl. "Nobody is due. 🎉" |
+| ✓ `restore_test.dart` | XCUITest: validation-before-dialog, counts side-by-side, replace sentence, undo card lifecycle incl. hand-deleted copy |
+| ✓ `search_flow_test.dart` | XCUITest: sectioned highlighted hits, drill-in, no-match sentence, field stays mounted |
+| ✓ `widget_test.dart` | XCUITest: home smoke (header, severity, last-met, cadence line, add person) |
 
 **Feasibility spike first, before any UI-test port is written.** The README
 records that driving another application's menus was refused on this machine
