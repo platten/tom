@@ -23,6 +23,7 @@
 		AA81000000000000000000000A /* RecordingFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000A /* RecordingFlowTests.swift */; };
 		AA81000000000000000000000B /* SearchFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000B /* SearchFlowTests.swift */; };
 		AA81000000000000000000000C /* FeedsFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000C /* FeedsFlowTests.swift */; };
+		AA81000000000000000000000D /* FeedProblemsFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000D /* FeedProblemsFlowTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -68,6 +69,7 @@
 		AA80000000000000000000000A /* RecordingFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingFlowTests.swift; sourceTree = "<group>"; };
 		AA80000000000000000000000B /* SearchFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchFlowTests.swift; sourceTree = "<group>"; };
 		AA80000000000000000000000C /* FeedsFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedsFlowTests.swift; sourceTree = "<group>"; };
+		AA80000000000000000000000D /* FeedProblemsFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedProblemsFlowTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -181,6 +183,7 @@
 				AA80000000000000000000000A /* RecordingFlowTests.swift */,
 				AA80000000000000000000000B /* SearchFlowTests.swift */,
 				AA80000000000000000000000C /* FeedsFlowTests.swift */,
+				AA80000000000000000000000D /* FeedProblemsFlowTests.swift */,
 			);
 			path = RunnerUITests;
 			sourceTree = "<group>";
@@ -379,6 +382,7 @@
 				AA81000000000000000000000A /* RecordingFlowTests.swift in Sources */,
 				AA81000000000000000000000B /* SearchFlowTests.swift in Sources */,
 				AA81000000000000000000000C /* FeedsFlowTests.swift in Sources */,
+				AA81000000000000000000000D /* FeedProblemsFlowTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

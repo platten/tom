@@ -32,6 +32,13 @@ enum FeedReply: Sendable {
     case conditional(body: String, etag: String?)
     /// Always answers this status with a short body.
     case failure(status: Int, body: String)
+    /// The heal shape — the port of Dart's fake fetcher flipping
+    /// `aIsBroken = false` mid-test: the first `failuresRemaining[path]`
+    /// requests (counted and decremented under the server's lock) answer
+    /// this status with an empty body, and every later request answers the
+    /// conditional pair. The failure counts live apart from this value
+    /// because a reply is immutable data while the count is moving state.
+    case recovering(status: Int, body: String, etag: String?)
 }
 
 /// The launch document could not be honoured, or the listener never came up.
@@ -66,6 +73,9 @@ public final class TestFeedServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "tom.test-feed-server")
     private let replies: [String: FeedReply]
+    /// The failures still owed per `.recovering` path — mutated under `lock`
+    /// as requests arrive, which is why it is not folded into the reply.
+    private var failuresRemaining: [String: Int] = [:]
     private let seenFile: URL
     private let portFile: URL
     private let lock = NSLock()
@@ -83,10 +93,13 @@ public final class TestFeedServer: @unchecked Sendable {
         return broken
     }
 
-    /// Parses `{"paths": {path: {"status"?, "body"?, "etag"?}}}`: an entry
-    /// naming a status always fails with it; an entry naming a body is the
-    /// conditional pair; an entry naming neither is a spec mistake the launch
-    /// reports loudly rather than answers with an invented 404.
+    /// Parses `{"paths": {path: {"status"?, "body"?, "etag"?, "failFirst"?}}}`:
+    /// an entry naming a status always fails with it; an entry naming a body
+    /// is the conditional pair; an entry naming neither is a spec mistake the
+    /// launch reports loudly rather than answers with an invented 404. An
+    /// entry with `failFirst > 0` is the heal shape and must name BOTH a
+    /// status and a recovery body — a failing answer nobody ever recovers
+    /// from is exactly the mis-spec the loud report exists for.
     private init(specJSON: String, directory: URL) throws {
         self.seenFile = directory.appendingPathComponent(Self.seenFileName)
         self.portFile = directory.appendingPathComponent(Self.portFileName)
@@ -96,11 +109,25 @@ public final class TestFeedServer: @unchecked Sendable {
             throw TestFeedServerError.spec(#"the document has no "paths" object"#)
         }
         var parsed: [String: FeedReply] = [:]
+        var owed: [String: Int] = [:]
         for (path, raw) in paths {
             guard let entry = raw as? [String: Any] else {
                 throw TestFeedServerError.spec("\"\(path)\" is not an object")
             }
-            if let status = entry["status"] as? Int {
+            let failFirst = entry["failFirst"] as? Int ?? 0
+            if failFirst > 0 {
+                guard let status = entry["status"] as? Int,
+                      let body = entry["body"] as? String
+                else {
+                    throw TestFeedServerError.spec(
+                        "\"\(path)\" sets \"failFirst\" but names no status or recovery body"
+                    )
+                }
+                parsed[path] = .recovering(
+                    status: status, body: body, etag: entry["etag"] as? String
+                )
+                owed[path] = failFirst
+            } else if let status = entry["status"] as? Int {
                 parsed[path] = .failure(status: status, body: entry["body"] as? String ?? "")
             } else if let body = entry["body"] as? String {
                 parsed[path] = .conditional(body: body, etag: entry["etag"] as? String)
@@ -109,6 +136,7 @@ public final class TestFeedServer: @unchecked Sendable {
             }
         }
         self.replies = parsed
+        self.failuresRemaining = owed
         self.listener = try NWListener(using: .tcp, on: .any)
     }
 
@@ -222,6 +250,24 @@ public final class TestFeedServer: @unchecked Sendable {
             body = Data(bodyText.utf8)
             head = "HTTP/1.1 \(status) Failed\r\nContent-Length: \(body.count)\r\n"
                 + "Connection: close\r\n\r\n"
+        case .recovering(let status, let bodyText, let etag):
+            if oweFailure(path: path) {
+                // The failure beat carries no body: the fetcher refuses on
+                // the status alone, and inventing a parseable ICS for a
+                // response the user is never meant to ingest would be
+                // scripting the client's mistake.
+                head = "HTTP/1.1 \(status) Failed\r\nContent-Length: 0\r\n"
+                    + "Connection: close\r\n\r\n"
+            } else if let etag, ifNoneMatch == etag {
+                head = "HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n"
+            } else {
+                body = Data(bodyText.utf8)
+                head = "HTTP/1.1 200 OK\r\nContent-Type: text/calendar\r\n"
+                if let etag {
+                    head += "ETag: \(etag)\r\n"
+                }
+                head += "Content-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            }
         case nil:
             head = "HTTP/1.1 404 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         }
@@ -230,6 +276,18 @@ public final class TestFeedServer: @unchecked Sendable {
         connection.send(content: out, completion: .contentProcessed { _ in
             connection.cancel()
         })
+    }
+
+    /// Consumes one owed failure for the path, under the lock: true while
+    /// the path still owes one (and the debt drops by one), false once the
+    /// recovery is spent — the same "first N fail, the rest heal" rule the
+    /// Dart fake encoded in its `aIsBroken` flip.
+    private func oweFailure(path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let owed = failuresRemaining[path], owed > 0 else { return false }
+        failuresRemaining[path] = owed - 1
+        return true
     }
 
     /// Appends the request as one JSON line, under the lock — `ifNoneMatch`

@@ -88,6 +88,11 @@ internal enum TomIdentifiers {
     // programmatic navigation (the ledger's Task 10 spike rulings).
     static let focusReport = "focus-report"
 
+    // New — Dart's snack bars timed out on their own and had no dismissal to
+    // name; the queue's banners live until pressed away, and every one of
+    // them carries this leaf on its dismissal button.
+    static let reportDismiss = "report-dismiss"
+
     // Parameterized keys — Dart's interpolations, id- and index-keyed.
     static func archived(personId: Int64) -> String { "archived-\(personId)" }
     // New — live's open-item buttons carried tooltips but no keys; the detail

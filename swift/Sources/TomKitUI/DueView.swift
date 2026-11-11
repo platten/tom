@@ -24,9 +24,12 @@ import TomKit
 /// typing at it, and a list you can walk with arrows and press with Return
 /// is what a keyboard-first macOS queue would offer a user anyway. The
 /// debug walk joins the queue's own focus with the app-wide one (SearchView's
-/// protocol): the stops are the queue's rows, rebuilt each hop because a
-/// settled feed pass moves people in and out from underneath a walk that had
-/// counted the old set, and a stop's activation is that row's Return handler.
+/// protocol): the stops are the feed-problem card while it is shown — above
+/// the heading, first in focus order, exactly where Dart's card sat — then
+/// the queue's rows, rebuilt each hop because a settled feed pass moves
+/// people in and out from underneath a walk that had counted the old set,
+/// and a stop's activation is that stop's real action: the card's deep link
+/// to the feeds screen, a row's Return handler.
 @MainActor
 public struct DueView: View {
     private let model: AppModel
@@ -36,11 +39,20 @@ public struct DueView: View {
     /// Held while this screen is the one showing — the queue's ⌘R, and the
     /// reason the shell's "not wired yet" floor never answers it instead.
     @State private var claim: TomClaim?
-    @FocusState private var focusedRow: Int64?
+    @FocusState private var focusedStop: DueStop?
     #if DEBUG
     @State private var focusToken: UUID?
-    @State private var walkedStop: Int64?
+    @State private var walkedStop: DueStop?
     #endif
+
+    /// The screen's focus vocabulary and the walk's stops, together: the
+    /// feed-problem card when it is shown, and the queue's rows. The card
+    /// is production — its caret and its tap are real behavior; only the
+    /// walk that counts these stops is debug.
+    private enum DueStop: Hashable {
+        case problemCard
+        case row(Int64)
+    }
 
     public init(model: AppModel) {
         self.model = model
@@ -49,6 +61,12 @@ public struct DueView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                // Dart's card sat above the heading and stayed up, quietly,
+                // until a later attempt succeeded — a feed that could not be
+                // fetched is not an error to dismiss.
+                if !model.refresher.problems.isEmpty {
+                    problemCard
+                }
                 Text(entries.isEmpty ? "Due for a 1:1" : "Due for a 1:1 (\(entries.count))")
                     .font(.title2.weight(.semibold))
                     .accessibilityIdentifier(TomIdentifiers.due)
@@ -64,7 +82,7 @@ public struct DueView: View {
                 // hosts it), so the report yields while that sheet is open —
                 // SearchView's gate, and only one visible report at a time.
                 if !model.personFormPresented {
-                    Text("FOCUS \(walkedStop.map { TomIdentifiers.due(personId: $0) } ?? "none")")
+                    Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
                 }
@@ -80,11 +98,12 @@ public struct DueView: View {
                 .refreshFeeds: { await model.refreshFeedsFromHome() }
             ])
             reload()
-            focusedRow = entries.first?.personId
+            focusedStop = firstStop()
             #if DEBUG
-            // The walk parks where the caret parked — the queue's own first
-            // row, or nowhere honestly when the queue is empty.
-            walkedStop = entries.first?.personId
+            // The walk parks where the caret parked — the problem card when
+            // one is shown, else the queue's own first row, or nowhere
+            // honestly when there is neither.
+            walkedStop = firstStop()
             focusToken = model.claimTestFocus()
             #endif
         }
@@ -148,7 +167,7 @@ public struct DueView: View {
         .contentShape(Rectangle())
         .accessibilityIdentifier(TomIdentifiers.due(personId: entry.personId))
         .focusable()
-        .focused($focusedRow, equals: entry.personId)
+        .focused($focusedStop, equals: .row(entry.personId))
         .onKeyPress(.return) {
             model.showPerson(id: entry.personId)
             return .handled
@@ -202,37 +221,133 @@ public struct DueView: View {
         return calendar.dateComponents([.day], from: due, to: now).day!
     }
 
+    /// The stops the screen offers, in focus order: the feed-problem card
+    /// while problems are shown, then the queue's rows. Shared by the appear
+    /// caret and (debug) the walk, so both name the same first stop.
+    private var walkStops: [DueStop] {
+        var stops: [DueStop] = []
+        if !model.refresher.problems.isEmpty {
+            stops.append(.problemCard)
+        }
+        stops.append(contentsOf: entries.map { DueStop.row($0.personId) })
+        return stops
+    }
+
+    private func firstStop() -> DueStop? {
+        walkStops.first
+    }
+
+    /// Dart's home-screen problem card (`home_screen.dart`'s `_feedProblems`)
+    /// verbatim: one-feed headline, its "tap to try again" subtitle; plural
+    /// headline naming the count and every label, subtitle one `label:
+    /// message` line each. Red stays red — a feed that could not be fetched
+    /// tints the queue itself, not a banner that times out. The tap is Dart's
+    /// `_openFeeds`: select the feeds screen, choosing no row — the card
+    /// deep-links to the schedule, it does not fetch anything itself. A
+    /// Button folds its nested Text into one AX element on macOS — the two
+    /// sentences live nowhere below it — so the label is named explicitly:
+    /// a screen reader reads both lines as spoken, and the flow tests read
+    /// the card's own label rather than hunting child text that never
+    /// exists.
+    @ViewBuilder
+    private var problemCard: some View {
+        Button {
+            model.selection = .feeds
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.title3)
+                    .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(cardHeadline)
+                    Text(cardSubtitle)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(TomIdentifiers.feedProblem)
+        .accessibilityLabel(Text(cardHeadline) + Text(", ") + Text(cardSubtitle))
+        .focusable()
+        .focused($focusedStop, equals: .problemCard)
+        .onKeyPress(.return) {
+            model.selection = .feeds
+            return .handled
+        }
+    }
+
+    private var cardHeadline: String {
+        let problems = model.refresher.problems
+        if problems.count == 1, let problem = problems.first {
+            return "\(problem.label) did not refresh: \(problem.message)"
+        }
+        return "\(problems.count) feeds did not refresh · "
+            + problems.map(\.label).joined(separator: ", ")
+    }
+
+    private var cardSubtitle: String {
+        let problems = model.refresher.problems
+        if problems.count == 1 {
+            return "The events behind this list are the last ones fetched. Tap to try again."
+        }
+        return problems.map { "\($0.label): \($0.message)" }.joined(separator: "\n")
+    }
+
     #if DEBUG
-    /// The stops the walk visits: the queue's rows in body order — rebuilt
-    /// each hop, because a settled feed pass or an archive elsewhere moves
-    /// people in and out from underneath a walk that had counted the old set.
-    /// An empty queue is walked honestly as nothing: there is no next of none,
-    /// and the report says so rather than a modulo answering a crash.
+    /// The stops the walk visits: the problem card while it is shown, then
+    /// the queue's rows in body order — rebuilt each hop, because a settled
+    /// feed pass moves people in and out (and the card itself in and out)
+    /// from underneath a walk that had counted the old set. An empty queue
+    /// with no problems is walked honestly as nothing: there is no next of
+    /// none, and the report says so rather than a modulo answering a crash.
     private func advanceWalk() {
-        let stops = entries.map(\.personId)
+        let stops = walkStops
         guard !stops.isEmpty else {
             walkedStop = nil
             return
         }
-        let index = walkedStop.flatMap { id in stops.firstIndex(of: id) } ?? -1
+        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
         walkedStop = stops[(index + 1) % stops.count]
     }
 
-    /// The stop's real action: open the person, the row's own Return handler —
-    /// reading the person back out of the rows the screen actually drew, so a
-    /// walk racing a reload finds nothing and does nothing rather than opening
-    /// someone who left the queue (FeedsView's precedent).
+    /// The stop's real action: the card's deep link to the feeds screen, a
+    /// row's Return handler — each re-checked against what is on screen now,
+    /// so a walk racing a heal (the card vanishing) or a reload (the person
+    /// leaving the queue) finds nothing and does nothing (FeedsView's
+    /// precedent). Activation calls the action directly, so the guard is the
+    /// only thing standing between a stale walked stop and a real navigation.
     private func activateWalked() {
-        guard let walkedStop,
-              entries.contains(where: { $0.personId == walkedStop })
-        else { return }
-        model.showPerson(id: walkedStop)
+        switch walkedStop {
+        case .problemCard:
+            guard !model.refresher.problems.isEmpty else { return }
+            model.selection = .feeds
+        case .row(let id):
+            guard entries.contains(where: { $0.personId == id }) else { return }
+            model.showPerson(id: id)
+        case nil: break
+        }
+    }
+
+    /// The report name for a stop — the same strings the identifiers carry,
+    /// which is what the tests' focus walk polls for.
+    private func stopIdentifier(_ stop: DueStop) -> String {
+        switch stop {
+        case .problemCard: TomIdentifiers.feedProblem
+        case .row(let id): TomIdentifiers.due(personId: id)
+        }
     }
     #endif
 
     /// Dart's `_refresh` minus the home screen's other sections (people and
-    /// archived ride with PeopleView, Task 10; the undo card and the feed-
-    /// problem card are Tasks 17 and 15) — the queue, its booked events, and
+    /// archived ride with PeopleView, Task 10; the undo card is Task 17 —
+    /// the feed-problem card is drawn above the heading, not re-read here) —
+    /// the queue, its booked events, and
     /// the same stat that greys "Undo Last Restore" riding along so the menu
     /// stays honest about a copy deleted by hand.
     private func reload() {
@@ -249,8 +364,10 @@ public struct DueView: View {
             model.refreshUndoAvailability()
         } catch {
             // Dart let the read throw into the framework; here the one
-            // sentence the bridge wrote goes where the user reads sentences.
-            model.publish("\(error)")
+            // sentence the bridge wrote goes where the user reads
+            // sentences — and home's loaders were `showError` sites, so
+            // the screen showing no queue is a problem, not a report.
+            model.publishProblem("\(error)")
         }
     }
 }

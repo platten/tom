@@ -41,7 +41,8 @@ import TomKit
 /// takes that field through `feedsFocusTick`, and the debug walk adds each
 /// URL feed's refresh control to its stops as feeds arrive. The walk's
 /// activation is each stop's real action: fields take focus, the sync
-/// button syncs, a refresh control fetches its one feed.
+/// button syncs, a refresh control fetches its one feed, and the heading's
+/// fetch-all control fetches them all.
 @MainActor
 public struct FeedsView: View {
     private let model: AppModel
@@ -66,13 +67,14 @@ public struct FeedsView: View {
     @State private var walkedStop: Stop?
     #endif
 
-    /// The walk's stops in body order: the form's controls, then the
-    /// interval, then each URL feed's fetch — rebuilt each hop, as
-    /// SearchView rebuilds its hits, because syncing a pasted feed adds a
-    /// row — and a walk that remembered the old count would be walking a
-    /// lie.
+    /// The walk's stops in body order: the form's controls, the interval,
+    /// the heading's fetch-all control while any URL feed exists, then each
+    /// URL feed's fetch — rebuilt each hop, as SearchView rebuilds its hits,
+    /// because syncing a pasted feed adds a row and a fetchable heading
+    /// control — and a walk that remembered the old count would be walking
+    /// a lie.
     private enum Stop: Hashable {
-        case label, kind, source, ics, sync, interval
+        case label, kind, source, ics, sync, interval, refreshAll
         case refresh(Int64)
     }
 
@@ -156,13 +158,34 @@ public struct FeedsView: View {
                 Text("How often TOM fetches on its own")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                // The screen's own identifier, the way DueView's heading
-                // carries "due": a leaf, never the container — an identifier
-                // on the content container would hide every field below from
-                // the tests' identifier lookup (the ledger's ruling).
-                Text("Feeds")
-                    .font(.title2.weight(.semibold))
-                    .accessibilityIdentifier(TomIdentifiers.feeds)
+                // The heading row. The screen's own identifier stays on the
+                // heading Text — a leaf, never the container: an identifier
+                // on the HStack would hide every field below from the tests'
+                // identifier lookup (the ledger's ruling). Dart drew the
+                // fetch-all control in the app-bar toolbar (`refresh-all`,
+                // an IconButton disabled while a pass runs); the native
+                // shell has no per-screen app bar, so it rides this row as
+                // a labelled button, drawn only when a URL feed exists —
+                // Dart's `if (_feeds.any((f) => f.sourceKind == .url))`,
+                // because a fetch-all over a list with nothing fetchable
+                // is a lie.
+                HStack {
+                    Text("Feeds")
+                        .font(.title2.weight(.semibold))
+                        .accessibilityIdentifier(TomIdentifiers.feeds)
+                    Spacer()
+                    if feeds.contains(where: { $0.sourceKind == .url }) {
+                        Button("Fetch all URL feeds") { fetchAll() }
+                            .disabled(model.refresher.running)
+                            .accessibilityIdentifier(TomIdentifiers.refreshAll)
+                            .focusable()
+                            .focused($focused, equals: .refreshAll)
+                            .onKeyPress(.return) {
+                                fetchAll()
+                                return .handled
+                            }
+                    }
+                }
                 if feeds.isEmpty {
                     Text("Nothing synced yet.")
                         .foregroundStyle(.secondary)
@@ -369,22 +392,33 @@ public struct FeedsView: View {
                 "\(trimmedLabel): \(outcome.report.inserted) inserted, \(outcome.report.updated) updated"
             )
         } catch {
-            model.publish("\(error)")
+            // Dart's `_sync` catch was a `showError` (`feeds_screen.dart:143`)
+            // — a throw here is a problem, not an ordinary sentence.
+            model.publishProblem("\(error)")
         }
     }
 
     /// One feed, now — the same attempt the schedule makes, forced past the
     /// freshness rule. The attempt never throws, so its line carries the
-    /// answer either way; Task 15 gives failures their card and colour, and
-    /// until then one queue carries every sentence.
+    /// answer either way; the red-versus-ordinary branch Dart's `_refreshFeed`
+    /// made on the attempt lives in `AppModel.refreshOneFeedFromFeeds`,
+    /// where a unit test pins it.
     private func refresh(_ feed: CalendarFeed) {
         Task {
-            let attempt = await model.refresher.refreshOne(feed)
-            model.publish(attempt.line)
+            await model.refreshOneFeedFromFeeds(feed)
             // The attempt re-reads this screen as Dart's listener did — the
             // stamps and event rows it just moved are what this screen shows.
             reload()
         }
+    }
+
+    /// Every fetchable feed at once — Dart's `_refreshAll` button press. The
+    /// pass is forced, and the pass's own settling re-reads this screen
+    /// through the running observer, so no second reload waits here; the
+    /// joined red-versus-ordinary reporting lives in `AppModel.refreshAll`,
+    /// where the units pin it.
+    private func fetchAll() {
+        Task { await model.refreshAll() }
     }
 
     /// Dart's `_load`: feeds, near events, and the interval as the store
@@ -396,7 +430,10 @@ public struct FeedsView: View {
             feeds = try model.service.listFeeds()
             events = try model.service.upcomingEvents(withinDays: 14)
         } catch {
-            model.publish("\(error)")
+            // Dart's `_load` reported through `showError`
+            // (`feeds_screen.dart:197`) — the screen showing nothing is a
+            // problem, not an ordinary sentence.
+            model.publishProblem("\(error)")
             return
         }
         // Dart's `_load` let a settings throw take the frame with it; here
@@ -440,6 +477,9 @@ public struct FeedsView: View {
     /// counted the old set.
     private func advanceWalk() {
         var stops: [Stop] = [.label, .kind, .source, .ics, .sync, .interval]
+        if feeds.contains(where: { $0.sourceKind == .url }) {
+            stops.append(.refreshAll)
+        }
         for feed in feeds where feed.sourceKind == .url {
             stops.append(.refresh(feed.id))
         }
@@ -455,6 +495,7 @@ public struct FeedsView: View {
         case .ics: TomIdentifiers.feedIcs
         case .sync: TomIdentifiers.sync
         case .interval: TomIdentifiers.feedInterval
+        case .refreshAll: TomIdentifiers.refreshAll
         case .refresh(let id): TomIdentifiers.refresh(feedId: id)
         }
     }
@@ -473,6 +514,7 @@ public struct FeedsView: View {
         case .ics: focused = .ics
         case .sync: sync()
         case .interval: focused = .interval
+        case .refreshAll: fetchAll()
         case .refresh(let id):
             guard let feed = feeds.first(where: { $0.id == id }) else { return }
             refresh(feed)

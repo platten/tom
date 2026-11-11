@@ -1137,4 +1137,222 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.refresher.policy.storedMinutes, 30)
         XCTAssertTrue(scheduler.scheduled.isEmpty)
     }
+
+    // MARK: - Report kinds (Task 15)
+
+    // Dart kept two snackbars: `_report` said ordinary things in grey and
+    // `showProblem`/`showError` said failures in red (`common.dart:44–52`).
+    // The branches above already pin WHICH sentence appears at each site;
+    // what the UI tests cannot pin is the color — red-versus-grey is
+    // invisible to the accessibility runner — so the KIND each sentence
+    // publishes as is pinned here, one branch at a time, per the brief's
+    // classification table.
+
+    /// A failed home pass publishes its joined line as a PROBLEM — Dart's
+    /// `showProblem` — while the guards above it answer ordinary (pinned by
+    /// the next test).
+    func testFailedHomePassPublishesAProblemNotAnOrdinaryReport() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/a.ics"
+        _ = try service.syncFeed(
+            label: "A", kind: .url, source: url,
+            icsText: icsDoc(uid: "k1@home", summary: "1:1",
+                           start: utcDate(year: 2027, month: 6, day: 1)),
+            etag: nil
+        )
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.fail(FeedFetchError(url: url, status: 500)), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertTrue(model.reports.visible[0].problem)
+    }
+
+    /// The refusal sentences stay ordinary: every `_refreshFeeds` guard
+    /// answered Dart's `_report`, not `showProblem` — "there is no schedule"
+    /// is a fact about a switch, not a failure.
+    func testHomeGuardSentencesStayOrdinaryKind() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.refresher.setPolicy(FeedRefreshPolicy(interval: nil))
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertFalse(model.reports.visible[0].problem)
+    }
+
+    /// "Nothing was fetched — see the card on this screen" points at a red
+    /// card: Dart wrote it through `showProblem` (`home_screen.dart`), so
+    /// the sentence is problem-kind like the card it names.
+    func testNothingWasFetchedHomeLineIsAProblem() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let stored = try service.syncFeed(
+            label: "Work", kind: .url, source: "https://feeds.test/work.ics",
+            icsText: icsDoc(uid: "k2@home", summary: "1:1 Alice",
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        try service.markFeedChecked(id: stored.feedId, at: Date())
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: FakeFetcher()
+        )
+        await model.refreshFeedsFromHome()
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertEqual(
+            model.reports.visible[0].text,
+            "Nothing was fetched — see the card on this screen"
+        )
+        XCTAssertTrue(model.reports.visible[0].problem)
+    }
+
+    /// The feeds screen's failed join is the same red join Dart's
+    /// `_refreshAll` published through `showProblem`.
+    func testFeedsScreenFailedJoinIsAProblem() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/a.ics"
+        _ = try service.syncFeed(
+            label: "A", kind: .url, source: url,
+            icsText: icsDoc(uid: "k3@feeds", summary: "1:1",
+                           start: utcDate(year: 2027, month: 6, day: 1)),
+            etag: nil
+        )
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.fail(FeedFetchError(url: url, status: 503)), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshFeedsFromFeeds()
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertTrue(model.reports.visible[0].problem)
+    }
+
+    /// The interval refusal is Dart's `_chooseMinutes` `showError` — red —
+    /// and its sentence is the core's own (pinned verbatim above); this adds
+    /// the color that sentence carries.
+    func testRefusedIntervalPublishesTheCoreSentenceAsAProblem() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        XCTAssertFalse(model.chooseFeedInterval(minutes: 0))
+
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertTrue(model.reports.visible[0].problem)
+    }
+
+    /// `refreshAll()` is the toolbar button's method — Dart's `_refreshAll`
+    /// called straight from the button, guards and all its joins living in
+    /// AppModel so the ⌘R handler can delegate to it. A failed join here is
+    /// the same red sentence the command path publishes.
+    func testRefreshAllJoinsFailedLinesAsAProblem() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/a.ics"
+        _ = try service.syncFeed(
+            label: "A", kind: .url, source: url,
+            icsText: icsDoc(uid: "k4@all", summary: "1:1",
+                           start: utcDate(year: 2027, month: 6, day: 1)),
+            etag: nil
+        )
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.fail(FeedFetchError(url: url, status: 500)), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshAll()
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertTrue(model.reports.visible[0].problem)
+        XCTAssertTrue(model.reports.visible[0].text.contains("responded with HTTP 500"))
+    }
+
+    /// The same button's happy path is an ordinary report — the toolbar
+    /// button and the ⌘R handler share the body, so they must share the
+    /// kind too.
+    func testRefreshAllReportsASuccessfulPassAsAnOrdinaryReport() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        _ = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "k5@all", summary: "1:1 Alice",
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.result(.notModified), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshAll()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Work: up to date"]
+        )
+        XCTAssertFalse(model.reports.visible[0].problem)
+    }
+
+    /// A per-feed button press publishes the attempt's own line, RED when
+    /// the fetch failed — Dart's `_refreshFeed` branched red-versus-plain on
+    /// the attempt, and that branch is view logic with a decision in it, so
+    /// it lives in AppModel where it can be pinned.
+    func testRefreshOneFeedFromFeedsMarksAFailedAttemptAProblem() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        _ = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "k6@one", summary: "1:1",
+                           start: utcDate(year: 2027, month: 6, day: 1)),
+            etag: nil
+        )
+        let feed = try service.listFeeds()[0]
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.fail(FeedFetchError(url: url, status: 500)), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshOneFeedFromFeeds(feed)
+        XCTAssertEqual(model.reports.visible.count, 1)
+        XCTAssertTrue(model.reports.visible[0].problem)
+        XCTAssertTrue(model.reports.visible[0].text.contains("responded with HTTP 500"))
+    }
+
+    /// The success side of the same branch: "up to date" is ordinary.
+    func testRefreshOneFeedFromFeedsReportsASuccessfulAttemptAsOrdinary() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        _ = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "k7@one", summary: "1:1",
+                           start: utcDate(year: 2027, month: 6, day: 1)),
+            etag: nil
+        )
+        let feed = try service.listFeeds()[0]
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.result(.notModified), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshOneFeedFromFeeds(feed)
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Work: up to date"]
+        )
+        XCTAssertFalse(model.reports.visible[0].problem)
+    }
 }

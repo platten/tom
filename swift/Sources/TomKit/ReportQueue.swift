@@ -7,10 +7,18 @@ import Observation
 public struct Report: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let text: String
+    /// Whether this sentence is a PROBLEM — the red end of Dart's two
+    /// snackbars (`showProblem`/`showError` in red, `_report` in grey,
+    /// `common.dart:44–52`). Colour is invisible to accessibility, so the
+    /// kind travels with the sentence instead of living in a second queue:
+    /// the banner view reads it, the unit tests pin it. Ordinary is the
+    /// default because most sentences are ordinary.
+    public let problem: Bool
 
-    public init(text: String) {
+    public init(text: String, problem: Bool = false) {
         self.id = UUID()
         self.text = text
+        self.problem = problem
     }
 }
 

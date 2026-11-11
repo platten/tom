@@ -187,6 +187,14 @@ public final class AppModel: @unchecked Sendable {
         reports.publish(Report(text: text))
     }
 
+    /// Reports a FAILURE to the user — Dart's red snackbar, drawn tinted by
+    /// the banner view. The classification follows Dart exactly: failure
+    /// joins and every `showError` catch are problems; guards, refusals
+    /// inside a happy flow, and success lines stay ordinary `publish`.
+    public func publishProblem(_ text: String) {
+        reports.publish(Report(text: text, problem: true))
+    }
+
     /// Bumped once per requested hop; screens observe it and check
     /// ownership before moving their walk. The counter itself rides every
     /// build so the views' `onChange` of it compiles in release — but only
@@ -553,13 +561,32 @@ public final class AppModel: @unchecked Sendable {
         let attempts = await refresher.refreshPass()
         let failed = attempts.filter(\.failed)
         if !failed.isEmpty {
-            publish(failed.map(\.line).joined(separator: " · "))
+            publishProblem(failed.map(\.line).joined(separator: " · "))
             return
         }
         guard !attempts.isEmpty else {
-            publish("Nothing was fetched — see the card on this screen")
+            publishProblem("Nothing was fetched — see the card on this screen")
             return
         }
+        publish(attempts.map(\.line).joined(separator: " · "))
+    }
+
+    /// The feeds screen's shared refresh body — Dart's `_refreshAll`, which
+    /// both the toolbar button and the ⌘R handler call after their own
+    /// guards. FORCED, so recently-checked feeds are fetched too; a failed
+    /// join is a problem (Dart's `showProblem`), an empty forced pass is
+    /// quiet (nobody pressed into an emptiness the card would explain), and
+    /// success is joined ordinary.
+    public func refreshAll() async {
+        let attempts = await refresher.refreshPass(force: true)
+        let failed = attempts.filter(\.failed)
+        if !failed.isEmpty {
+            publishProblem(failed.map(\.line).joined(separator: " · "))
+            return
+        }
+        // Quiet on purpose: forced means the list was the due-set's floor,
+        // so nobody pressed into an emptiness the card would explain.
+        guard !attempts.isEmpty else { return }
         publish(attempts.map(\.line).joined(separator: " · "))
     }
 
@@ -567,9 +594,8 @@ public final class AppModel: @unchecked Sendable {
     /// `_refreshFromCommand`: no schedule guard — the buttons on this screen
     /// are the manual version of the schedule's attempts and answer even
     /// under "never" — a running pass points at the spinners here rather
-    /// than at another screen, and the pass is FORCED, so recently-checked
-    /// feeds are fetched too; that is why the quiet "nothing was fetched"
-    /// branch has no home here and an empty attempt list stays silent.
+    /// than at another screen, and everything after the guards is the
+    /// button's own body, delegated.
     public func refreshFeedsFromFeeds() async {
         guard !refresher.running else {
             publish("Already fetching — the spinners say which")
@@ -583,16 +609,20 @@ public final class AppModel: @unchecked Sendable {
             publish("No URL feed is stored, so there is nothing to fetch")
             return
         }
-        let attempts = await refresher.refreshPass(force: true)
-        let failed = attempts.filter(\.failed)
-        if !failed.isEmpty {
-            publish(failed.map(\.line).joined(separator: " · "))
-            return
+        await refreshAll()
+    }
+
+    /// One feed's row button — Dart's `_refreshFeed`, branching
+    /// red-versus-plain on the attempt it got back. A busy feed answers
+    /// through the same branch as an ordinary line (the refresher's busy
+    /// attempt is not a failure), which is Dart's behavior too.
+    public func refreshOneFeedFromFeeds(_ feed: CalendarFeed) async {
+        let attempt = await refresher.refreshOne(feed)
+        if attempt.failed {
+            publishProblem(attempt.line)
+        } else {
+            publish(attempt.line)
         }
-        // Quiet on purpose: forced means the list was the due-set's floor,
-        // so nobody pressed into an emptiness the card would explain.
-        guard !attempts.isEmpty else { return }
-        publish(attempts.map(\.line).joined(separator: " · "))
     }
 
     /// The interval picker's setter: the store FIRST — a refusal (the core's
@@ -607,7 +637,7 @@ public final class AppModel: @unchecked Sendable {
         do {
             try service.setFeedRefreshMinutes(minutes: minutes)
         } catch {
-            publish("\(error)")
+            publishProblem("\(error)")
             return false
         }
         startSchedule()
