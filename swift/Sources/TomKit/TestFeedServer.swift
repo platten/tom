@@ -76,6 +76,13 @@ public final class TestFeedServer: @unchecked Sendable {
     /// The failures still owed per `.recovering` path — mutated under `lock`
     /// as requests arrive, which is why it is not folded into the reply.
     private var failuresRemaining: [String: Int] = [:]
+    /// Milliseconds each path holds its reply before sending it. Parsed once
+    /// with the spec and never mutated, so it sits as a `let` beside
+    /// `replies` and not as moving state beside `failuresRemaining`. The
+    /// record happens before the hold, so the seen file shows an in-flight
+    /// fetch instantly while the socket keeps the answer waiting — the window
+    /// a launched test presses a second refresh into.
+    private let delays: [String: Int]
     private let seenFile: URL
     private let portFile: URL
     private let lock = NSLock()
@@ -93,13 +100,16 @@ public final class TestFeedServer: @unchecked Sendable {
         return broken
     }
 
-    /// Parses `{"paths": {path: {"status"?, "body"?, "etag"?, "failFirst"?}}}`:
-    /// an entry naming a status always fails with it; an entry naming a body
-    /// is the conditional pair; an entry naming neither is a spec mistake the
-    /// launch reports loudly rather than answers with an invented 404. An
-    /// entry with `failFirst > 0` is the heal shape and must name BOTH a
-    /// status and a recovery body — a failing answer nobody ever recovers
-    /// from is exactly the mis-spec the loud report exists for.
+    /// Parses `{"paths": {path: {"status"?, "body"?, "etag"?, "failFirst"?,
+    /// "delayMs"?}}}`: an entry naming a status always fails with it; an
+    /// entry naming a body is the conditional pair; an entry naming neither
+    /// is a spec mistake the launch reports loudly rather than answers with
+    /// an invented 404. An entry with `failFirst > 0` is the heal shape and
+    /// must name BOTH a status and a recovery body — a failing answer nobody
+    /// ever recovers from is exactly the mis-spec the loud report exists for.
+    /// An entry with `delayMs > 0` holds its reply that many milliseconds
+    /// after recording the request — any answer shape can carry it, and a
+    /// missing or nonpositive value answers at once.
     private init(specJSON: String, directory: URL) throws {
         self.seenFile = directory.appendingPathComponent(Self.seenFileName)
         self.portFile = directory.appendingPathComponent(Self.portFileName)
@@ -110,9 +120,13 @@ public final class TestFeedServer: @unchecked Sendable {
         }
         var parsed: [String: FeedReply] = [:]
         var owed: [String: Int] = [:]
+        var held: [String: Int] = [:]
         for (path, raw) in paths {
             guard let entry = raw as? [String: Any] else {
                 throw TestFeedServerError.spec("\"\(path)\" is not an object")
+            }
+            if let delay = entry["delayMs"] as? Int, delay > 0 {
+                held[path] = delay
             }
             let failFirst = entry["failFirst"] as? Int ?? 0
             if failFirst > 0 {
@@ -137,6 +151,7 @@ public final class TestFeedServer: @unchecked Sendable {
         }
         self.replies = parsed
         self.failuresRemaining = owed
+        self.delays = held
         self.listener = try NWListener(using: .tcp, on: .any)
     }
 
@@ -273,9 +288,33 @@ public final class TestFeedServer: @unchecked Sendable {
         }
         var out = Data(head.utf8)
         out.append(body)
-        connection.send(content: out, completion: .contentProcessed { _ in
-            connection.cancel()
-        })
+        // The seen-file record above has already happened — only the reply
+        // waits. The delay rides the server's own queue: a deadline is a
+        // schedule, not a second worker, so every socket write stays on one
+        // thread whatever the spec asks for.
+        let held = ConnectionBox(connection)
+        let send: @Sendable () -> Void = { [held, out] in
+            held.connection.send(content: out, completion: .contentProcessed { _ in
+                held.connection.cancel()
+            })
+        }
+        if let delay = delays[path], delay > 0 {
+            queue.asyncAfter(deadline: .now() + .milliseconds(delay), execute: send)
+        } else {
+            send()
+        }
+    }
+
+    /// Carries a connection across the `asyncAfter` hop above, which demands
+    /// a `@Sendable` closure while NWConnection is not Sendable in this SDK.
+    /// The discipline is the server's own, stated at the class: the boxed
+    /// connection is touched only on the server's queue — started there,
+    /// read there, and answered there, delayed or not. The box holds one
+    /// immutable reference, so it needs no lock; the queue is the
+    /// synchronization.
+    private final class ConnectionBox: @unchecked Sendable {
+        let connection: NWConnection
+        init(_ connection: NWConnection) { self.connection = connection }
     }
 
     /// Consumes one owed failure for the path, under the lock: true while

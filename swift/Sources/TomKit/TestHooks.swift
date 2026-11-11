@@ -36,7 +36,8 @@ public enum TestHooks {
     }
 
     /// Canned answers for that server — `{"paths": {path: {"status"?,
-    /// "body"?, "etag"?}}}`, parsed by TomKit's `TestFeedServer`. A launch
+    /// "body"?, "etag"?, "failFirst"?, "delayMs"?}}}`, parsed by TomKit's
+    /// `TestFeedServer`. A launch
     /// that names a spec starts the server before the first frame; a spec
     /// that cannot be honoured is logged and skipped at the call site, the
     /// seed's NSLog-and-continue rule.

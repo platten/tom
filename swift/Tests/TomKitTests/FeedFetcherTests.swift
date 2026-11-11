@@ -198,4 +198,74 @@ final class FeedFetcherTests: XCTestCase {
             "the server answered 304 and the fetcher heard a fresh body — a stored response hid the revalidation"
         )
     }
+
+    /// A delayed answer holds the *reply* while the *record* stays immediate —
+    /// the knob that lets a UI test press a second refresh while the first
+    /// pass is still in flight. The seen-file line is what a UI test reads to
+    /// know a fetch has started, so it must land before the held reply, not
+    /// with it; the delay must then actually hold, or the busy wording is
+    /// only a race. The production change it names: dropping the `delayMs`
+    /// parse (or sending the reply before recording) makes "already fetching"
+    /// unreachable from a launched test — the pass finishes before a second
+    /// press can arrive.
+    func testDelayedPathHoldsTheReplyAndRecordsTheRequestAtOnce() async throws {
+        let doc = Self.doc()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fetch-delay-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let spec: [String: Any] = ["paths": [
+            "/slow.ics": ["body": doc, "etag": "\"v9\"", "delayMs": 700],
+            "/quick.ics": ["body": doc, "etag": "\"v9\""],
+        ]]
+        let specJSON = String(data: try JSONSerialization.data(withJSONObject: spec), encoding: .utf8)!
+        _ = try TestFeedServer.start(specJSON: specJSON, directory: directory)
+        let port = try String(
+            contentsOf: directory.appendingPathComponent(TestFeedServer.portFileName),
+            encoding: .utf8
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let seenFile = directory.appendingPathComponent(TestFeedServer.seenFileName)
+        // The real client and the real listener: the delay lives on the
+        // socket, so a stub would answer the wrong question.
+        let fetcher = FeedFetcher()
+        let slowURL = "http://127.0.0.1:\(port)/slow.ics"
+
+        // `async let` starts the fetch concurrently and lets this method poll
+        // the seen file while the reply is still held — the in-flight window
+        // the UI beats press into.
+        let start = Date()
+        async let slow = fetcher.fetch(url: slowURL, etag: nil)
+        var recordDate: Date?
+        let recordDeadline = Date().addingTimeInterval(0.7)
+        while Date() < recordDeadline {
+            if let text = try? String(contentsOf: seenFile, encoding: .utf8),
+               text.contains("/slow.ics") {
+                recordDate = Date()
+                break
+            }
+            usleep(10_000)
+        }
+        let slowResult = try await slow
+        let slowElapsed = Date().timeIntervalSince(start)
+        XCTAssertEqual(slowResult, .fresh(text: doc, etag: "\"v9\""))
+        XCTAssertNotNil(
+            recordDate,
+            "the request never appeared in the seen file while its reply was held — the record waited for the delay, which leaves a UI test no in-flight window to press into"
+        )
+        XCTAssertGreaterThanOrEqual(
+            slowElapsed, 0.7,
+            "delayMs never held the reply — the answer came back as if the key were absent, and a second refresh would race a pass that already finished"
+        )
+
+        // The control: a path naming no delay answers without one. The
+        // ceiling is the delay's own size — a loopback fetch that takes that
+        // long without being told to wait is the machine, not the server,
+        // and the floor above would have caught the same thing anyway.
+        let quickStart = Date()
+        let quick = try await fetcher.fetch(url: "http://127.0.0.1:\(port)/quick.ics", etag: nil)
+        XCTAssertEqual(quick, .fresh(text: doc, etag: "\"v9\""))
+        XCTAssertLessThan(
+            Date().timeIntervalSince(quickStart), 0.7,
+            "a path with no delayMs answered as if it carried one"
+        )
+    }
 }

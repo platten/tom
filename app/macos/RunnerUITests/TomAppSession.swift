@@ -167,6 +167,17 @@ enum TomAppSession {
         ).firstMatch.exists
     }
 
+    /// Whether either hosted panel is standing: the save/open panels bridge
+    /// as dialogs named by their identifiers (the Task 17 machine fact), and
+    /// the chord channel asks this before deciding whether taking a key
+    /// window is legal — see `chord`. A plain `exists` read, not a wait: the
+    /// answer is only a fork, and a missing panel is the no-panel branch.
+    @MainActor
+    private static func panelIsOpen(_ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any).matching(identifier: "save-panel").firstMatch.exists
+            || app.descendants(matching: .any).matching(identifier: "open-panel").firstMatch.exists
+    }
+
     /// The element every identifier locator resolves through — anywhere in the
     /// hierarchy, whatever kind it turns out to be.
     static func element(_ app: XCUIApplication, identifier: String) -> XCUIElement {
@@ -490,27 +501,45 @@ enum TomAppSession {
     }
 
     /// Sends ⌘ (and ⇧ when `chord` starts with "⇧") plus the remaining key —
-    /// e.g. `"n"` for ⌘N, `"⇧z"` for ⇧⌘Z. Synthesized keyboard events land on
-    /// the frontmost app, so TOM is activated first.
+    /// e.g. `"n"` for ⌘N, `"⇧z"` for ⇧⌘Z.
+    ///
+    /// Two channels died with witnesses. The first was the bare `activate` +
+    /// raw `CGEvent` post to `.cghidEventTap`: red3 watched nine chords die in
+    /// mid-air there. The second was that same raw post after `bringForward`
+    /// (frontmost poll, animation settle, conditional Take Key Window): the
+    /// chordfix run watched ⌘N die 450 ms after its key window was proven
+    /// taken and its field's focus reported, and ⌘E die on a fresh launch —
+    /// every windowed chord in that run died on the HID tap while menu leaves
+    /// and element-targeted typing kept answering. The surviving channel is
+    /// therefore the synthesizer's own: `typeKey(_:modifierFlags:)` — the
+    /// label the compiler itself corrected from `flags:` — aimed at the app
+    /// element, the sibling of the `typeText` that has landed on this machine
+    /// every single time, with the ⌘/⇧ flags handed to the same synthesizer
+    /// instead of posted behind its back. TOM is brought forward first (the
+    /// key-window lesson of Task 16 still applies — a chord on a frontmost
+    /// app with no key window goes nowhere whatever the channel). The
+    /// exception is a panel beat: the save/open panel is hosted out of
+    /// process and its dialog — not TOM's window — holds the key there, and
+    /// asking the app for its key window mid-panel would steal it from the
+    /// panel. A bare activate is what the Export flow's ⌘⇧G beat has always
+    /// proven at the panel, so the panel keeps the bare activate.
     @MainActor
     static func chord(_ app: XCUIApplication, _ chord: String) throws {
-        app.activate()
-        var flags: CGEventFlags = .maskCommand
+        if panelIsOpen(app) {
+            app.activate()
+        } else {
+            bringForward(app)
+        }
+        var flags: XCUIElement.KeyModifierFlags = [.command]
         var key = Array(chord.lowercased())
         if key.first == "⇧" {
-            flags.insert(.maskShift)
+            flags.insert(.shift)
             key.removeFirst()
         }
-        guard let virtualKey = Self.virtualKey(for: key.first) else {
+        guard let character = key.first else {
             throw SessionFailure.missingElement
         }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let down = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: true)
-        down?.flags = flags
-        let up = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
-        up?.flags = flags
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
+        app.typeKey(String(character), modifierFlags: flags)
     }
 
     /// Sends one unmodified key — `"escape"` or `"return"` — to the frontmost
@@ -540,46 +569,4 @@ enum TomAppSession {
         up?.post(tap: .cghidEventTap)
     }
 
-    /// Letters and digits — the whole alphabet `TomCommand` chords can ask for.
-    private static func virtualKey(for character: Character?) -> CGKeyCode? {
-        switch character {
-        case "a": CGKeyCode(kVK_ANSI_A)
-        case "b": CGKeyCode(kVK_ANSI_B)
-        case "c": CGKeyCode(kVK_ANSI_C)
-        case "d": CGKeyCode(kVK_ANSI_D)
-        case "e": CGKeyCode(kVK_ANSI_E)
-        case "f": CGKeyCode(kVK_ANSI_F)
-        case "g": CGKeyCode(kVK_ANSI_G)
-        case "h": CGKeyCode(kVK_ANSI_H)
-        case "i": CGKeyCode(kVK_ANSI_I)
-        case "j": CGKeyCode(kVK_ANSI_J)
-        case "k": CGKeyCode(kVK_ANSI_K)
-        case "l": CGKeyCode(kVK_ANSI_L)
-        case "m": CGKeyCode(kVK_ANSI_M)
-        case "n": CGKeyCode(kVK_ANSI_N)
-        case "o": CGKeyCode(kVK_ANSI_O)
-        case "p": CGKeyCode(kVK_ANSI_P)
-        case "q": CGKeyCode(kVK_ANSI_Q)
-        case "r": CGKeyCode(kVK_ANSI_R)
-        case "s": CGKeyCode(kVK_ANSI_S)
-        case "t": CGKeyCode(kVK_ANSI_T)
-        case "u": CGKeyCode(kVK_ANSI_U)
-        case "v": CGKeyCode(kVK_ANSI_V)
-        case "w": CGKeyCode(kVK_ANSI_W)
-        case "x": CGKeyCode(kVK_ANSI_X)
-        case "y": CGKeyCode(kVK_ANSI_Y)
-        case "z": CGKeyCode(kVK_ANSI_Z)
-        case "0": CGKeyCode(kVK_ANSI_0)
-        case "1": CGKeyCode(kVK_ANSI_1)
-        case "2": CGKeyCode(kVK_ANSI_2)
-        case "3": CGKeyCode(kVK_ANSI_3)
-        case "4": CGKeyCode(kVK_ANSI_4)
-        case "5": CGKeyCode(kVK_ANSI_5)
-        case "6": CGKeyCode(kVK_ANSI_6)
-        case "7": CGKeyCode(kVK_ANSI_7)
-        case "8": CGKeyCode(kVK_ANSI_8)
-        case "9": CGKeyCode(kVK_ANSI_9)
-        default: nil
-        }
-    }
 }

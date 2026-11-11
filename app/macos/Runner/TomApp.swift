@@ -100,13 +100,13 @@ struct TomApp: App {
                 // screen is up its own claim answers ⌘F with the caret
                 // instead — exactly what the last-claim rule makes a swap
                 // rather than a rewrite. The
-                // rest are placeholders until the tasks that own the work
-                // replace them, each replacing only its own body — Person
-                // form, Export, Restore and Undo are wired now; the feed
-                // pass is the last placeholder. The claim is never released —
-                // an application has one for its whole life, and the router
-                // keeps it alive.
-                let notWired = "not wired yet"
+                // rest were placeholders until the tasks that own the work
+                // replaced them, each replacing only its own body — and every
+                // one is wired now, the feed pass last: the floor answers ⌘R
+                // with the home screen's own handler, which is what Dart's
+                // floor answered when no screen claimed the command. The claim
+                // is never released — an application has one for its whole
+                // life, and the router keeps it alive.
                 _ = model.router.claim([
                     .addPerson: { model.presentPersonForm() },
                     .exportBackup: { TomRootView.runExportBackup(model: model) },
@@ -114,7 +114,7 @@ struct TomApp: App {
                     .undoRestore: { TomRootView.runUndoRestore(model: model) },
                     .search: { model.selection = .search },
                     .calendarFeeds: { model.selection = .feeds },
-                    .refreshFeeds: { model.publish(notWired) },
+                    .refreshFeeds: { await model.refreshFeedsFromHome() },
                 ])
                 // Started last, as `main.dart` started it only after `runApp`.
                 model.startSchedule()
