@@ -100,14 +100,15 @@ struct TomApp: App {
                 // instead — exactly what the last-claim rule makes a swap
                 // rather than a rewrite. The
                 // rest are placeholders until the tasks that own the work
-                // (Person form, Export, Restore, Undo) replace them, each
-                // replacing only its own body. The claim is never released —
+                // (Restore, Undo, the feed pass) replace them, each
+                // replacing only its own body — Person form and Export are
+                // wired now. The claim is never released —
                 // an application has one for its whole life, and the router
                 // keeps it alive.
                 let notWired = "not wired yet"
                 _ = model.router.claim([
                     .addPerson: { model.presentPersonForm() },
-                    .exportBackup: { model.publish(notWired) },
+                    .exportBackup: { TomRootView.runExportBackup(model: model) },
                     .restoreBackup: { model.publish(notWired) },
                     .undoRestore: { model.publish(notWired) },
                     .search: { model.selection = .search },

@@ -77,6 +77,30 @@ public func ymdHm(_ date: Date) -> String {
     )
 }
 
+/// `20261110-173005`, read in the given zone (the machine's own by default) —
+/// the save panel's filename stamp. Sortable as a string the way it sorts as
+/// time, and filename-safe (no spaces, no colons); the year is padded to four
+/// digits, unlike `ymd`'s unpadded `%d`, precisely so that string sort holds.
+/// Deliberately not `backupStamp`: that one quotes a *file's* claimed export
+/// time for display, this one writes the wall clock into a name.
+public func fileStamp(_ date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    let parts = calendar.dateComponents(
+        [.year, .month, .day, .hour, .minute, .second], from: date
+    )
+    return String(
+        format: "%04d%02d%02d-%02d%02d%02d",
+        parts.year!, parts.month!, parts.day!, parts.hour!, parts.minute!, parts.second!
+    )
+}
+
+/// The name the save panel proposes for an export: `tom-backup-` plus the
+/// local stamp plus `.json` — the plan's shape, not Dart's UTC-day name.
+public func exportSuggestedName(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    "tom-backup-\(fileStamp(date, timeZone: timeZone)).json"
+}
+
 public func cadenceLabel(_ cadence: Cadence) -> String {
     switch cadence {
     case .none: "no cadence"

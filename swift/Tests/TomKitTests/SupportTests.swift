@@ -78,6 +78,56 @@ final class SupportTests: XCTestCase {
         XCTAssertEqual(CalendarDay(year: 999, month: 1, day: 2)!.description, "0999-01-02")
     }
 
+    /// The save panel's suggested filename carries a stamp of the *local*
+    /// clock — a folder of backups a human sorts by name gets the hour they
+    /// actually pressed Export, and `yyyyMMdd-HHmmss` sorts as strings the way
+    /// it sorts as time. Every component zero-padded (the year to four digits,
+    /// unlike `ymd`'s unpadded year) so the name is sortable and filename-safe.
+    func testFileStampPadsAndOrdersLocalComponents() {
+        let newYork = TimeZone(identifier: "America/New_York")!
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 11
+        components.day = 10
+        components.hour = 17
+        components.minute = 30
+        components.second = 5
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = newYork
+        let date = calendar.date(from: components)!
+        XCTAssertEqual(fileStamp(date, timeZone: newYork), "20261110-173005")
+        // Single digits everywhere, padded: 2026-01-02 03:04:05 local.
+        components.year = 2026
+        components.month = 1
+        components.day = 2
+        components.hour = 3
+        components.minute = 4
+        components.second = 5
+        let small = calendar.date(from: components)!
+        XCTAssertEqual(fileStamp(small, timeZone: newYork), "20260102-030405")
+        // The same instant read in another zone prints that zone's clock —
+        // the stamp is local time by ruling, not UTC wearing a local name.
+        XCTAssertEqual(fileStamp(small, timeZone: TimeZone(identifier: "UTC")!), "20260102-080405")
+    }
+
+    func testExportSuggestedNameCarriesTheStamp() {
+        let newYork = TimeZone(identifier: "America/New_York")!
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 11
+        components.day = 10
+        components.hour = 17
+        components.minute = 30
+        components.second = 5
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = newYork
+        let date = calendar.date(from: components)!
+        XCTAssertEqual(
+            exportSuggestedName(at: date, timeZone: newYork),
+            "tom-backup-20261110-173005.json"
+        )
+    }
+
     func testCalendarDayCodec() throws {
         let day = CalendarDay(year: 2026, month: 2, day: 28)!
         XCTAssertEqual(
