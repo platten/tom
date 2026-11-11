@@ -1050,7 +1050,7 @@ mod tests {
         assert_eq!(open[0].text, "ship it");
         // Undoing is itself a restore, so it saved the state it replaced: the way
         // back is reversible rather than a one-shot.
-        assert_eq!(body(&std::fs::read_to_string(&saved).unwrap()), body(&seeded().export_json().unwrap()));
+        assert_eq!(body(&std::fs::read_to_string(&saved).unwrap()), body(&doc));
         assert_eq!(reopened.restore_backup_path().as_deref(), Some(saved.as_str()));
     }
 
