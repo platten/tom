@@ -23,6 +23,14 @@ public enum TestSeed {
         var people: [PersonSeed]?
         var meetings: [MeetingSeed]?
         var feeds: [FeedSeed]?
+        /// The one app-wide check-interval choice, the minutes as the store
+        /// keeps them — an oddball like 90 has to be seedable, because that
+        /// is the shape the picker must show back as itself (Task 14's
+        /// oddball test).
+        var minutes: Int64?
+        /// The chosen "never", as a word: `"minutes": null` in a hand-written
+        /// seed reads like an accident, not a decision.
+        var never: Bool?
     }
 
     private struct PersonSeed: Decodable {
@@ -136,6 +144,16 @@ public enum TestSeed {
                 icsText: seed.ics,
                 etag: nil
             )
+        }
+        // The interval choice lands through the real setter, so the core's
+        // bounds guard a seed too — a seed naming 0 minutes fails the launch
+        // with the same refusal the picker's test pins. "never" wins when
+        // both words are named: whoever wrote both said no last, and the
+        // store keeps one answer — the chosen nil, not the forgotten number.
+        if payload.never == true {
+            try service.setFeedRefreshMinutes(minutes: nil)
+        } else if let minutes = payload.minutes {
+            try service.setFeedRefreshMinutes(minutes: minutes)
         }
     }
 

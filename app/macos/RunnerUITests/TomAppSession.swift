@@ -49,12 +49,15 @@ enum TomAppSession {
     /// Launches TOM against scratch space: the database lands under
     /// `dbDirectory` (`TOM_TEST_DB_DIR`), when `feedBase` is given every
     /// feed request is redirected to that origin (`TOM_TEST_FEED_BASE`), when
-    /// `seed` is given TOM populates the scratch database from it at launch
-    /// (`TOM_TEST_SEED` — see TomKit's `TestSeed`), and when `section` is
-    /// given TOM opens with that rail section already selected at the first
-    /// frame (`TOM_TEST_SECTION` — a `TomSection` rawValue; see TomKit's
-    /// `TestHooks`). All four hooks are debug-build behavior — see TomKit's
-    /// `TestHooks`.
+    /// `feedSpec` is given TOM starts its own canned feed server at launch
+    /// from the document (`TOM_TEST_FEED_SPEC` — see TomKit's
+    /// `TestFeedServer`, the app-side answer to the runner's missing
+    /// `network.server` entitlement), when `seed` is given TOM populates the
+    /// scratch database from it at launch (`TOM_TEST_SEED` — see TomKit's
+    /// `TestSeed`), and when `section` is given TOM opens with that rail
+    /// section already selected at the first frame (`TOM_TEST_SECTION` — a
+    /// `TomSection` rawValue; see TomKit's `TestHooks`). All five hooks are
+    /// debug-build behavior — see TomKit's `TestHooks`.
     /// Waits for the main window titled "TOM" and for TOM to really be the
     /// active app before returning, so the first click of a test lands on its
     /// control rather than merely activating the app (run 16: a tap fired at
@@ -62,12 +65,16 @@ enum TomAppSession {
     /// nothing).
     @MainActor
     static func launch(
-        dbDirectory: URL, feedBase: String? = nil, seed: String? = nil, section: String? = nil
+        dbDirectory: URL, feedBase: String? = nil, feedSpec: String? = nil,
+        seed: String? = nil, section: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
         if let feedBase {
             app.launchEnvironment["TOM_TEST_FEED_BASE"] = feedBase
+        }
+        if let feedSpec {
+            app.launchEnvironment["TOM_TEST_FEED_SPEC"] = feedSpec
         }
         if let seed {
             app.launchEnvironment["TOM_TEST_SEED"] = seed
@@ -224,6 +231,43 @@ enum TomAppSession {
             throw SessionFailure.missingElement
         }
         focused.typeText("\r")
+    }
+
+    /// Opens the popup button named by `identifier` by pressing its own
+    /// accessibility action. This is the only channel on this machine that
+    /// opens such a popup: typed keys cannot — Return and Space were each
+    /// aimed at the focused `feed-interval` popup and bounced off, the
+    /// element dump after each press still showing the button closed (Task 14's
+    /// ruled experiment's third and fourth runs) — and synthesized mouse
+    /// events never reach window contents at all (runs 16–23). `click` works
+    /// here anyway because it presses through accessibility, which is also how
+    /// menu-bar leaves answer with a `{0, 0}` rect (`menu`). What opening did
+    /// is the caller's next query: a popup's items exist only while open.
+    @MainActor
+    static func openPopup(_ app: XCUIApplication, identifier: String) throws {
+        bringForward(app)
+        let popup = element(app, identifier: identifier)
+        guard popup.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        popup.click()
+    }
+
+    /// Clicks the OPEN popup's item by title. No `bringForward`, no
+    /// `app.activate()`: unlike the menu-bar leaves `menu` clicks without ever
+    /// opening a menu, an open popup menu is in tracking, and re-activating
+    /// the app dismisses it before the click arrives. Matching is by title
+    /// for the same reason `menu` matches there — menu items carry no
+    /// accessibility identifier (run 5), the title is the populated attribute.
+    @MainActor
+    static func pickPopup(_ app: XCUIApplication, title: String) throws {
+        let item = app.descendants(matching: .menuItem).matching(
+            NSPredicate(format: "title == %@", title)
+        ).firstMatch
+        guard item.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        item.click()
     }
 
     /// The button whose visible label is exactly `label` — the `label`

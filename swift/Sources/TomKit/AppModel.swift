@@ -97,6 +97,20 @@ public final class AppModel: @unchecked Sendable {
         searchFocusTick += 1
     }
 
+    /// The feeds twin of `requestSearchFocus`: ⌘⇧F on the open feeds screen
+    /// takes the caret to its label field instead of re-navigating to a
+    /// screen already up, and the tick stands where a stored closure cannot
+    /// (the stored-copy trap) — the view's own `onChange` writes on the live
+    /// instance. Production behavior for the same reason.
+    public private(set) var feedsFocusTick = 0
+
+    /// Requests the feeds caret. Harmless unheard, for `requestSearchFocus`'s
+    /// reason: everywhere else the base claim answers ⌘⇧F by selecting the
+    /// section, and this simply ticks while nobody observes.
+    public func requestFeedsFocus() {
+        feedsFocusTick += 1
+    }
+
     /// Bumped whenever rows the screens show have changed through the model.
     /// Dart's home screen refreshed the queue and the people list in one
     /// `_refresh`, because they shared a screen; the split views cannot, so
@@ -115,9 +129,19 @@ public final class AppModel: @unchecked Sendable {
         self.service = service
         self.router = CommandRouter()
         self.reports = ReportQueue()
+        // The policy is seeded from the store at construction rather than
+        // left at the refresher's default hour: a refused interval change
+        // must leave the live policy answering the number the store keeps
+        // (Task 14's refused-interval test), and construction arms nothing —
+        // timers happen only in `start()`, or in `setPolicy` once started —
+        // so this read cannot start a pass at a time nobody chose, the very
+        // worry `main.dart` spelled out for its own ordering. The `?? nil`
+        // flattening is `startSchedule`'s rule: unreadable is "never".
+        let storedMinutes = (try? service.feedRefreshMinutes()) ?? nil
         self.refresher = FeedRefresher(
             service: service,
             fetcher: fetcher,
+            policy: FeedRefreshPolicy(storedMinutes: storedMinutes),
             scheduler: scheduler,
             now: now
         )
@@ -537,5 +561,56 @@ public final class AppModel: @unchecked Sendable {
             return
         }
         publish(attempts.map(\.line).joined(separator: " · "))
+    }
+
+    /// The feeds-screen ⌘R handler, ported from `feeds_screen.dart`'s
+    /// `_refreshFromCommand`: no schedule guard — the buttons on this screen
+    /// are the manual version of the schedule's attempts and answer even
+    /// under "never" — a running pass points at the spinners here rather
+    /// than at another screen, and the pass is FORCED, so recently-checked
+    /// feeds are fetched too; that is why the quiet "nothing was fetched"
+    /// branch has no home here and an empty attempt list stays silent.
+    public func refreshFeedsFromFeeds() async {
+        guard !refresher.running else {
+            publish("Already fetching — the spinners say which")
+            return
+        }
+        // `refreshFeedsFromHome`'s honest fall-through: a `listFeeds` throw
+        // means the database itself is broken, and the pass would hit the
+        // same wall a moment later with its own loud problem line.
+        let fetchable = ((try? service.listFeeds()) ?? []).filter(isFetchable)
+        guard !fetchable.isEmpty else {
+            publish("No URL feed is stored, so there is nothing to fetch")
+            return
+        }
+        let attempts = await refresher.refreshPass(force: true)
+        let failed = attempts.filter(\.failed)
+        if !failed.isEmpty {
+            publish(failed.map(\.line).joined(separator: " · "))
+            return
+        }
+        // Quiet on purpose: forced means the list was the due-set's floor,
+        // so nobody pressed into an emptiness the card would explain.
+        guard !attempts.isEmpty else { return }
+        publish(attempts.map(\.line).joined(separator: " · "))
+    }
+
+    /// The interval picker's setter: the store FIRST — a refusal (the core's
+    /// bounds, or a broken database) publishes the core's own sentence and
+    /// moves nothing, not the store and not the live schedule, exactly as
+    /// Dart's `_chooseMinutes` re-armed only after the store accepted. On
+    /// success the schedule re-arms through `startSchedule`'s store read, so
+    /// the choice is live without a relaunch. Returns whether it took, so
+    /// the picker's binding can refuse to move on a refusal.
+    @discardableResult
+    public func chooseFeedInterval(minutes: Int64?) -> Bool {
+        do {
+            try service.setFeedRefreshMinutes(minutes: minutes)
+        } catch {
+            publish("\(error)")
+            return false
+        }
+        startSchedule()
+        return true
     }
 }

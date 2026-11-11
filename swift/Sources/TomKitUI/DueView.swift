@@ -22,7 +22,11 @@ import TomKit
 /// flow tests — no synthesized click reaches this app's window contents on
 /// this machine (`TomAppSession` records the runs), so a row is pressed by
 /// typing at it, and a list you can walk with arrows and press with Return
-/// is what a keyboard-first macOS queue would offer a user anyway.
+/// is what a keyboard-first macOS queue would offer a user anyway. The
+/// debug walk joins the queue's own focus with the app-wide one (SearchView's
+/// protocol): the stops are the queue's rows, rebuilt each hop because a
+/// settled feed pass moves people in and out from underneath a walk that had
+/// counted the old set, and a stop's activation is that row's Return handler.
 @MainActor
 public struct DueView: View {
     private let model: AppModel
@@ -33,6 +37,10 @@ public struct DueView: View {
     /// reason the shell's "not wired yet" floor never answers it instead.
     @State private var claim: TomClaim?
     @FocusState private var focusedRow: Int64?
+    #if DEBUG
+    @State private var focusToken: UUID?
+    @State private var walkedStop: Int64?
+    #endif
 
     public init(model: AppModel) {
         self.model = model
@@ -51,6 +59,16 @@ public struct DueView: View {
                 ForEach(entries, id: \.personId) { entry in
                     row(entry)
                 }
+                #if DEBUG
+                // The person form's sheet stacks above this screen (the shell
+                // hosts it), so the report yields while that sheet is open —
+                // SearchView's gate, and only one visible report at a time.
+                if !model.personFormPresented {
+                    Text("FOCUS \(walkedStop.map { TomIdentifiers.due(personId: $0) } ?? "none")")
+                        .foregroundStyle(.clear)
+                        .accessibilityIdentifier(TomIdentifiers.focusReport)
+                }
+                #endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
@@ -63,12 +81,22 @@ public struct DueView: View {
             ])
             reload()
             focusedRow = entries.first?.personId
+            #if DEBUG
+            // The walk parks where the caret parked — the queue's own first
+            // row, or nowhere honestly when the queue is empty.
+            walkedStop = entries.first?.personId
+            focusToken = model.claimTestFocus()
+            #endif
         }
         .onDisappear {
             // First, and unconditionally — the router must not be left
             // holding handlers bound to a view that has gone.
             claim?.release()
             claim = nil
+            #if DEBUG
+            if let focusToken { model.releaseTestFocus(focusToken) }
+            focusToken = nil
+            #endif
         }
         // A pass writes events, and events decide who counts as already
         // scheduled — the queue is re-read only once the pass is over, which
@@ -82,6 +110,20 @@ public struct DueView: View {
         // signal the two split halves share.
         .onChange(of: model.dataRevision) { _, _ in
             reload()
+        }
+        .onChange(of: model.testFocusTick) { _, _ in
+            #if DEBUG
+            if let focusToken, model.isTestFocusOwner(focusToken) {
+                advanceWalk()
+            }
+            #endif
+        }
+        .onChange(of: model.testActivateTick) { _, _ in
+            #if DEBUG
+            if let focusToken, model.isTestFocusOwner(focusToken) {
+                activateWalked()
+            }
+            #endif
         }
     }
 
@@ -159,6 +201,34 @@ public struct DueView: View {
         )!
         return calendar.dateComponents([.day], from: due, to: now).day!
     }
+
+    #if DEBUG
+    /// The stops the walk visits: the queue's rows in body order — rebuilt
+    /// each hop, because a settled feed pass or an archive elsewhere moves
+    /// people in and out from underneath a walk that had counted the old set.
+    /// An empty queue is walked honestly as nothing: there is no next of none,
+    /// and the report says so rather than a modulo answering a crash.
+    private func advanceWalk() {
+        let stops = entries.map(\.personId)
+        guard !stops.isEmpty else {
+            walkedStop = nil
+            return
+        }
+        let index = walkedStop.flatMap { id in stops.firstIndex(of: id) } ?? -1
+        walkedStop = stops[(index + 1) % stops.count]
+    }
+
+    /// The stop's real action: open the person, the row's own Return handler —
+    /// reading the person back out of the rows the screen actually drew, so a
+    /// walk racing a reload finds nothing and does nothing rather than opening
+    /// someone who left the queue (FeedsView's precedent).
+    private func activateWalked() {
+        guard let walkedStop,
+              entries.contains(where: { $0.personId == walkedStop })
+        else { return }
+        model.showPerson(id: walkedStop)
+    }
+    #endif
 
     /// Dart's `_refresh` minus the home screen's other sections (people and
     /// archived ride with PeopleView, Task 10; the undo card and the feed-

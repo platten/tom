@@ -116,9 +116,13 @@ final class AppModelTests: XCTestCase {
             model.startSchedule()
         }
         XCTAssertTrue(scheduler.scheduled.isEmpty)
-        // Even the policy stayed put — the skip returns before touching the
-        // refresher at all, so it keeps the hour it was built with.
-        XCTAssertEqual(model.refresher.policy.storedMinutes, 60)
+        // The policy answers the store, not because the skipped start moved
+        // it — it returns before touching the refresher — but because the
+        // model already read the store once at construction (the refusal
+        // test's rule: the live policy answers the store's number from the
+        // first frame). Construction arms nothing; arming is startSchedule's
+        // alone, and the refusal above is the empty recorder.
+        XCTAssertEqual(model.refresher.policy.storedMinutes, 30)
     }
 
     /// With no hooks, `startSchedule` hands the refresher the stored choice
@@ -969,5 +973,168 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.searchResults)
         XCTAssertEqual(model.reports.visible.map(\.text), [])
         XCTAssertEqual(model.dataRevision, revision)
+    }
+
+    // MARK: - Feeds screen state (Task 14)
+
+    // Task 14 moves the feeds screen's own ⌘R wording and the interval
+    // choice's store-first order here. The feeds ⌘R is `feeds_screen.dart`'s
+    // `_refreshFromCommand` ported: NO schedule guard (the buttons on this
+    // screen are the manual version of the schedule's attempts and answer
+    // even under "never"), a running pass points at the spinners rather than
+    // at another screen, and the pass is FORCED — recently-checked is no
+    // reason to skip here, so the quiet "nothing was fetched" branch does not
+    // exist and an empty attempt list stays silent.
+
+    /// The schedule guard home has is absent here: even a refresher explicitly
+    /// unscheduled answers the missing-feed sentence, because on this screen
+    /// a manual press works under "never" (feeds_screen.dart's own comment).
+    func testFeedsScreenRefreshWithNoURLFeedSaysThereIsNothingToFetch() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.refresher.setPolicy(FeedRefreshPolicy(interval: nil))
+        await model.refreshFeedsFromFeeds()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["No URL feed is stored, so there is nothing to fetch"]
+        )
+    }
+
+    /// A second press while a pass is in flight points at the spinners on
+    /// THIS screen (home sends the reader elsewhere — there is nowhere else
+    /// to send someone already here), and the first pass's own line lands
+    /// afterwards, in order.
+    func testFeedsScreenRefreshWhileAPassRunsSaysTheSpinnersSayWhich() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        _ = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "r@feeds", summary: "1:1 Alice",
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        let gate = Gate()
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.result(.notModified), for: url, gate: gate)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+
+        let pass = Task { await model.refreshFeedsFromFeeds() }
+        try await fetcher.waitedUntilAtLeast(1)
+        await model.refreshFeedsFromFeeds()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Already fetching — the spinners say which"]
+        )
+        await gate.openNow()
+        await pass.value
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            [
+                "Already fetching — the spinners say which",
+                "Work: up to date",
+            ]
+        )
+    }
+
+    /// The feeds pass is FORCED: a feed checked this very moment is a feed
+    /// the home pass would skip into its "nothing was fetched" quiet, while
+    /// this one fetches it anyway — the fake's queued answer is consumed and
+    /// its line reported. Unforced the attempt list would be empty and this
+    /// screen's empty-attempts rule silent, so an empty report here is the
+    /// tell that force was forgotten.
+    func testFeedsScreenRefreshForcesEvenRecentlyCheckedFeeds() async throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let url = "https://feeds.test/work.ics"
+        let stored = try service.syncFeed(
+            label: "Work", kind: .url, source: url,
+            icsText: icsDoc(uid: "f@feeds", summary: "1:1 Alice",
+                           start: utcDate(year: 2027, month: 6, day: 1, hour: 9)),
+            etag: nil
+        )
+        try service.markFeedChecked(id: stored.feedId, at: Date())
+        let fetcher = FakeFetcher()
+        await fetcher.offer(.result(.notModified), for: url)
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(), fetcher: fetcher
+        )
+        await model.refreshFeedsFromFeeds()
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Work: up to date"]
+        )
+    }
+
+    /// The interval choice goes through the real store FIRST and re-arms the
+    /// schedule through the injected recorder — the plan's "policy swap is
+    /// live without relaunch" lands here, not in XCUITest, because a UI test
+    /// process cannot read `refresher.policy` (the ledger's Task 14 ruling).
+    /// 360 minutes arms the fixed startup delay and the 21,600-second repeat,
+    /// and says nothing on the way.
+    func testChoosingAnIntervalStoresItAndReArmsTheSchedule() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let scheduler = FakeScheduler()
+        let model = AppModel(bridge: bridge, service: service, scheduler: scheduler)
+
+        XCTAssertTrue(model.chooseFeedInterval(minutes: 360))
+
+        XCTAssertEqual(try service.feedRefreshMinutes(), 360)
+        XCTAssertEqual(model.refresher.policy.storedMinutes, 360)
+        XCTAssertEqual(scheduler.scheduled.map(\.interval), [4, 21_600])
+        XCTAssertEqual(scheduler.scheduled.map(\.repeats), [false, true])
+        XCTAssertTrue(model.reports.visible.isEmpty)
+    }
+
+    /// "Never" is a stored CHOICE — the nil is written, not left absent —
+    /// and the schedule stops: an earlier schedulable number is gone, and
+    /// the live policy answers unscheduled.
+    func testChoosingNeverStoresTheChosenNilAndStopsTheSchedule() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        try service.setFeedRefreshMinutes(minutes: 30)
+        let scheduler = FakeScheduler()
+        let model = AppModel(bridge: bridge, service: service, scheduler: scheduler)
+
+        XCTAssertTrue(model.chooseFeedInterval(minutes: nil))
+
+        XCTAssertNil(try service.feedRefreshMinutes())
+        XCTAssertFalse(model.refresher.policy.scheduled)
+    }
+
+    /// A refused interval (0 is below the core's floor) publishes the core's
+    /// own sentence verbatim, and NOTHING else moves: the store keeps its
+    /// number, the policy keeps its interval, the scheduler was never touched
+    /// — Dart's `_chooseMinutes` only re-armed after the store accepted. The
+    /// sentence is the WHOLE `err` envelope text: the hand-written wire says
+    /// the message is `TomError`'s Display, "written to be shown to the
+    /// user" (dispatch.rs), and Validation's Display is deliberately
+    /// category-prefixed (the core leaves only Restore and Io bare).
+    func testChoosingARefusedIntervalReportsTheCoreSentenceAndKeepsEverything() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        try service.setFeedRefreshMinutes(minutes: 30)
+        let scheduler = FakeScheduler()
+        let model = AppModel(bridge: bridge, service: service, scheduler: scheduler)
+
+        XCTAssertFalse(model.chooseFeedInterval(minutes: 0))
+
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["validation error: a check interval must be between 1 minute and 7 days, or never"]
+        )
+        XCTAssertEqual(try service.feedRefreshMinutes(), 30)
+        XCTAssertEqual(model.refresher.policy.storedMinutes, 30)
+        XCTAssertTrue(scheduler.scheduled.isEmpty)
     }
 }

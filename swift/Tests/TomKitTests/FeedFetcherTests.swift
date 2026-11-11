@@ -162,4 +162,40 @@ final class FeedFetcherTests: XCTestCase {
             XCTAssertEqual(error.message, "feed https://cal.example/a.ics did not answer over HTTP")
         }
     }
+
+    /// The revalidation answer must be *heard*. This is the one fetcher test
+    /// against a real server, because the bug it pins lives in what the real
+    /// `URLSession.shared` does with a response it stored: when the conditional
+    /// GET comes back 304, the shared response cache synthesizes a 200 from the
+    /// body it kept, and no stub can show that — Dart's http client kept no
+    /// cache, so the port had to say this out loud. The production change it
+    /// names: dropping the request's cache policy (or handing the default a
+    /// caching client again) turns "up to date" back into a pointless re-sync.
+    func testConditionalRefetchAgainstTheRealServerAnswersNotModified() async throws {
+        let doc = Self.doc()
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fetch-revalidation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let spec: [String: Any] = ["paths": ["/feed.ics": ["body": doc, "etag": "\"v2\""]]]
+        let specJSON = String(data: try JSONSerialization.data(withJSONObject: spec), encoding: .utf8)!
+        // `start` blocks until the listener reports its port and writes the
+        // port file; the static keeps the listener alive for the process.
+        _ = try TestFeedServer.start(specJSON: specJSON, directory: directory)
+        let port = try String(
+            contentsOf: directory.appendingPathComponent(TestFeedServer.portFileName),
+            encoding: .utf8
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = "http://127.0.0.1:\(port)/feed.ics"
+        // The DEFAULT client on purpose — the defect lives in what it brings.
+        let fetcher = FeedFetcher()
+
+        let first = try await fetcher.fetch(url: url, etag: nil)
+        XCTAssertEqual(first, .fresh(text: doc, etag: "\"v2\""))
+
+        let second = try await fetcher.fetch(url: url, etag: "\"v2\"")
+        XCTAssertEqual(
+            second, .notModified,
+            "the server answered 304 and the fetcher heard a fresh body — a stored response hid the revalidation"
+        )
+    }
 }

@@ -86,6 +86,14 @@ public struct FeedFetcher: FeedFetching {
         #endif
         var request = URLRequest(url: destination)
         request.httpMethod = "GET"
+        // Feed fetching never rides a response cache: `URLSession.shared`'s
+        // cache folds the server's 304 into a synthesized 200 built from the
+        // body it stored, so the revalidation answer never arrives and "up to
+        // date" becomes a pointless re-sync. The fetcher does its own
+        // revalidation with the stored etag; the cache would only get in its
+        // way. Dart's http client kept no cache, so this line is the port's
+        // one added decision — pinned by the real-server test.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         if let etag {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }

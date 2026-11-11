@@ -44,11 +44,18 @@ public struct TomRootView: View {
             switch model.selection {
             case nil, .due: DueView(model: model)
             case .people: PeopleView(model: model)
-            case .feeds: FeedsView()
+            case .feeds: FeedsView(model: model)
             case .search: SearchView(model: model)
             }
         }
         .frame(minWidth: 720, minHeight: 560)
+        // Reported sentences float over whichever screen is showing, the way
+        // Dart's snack bars did — the shell hosts them because every screen
+        // publishes into the one queue (a feed sync from the feeds screen and
+        // an archive from People are the same kind of fact).
+        .overlay(alignment: .top) {
+            ReportBanners(model: model)
+        }
         // The shell hosts the person form — the one sheet ⌘N and any
         // on-screen add button share, because `presentPersonForm` sets the
         // flag the command and the sheet both agree on. The archive-confirm

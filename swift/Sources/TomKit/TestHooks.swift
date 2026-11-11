@@ -15,9 +15,33 @@ public enum TestHooks {
     }
 
     /// Origin (`http://127.0.0.1:PORT`) every feed URL's origin is swapped to
-    /// before a request, path and query intact.
+    /// before a request, path and query intact. The environment key wins when
+    /// a launcher knows a port already; otherwise the app's own
+    /// `TestFeedServer` answers through its port file — the app hosts its
+    /// canned server because the XCUITest runner is sandboxed without
+    /// `com.apple.security.network.server` and cannot bind a port at all
+    /// (the ledger's Task 14 ruling).
     public static var feedBase: String? {
-        ProcessInfo.processInfo.environment["TOM_TEST_FEED_BASE"]
+        if let base = ProcessInfo.processInfo.environment["TOM_TEST_FEED_BASE"] {
+            return base
+        }
+        guard let directory = dbDirectory,
+              let port = try? String(
+                contentsOfFile: directory + "/" + TestFeedServer.portFileName,
+                encoding: .utf8
+              ),
+              !port.isEmpty
+        else { return nil }
+        return "http://127.0.0.1:\(port)"
+    }
+
+    /// Canned answers for that server — `{"paths": {path: {"status"?,
+    /// "body"?, "etag"?}}}`, parsed by TomKit's `TestFeedServer`. A launch
+    /// that names a spec starts the server before the first frame; a spec
+    /// that cannot be honoured is logged and skipped at the call site, the
+    /// seed's NSLog-and-continue rule.
+    public static var feedSpec: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_FEED_SPEC"]
     }
 
     /// Small JSON describing people, meetings, and feeds to populate the
@@ -42,6 +66,8 @@ public enum TestHooks {
     }
 
     /// Whether this process was launched as a test at all.
-    public static var enabled: Bool { dbDirectory != nil || feedBase != nil }
+    public static var enabled: Bool {
+        dbDirectory != nil || feedBase != nil || feedSpec != nil
+    }
 }
 #endif

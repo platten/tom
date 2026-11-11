@@ -41,6 +41,32 @@ struct TomApp: App {
                     catch { NSLog("TOM could not apply its test seed: \(error)") }
                 }
                 #endif
+                #if DEBUG
+                // The fetch tests' canned server runs HERE, inside the app —
+                // the XCUITest runner is sandboxed without
+                // `com.apple.security.network.server` and cannot bind a port
+                // at all (its entitlements are Xcode-synthesized onto the
+                // outer runner app; a test target's sign settings reach only
+                // the `.xctest` bundle inside it), while TOM's debug profile
+                // has always carried the key and its release profile does
+                // not: the listener exists only in the configuration the
+                // tests build, and the shipping app cannot hear a port.
+                // `start` blocks until the port is ready and writes the port
+                // file before returning, so the fetcher's origin rewrite —
+                // and the schedule started below, whose own hook rule reads
+                // that same rewrite — answer from the first frame. A spec
+                // that cannot be honoured is logged and skipped: the failing
+                // UI test is the loud report (`TestSeed`'s rule carried
+                // over), and a spec named without a scratch database is the
+                // same launch mistake `seedJSON` refuses for.
+                if let spec = TestHooks.feedSpec, let db = TestHooks.dbDirectory {
+                    do {
+                        try TestFeedServer.start(specJSON: spec, directory: URL(fileURLWithPath: db))
+                    } catch {
+                        NSLog("TOM could not start its test feed server: \(error)")
+                    }
+                }
+                #endif
                 let model = AppModel(bridge: bridge, service: service)
                 #if DEBUG
                 // A launched test may name the rail section the shell opens

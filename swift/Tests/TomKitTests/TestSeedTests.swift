@@ -217,4 +217,36 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(done[0].sourceMeetingId, meeting.id)
         XCTAssertNotNil(done[0].doneAt)
     }
+
+    // Task 14 seeds the check interval directly, because the feeds flow tests
+    // cannot drive the interval picker blind AND hold a specific store state:
+    // `"minutes": 90` stores the number through the real
+    // `setFeedRefreshMinutes`, and `"never": true` stores the CHOSEN nil
+    // (written, not deleted — the core's own rule). Two keys because an
+    // absent interval and a stored nil are indistinguishable to a reader —
+    // "untouched" answers 60, "chose never" answers nil — and the oddball and
+    // the never launches need to tell those apart on screen (the ledger's
+    // Task 14 ruling).
+
+    /// `"minutes": 90` reaches the store as 90 — on an untouched database
+    /// `feedRefreshMinutes` answers the core's default 60, so 90 can only be
+    /// the seed's write, never the default.
+    func testSeededMinutesStoreTheChosenNumber() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        try TestSeed.apply(#"{"minutes":90}"#, to: service)
+        XCTAssertEqual(try service.feedRefreshMinutes(), 90)
+    }
+
+    /// `"never": true` writes the chosen nil — and nil is distinguishable
+    /// from untouched precisely because the write happened: untouched answers
+    /// 60, a chosen never answers nil.
+    func testSeededNeverStoresTheChosenNil() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        try TestSeed.apply(#"{"never":true}"#, to: service)
+        XCTAssertNil(try service.feedRefreshMinutes())
+    }
 }
