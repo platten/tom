@@ -8,14 +8,28 @@ import 'package:tom/src/rust/api.dart';
 import 'package:tom/src/rust/api/mirrors.dart';
 import 'package:tom/src/rust/frb_generated.dart';
 
-const _ics = '''
+String _two(int n) => n.toString().padLeft(2, '0');
+
+// UTC stamp like 20270601T140000Z.
+String _icsStamp(DateTime utc) =>
+    '${utc.year}${_two(utc.month)}${_two(utc.day)}'
+    'T${_two(utc.hour)}${_two(utc.minute)}00Z';
+
+// The ICS carries whatever start the caller computed — a pinned DTSTART
+// was this suite's one wall-clock landmine: with the event written at
+// 20261112T100000Z, `next_event_for_person` (which filters against
+// Utc::now()) answered honestly once the real clock passed it, and the
+// round trip that had been green since writing turned deterministically
+// red at 10:00 UTC on the very date it hardcoded. Three days out is what
+// every other feed fixture in this suite already does.
+String _icsAt(DateTime start) => '''
 BEGIN:VCALENDAR
 VERSION:2.0
 PRODID:-//tom//smoke//EN
 BEGIN:VEVENT
 UID:evt-1@tom.test
-DTSTART:20261112T100000Z
-DTEND:20261112T103000Z
+DTSTART:${_icsStamp(start)}
+DTEND:${_icsStamp(start.add(const Duration(minutes: 30)))}
 SUMMARY:1:1 Alice
 ATTENDEE;CN=Alice:mailto:alice@example.com
 END:VEVENT
@@ -148,11 +162,19 @@ void main() {
           notes: '',
         ),
       );
+      // One clock read feeds the fixture and the expectation alike — the
+      // same discipline that retired the double-read restore tests on the
+      // Rust side. Truncated to the minute because _icsStamp drops finer
+      // than minutes; three days out, so it stays inside the upcoming
+      // window whenever this suite runs.
+      final now = DateTime.now().toUtc();
+      final start = DateTime.utc(now.year, now.month, now.day, now.hour, now.minute)
+          .add(const Duration(days: 3));
       final outcome = tom.syncFeed(
         label: 'Work',
         kind: FeedSourceKind.url,
         source: 'https://caldav.example/alice.ics',
-        icsText: _ics,
+        icsText: _icsAt(start),
       );
       expect(outcome.feedId, greaterThan(0));
       expect(outcome.report.inserted, 1);
@@ -161,7 +183,7 @@ void main() {
 
       final next = tom.nextEventForPerson(personId: alice.id);
       expect(next?.uid, 'evt-1@tom.test');
-      expect(next?.startAt, DateTime.utc(2026, 11, 12, 10, 0));
+      expect(next?.startAt, start);
     });
 
     test('core errors surface as Dart exceptions', () {
