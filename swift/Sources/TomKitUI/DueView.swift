@@ -157,9 +157,24 @@ public struct DueView: View {
         }
     }
 
-    /// One person owed a 1:1. Identifier and focus live on the same element:
-    /// the flow tests find the row by identifier and press it by typing at
-    /// the focused element, and both names must hit the row's node.
+    /// One person owed a 1:1, drilled into through every channel a user has
+    /// — Return at the focused stop, a mouse tap, and VoiceOver activation —
+    /// because the release build shipped only Return and a real click found
+    /// nothing. The two halves live on deliberately different nodes, which is
+    /// the only shape in which they cannot collide: an identified button
+    /// element folds every text inside or beneath it into one merged label
+    /// (witnessed twice over — Button-over-the-row vended its activation and
+    /// hid all four of the rows' readable sentences, and the row's own
+    /// container typed and identified the same way folded them identically),
+    /// while the flow tests and `pressFocused` both need the identifier and
+    /// the keyboard focus on one node. So the visible row is plain — no
+    /// accessibility modifiers at all, every name/subtitle/severity text
+    /// stays individually exposed, its gesture stays the pointer channel
+    /// SearchView's hit row has always been — and the drill-in's button is a
+    /// colorless one *behind* the row, holding the identifier, the focus
+    /// stop, Return, and the activation a screen-reader double-tap reaches.
+    /// Undo's card is the same node shape (Button + identifier + focus) the
+    /// suite has pressed through for hundreds of runs.
     @ViewBuilder
     private func row(_ entry: DueEntry) -> some View {
         HStack(alignment: .center, spacing: 12) {
@@ -176,12 +191,23 @@ public struct DueView: View {
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
-        .accessibilityIdentifier(TomIdentifiers.due(personId: entry.personId))
-        .focusable()
-        .focused($focusedStop, equals: .row(entry.personId))
-        .onKeyPress(.return) {
+        .onTapGesture {
             model.showPerson(id: entry.personId)
-            return .handled
+        }
+        .background {
+            Button {
+                model.showPerson(id: entry.personId)
+            } label: {
+                Color.clear
+            }
+            .buttonStyle(.plain)
+            .focusable()
+            .focused($focusedStop, equals: .row(entry.personId))
+            .onKeyPress(.return) {
+                model.showPerson(id: entry.personId)
+                return .handled
+            }
+            .accessibilityIdentifier(TomIdentifiers.due(personId: entry.personId))
         }
     }
 

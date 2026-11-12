@@ -332,4 +332,32 @@ final class PersonFlowTests: XCTestCase {
         )
     }
 
+    /// The people list's own row owes the same activation as the queue's —
+    /// typed as a button vending its drill-in, where the shipped row was
+    /// plain text carrying only a Return handler and the user's mouse found
+    /// nothing. `DueListTests.testTheQueueRowVendsAPressableActivation`
+    /// carries the contract and the forensics of why a synthesized pointer
+    /// proves nothing here; standing on the list via `goToPeople`, Alice's
+    /// row (`person-1`, first in a fresh scratch database) must answer the
+    /// button query.
+    func testThePeopleListRowVendsAPressableActivation() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "person-press"),
+            seed: try seed([
+                "people": [
+                    ["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 20],
+                    ["name": "Bob", "cadence": "monthly", "anchorDaysAgo": 5],
+                ],
+            ])
+        )
+        defer { app.terminate() }
+        try goToPeople(app)
+
+        try TomAppSession.wait(app, identifier: "person-1")
+        XCTAssertTrue(
+            app.buttons["person-1"].waitForExistence(timeout: 10),
+            "the people row vend no activation — no way in for a pointer or a VoiceOver user"
+        )
+    }
+
 }

@@ -38,8 +38,9 @@ import TomKit
 ///
 /// One layout rule the Task 10 hierarchy dump forced: an ancestor's
 /// `.accessibilityIdentifier` overrides an inner button's own identifier, so
-/// each row is an id'd *body* with its button as a sibling — otherwise
-/// `archive-person` and `restore-*` would answer only as the row's id.
+/// each row's id'd drill-in button and its archive/restore button are
+/// *siblings* — otherwise `archive-person` and `restore-*` would answer only
+/// as the row's id.
 @MainActor
 public struct PeopleView: View {
     private let model: AppModel
@@ -263,12 +264,18 @@ public struct PeopleView: View {
     }
     #endif
 
-    /// One active person. The row opens her (live's tap; here it calls
-    /// `showPerson`, the same move the queue's rows make) and carries her
-    /// archive button. The button is a *sibling* of the id'd body, not its
-    /// child — an ancestor's identifier would otherwise swallow
+    /// One active person. Her row opens her through every channel a user has
+    /// — mouse, Return and VoiceOver activation all call `showPerson`, the
+    /// same move the queue's rows make — on the queue's two-node shape: the
+    /// visible row stays plain (no accessibility modifiers, so her name and
+    /// cadence line stay individually readable — an identified button element
+    /// folds every text inside or beneath it into one merged label, witnessed
+    /// across Button-over-the-row and identified-container shapes alike) and
+    /// a colorless Button *behind* it carries the identifier, the focus stop,
+    /// Return and the activation. Her archive button is a *sibling* of the
+    /// row, not its child — an ancestor's identifier would otherwise swallow
     /// `archive-person` (the Task 10 dump) — but the walk still reaches the
-    /// body first and her button one hop after it.
+    /// row first and her button one hop after it.
     @ViewBuilder
     private func personRow(_ person: Person) -> some View {
         HStack(spacing: 12) {
@@ -283,12 +290,23 @@ public struct PeopleView: View {
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
-            .accessibilityIdentifier(TomIdentifiers.person(personId: person.id))
-            .focusable()
-            .focused($focused, equals: .person(person.id))
-            .onKeyPress(.return) {
+            .onTapGesture {
                 model.showPerson(id: person.id)
-                return .handled
+            }
+            .background {
+                Button {
+                    model.showPerson(id: person.id)
+                } label: {
+                    Color.clear
+                }
+                .buttonStyle(.plain)
+                .focusable()
+                .focused($focused, equals: .person(person.id))
+                .onKeyPress(.return) {
+                    model.showPerson(id: person.id)
+                    return .handled
+                }
+                .accessibilityIdentifier(TomIdentifiers.person(personId: person.id))
             }
             Button {
                 archiveTarget = ArchiveTarget(person)
@@ -342,8 +360,10 @@ public struct PeopleView: View {
 
     /// One archived person: the grey name Dart drew, its cadence line without
     /// an email segment (his rows never carried one), and the Restore button
-    /// that is the section's whole purpose. The same body/sibling split as an
-    /// active row, so `restore-*` answers as itself and not as the row's id.
+    /// that is the section's whole purpose. The row is the active row's
+    /// two-node shape — plain readable visuals over a colorless drill-in
+    /// button — and the same sibling split applies, so `restore-*` answers as
+    /// itself and not as the row's id.
     @ViewBuilder
     private func archivedRow(_ person: Person) -> some View {
         HStack(spacing: 12) {
@@ -360,12 +380,23 @@ public struct PeopleView: View {
                 Spacer(minLength: 0)
             }
             .contentShape(Rectangle())
-            .accessibilityIdentifier(TomIdentifiers.archived(personId: person.id))
-            .focusable()
-            .focused($focused, equals: .archived(person.id))
-            .onKeyPress(.return) {
+            .onTapGesture {
                 model.showPerson(id: person.id)
-                return .handled
+            }
+            .background {
+                Button {
+                    model.showPerson(id: person.id)
+                } label: {
+                    Color.clear
+                }
+                .buttonStyle(.plain)
+                .focusable()
+                .focused($focused, equals: .archived(person.id))
+                .onKeyPress(.return) {
+                    model.showPerson(id: person.id)
+                    return .handled
+                }
+                .accessibilityIdentifier(TomIdentifiers.archived(personId: person.id))
             }
             Button("Restore") {
                 do {

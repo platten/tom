@@ -182,4 +182,33 @@ final class DueListTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "people")
         XCTAssertFalse(TomAppSession.element(app, identifier: "due").exists)
     }
+
+    /// The queue row answers *activation*: it must be typed as a button
+    /// vending its drill-in as the default action, the way Flutter's ListTile
+    /// vended it and the way a VoiceOver user (or any accessibility client)
+    /// opens a row. The release build shipped rows as plain text carrying only
+    /// a Return handler, so a mouse click and an activation alike found
+    /// nothing — the user's click proved it, and the search rows, which kept
+    /// their tap, were the only way in. What automation can pin here is the
+    /// vending: a synthesized pointer proves nothing on this machine — a
+    /// press ends at "Synthesize event" and no synthesized mouse has ever
+    /// landed on this window's contents (`TomAppSession`'s forensics) — so
+    /// the row must answer the button query, which the shipped StaticText row
+    /// could not. The mouse half of the row's shape (`onTapGesture`) is
+    /// machine-untestable and stands proven by the user's own click, on the
+    /// search hit row's demonstrated pattern.
+    func testTheQueueRowVendsAPressableActivation() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "due-press"),
+            seed: try seed(["people": [["name": "Alice", "email": "alice@example.com",
+                                        "cadence": "weekly", "anchorDaysAgo": 20]]])
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.wait(app, identifier: "due-1")
+        XCTAssertTrue(
+            app.buttons["due-1"].waitForExistence(timeout: 10),
+            "the queue row vend no activation — no way in for a pointer or a VoiceOver user"
+        )
+    }
 }
