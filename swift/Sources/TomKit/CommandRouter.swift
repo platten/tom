@@ -1,12 +1,12 @@
 import Foundation
 import Observation
 
-// A port of `TomCommandScope` from `app/lib/commands.dart`. What carried over is
-// the part that is not Flutter: a command declared once, with every key-and-menu
+// A port of `TomCommandScope` from the old command catalog. What carried over is
+// the part that is not UI-specific: a command declared once, with every key-and-menu
 // reading taking it from the same declaration ("writing them out twice is how a
 // menu ends up lying about the keys it answers"), a claim stack where the last
 // claim answers, idempotent release, and `invoke` that ignores availability.
-// What did not carry over is the Dart plumbing: `PlatformMenuBar` and
+// What did not carry over is the old app's plumbing: `PlatformMenuBar` and
 // `CallbackShortcuts` have no equivalent here because Step 4's `.commands`
 // modifier reads this declaration directly, and the whole `_invokeTextIntent`
 // bridge disappears — a native app's text editing reaches real responders
@@ -99,7 +99,7 @@ public typealias TomHandler = @MainActor @Sendable () async -> Void
 /// buttons. This is what that description is built from, and the place a view
 /// says *this one is mine* — see `claim`.
 ///
-/// The router lives as long as the application (the Dart scope's "never
+/// The router lives as long as the application (the old scope's "never
 /// disposed" rule): disposing one would leave every menu item dead.
 @Observable
 @MainActor

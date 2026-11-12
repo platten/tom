@@ -3,8 +3,8 @@ import PackageDescription
 
 // TOM's logic, separated from its views. Everything the macOS app knows about
 // people, meetings, items, feeds and backups lives in TomKit, so it can be
-// tested without launching a window — the same reason `app/lib/feed_refresh.dart`
-// and `commands.dart` had their own tests apart from the widget tree. TomKitUI
+// tested without launching a window — the same reason the old refresher
+// and the old command catalog had their own tests apart from the widget tree. TomKitUI
 // is the SwiftUI layer on top: the shell and the screens, whose visible
 // contract is what they show (XCUITest) — but whose flow functions the runner
 // can never reach (a sandboxed test process has no hands inside TOM's

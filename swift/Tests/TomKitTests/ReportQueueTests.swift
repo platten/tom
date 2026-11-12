@@ -3,9 +3,9 @@ import XCTest
 @testable import TomKit
 
 // The stack of sentences the banners draw (Task 8), and the kind each one
-// carries (Task 15). Dart had two snackbars — `_report` said ordinary things
+// carries (Task 15). The old app had two snackbars — `_report` said ordinary things
 // in grey and `showProblem`/`showError` said failures in red
-// (`common.dart:44–52`) — and that difference is invisible to accessibility
+// (the old shared helpers) — and that difference is invisible to accessibility
 // and therefore invisible to the UI tests. The kind is pinned here, in the
 // queue the view reads, while the flow tests pin the words.
 
@@ -44,7 +44,7 @@ final class ReportQueueTests: XCTestCase {
     /// The stack keeps its newest four, not everything it ever saw. Here
     /// dismissal belongs to the user (Task 15's ruling), so without a bound
     /// a long session buries the very content the reports were reporting on
-    /// under a wall of stale confirmations — Dart's messenger expired old
+    /// under a wall of stale confirmations — the old app's messenger expired old
     /// snackbars by itself, so its wall never grew, and this is the same
     /// bound taken without a clock: the oldest fall off when the newest
     /// arrives, order underneath stays the publish order the design's ruling

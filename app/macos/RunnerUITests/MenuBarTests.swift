@@ -1,7 +1,7 @@
 import XCTest
 
 // Task 7: the menu bar built from the one command declaration — the port of
-// `app/lib/commands.dart`'s pair (labels, order, tooltips, keys declared once
+// the old command catalog's pair (labels, order, tooltips, keys declared once
 // and read by every surface). Titles are literals written at each call site,
 // the `TomAppSession` discipline: menu titles are part of the UI's contract
 // with its tests, and importing them from product code would hide a rename
@@ -17,7 +17,7 @@ import XCTest
 // against this order and passed), and enabled state: SwiftUI's `.disabled`
 // reaches `isEnabled` even while every menu is closed (the GREEN run read the
 // fresh-database undo greyed without opening anything). Two of TOM's titles
-// are equal in no menu (the Dart file's note holds here too — firstMatch on a
+// are equal in no menu (the old catalog's note holds here too — firstMatch on a
 // shared title would be ambiguous, and no TomCommand shares one).
 //
 // The key equivalents cannot be asserted here, and this is measured, not
@@ -41,7 +41,7 @@ import XCTest
 final class MenuBarTests: XCTestCase {
     /// TOM's seven items in menu-bar order: File makes a record and pairs the
     /// two halves of the backup with their undo, View says where you are
-    /// looking and how it got there. Spelled out from `commands.dart`, not
+    /// looking and how it got there. Spelled out from the old command catalog, not
     /// imported from the Swift enum — call-site literals, see the file header.
     private static let tomTitles = [
         "New Person…", "Export Backup…", "Restore from Backup…", "Undo Last Restore",

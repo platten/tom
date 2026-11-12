@@ -11,9 +11,9 @@ struct MeetingEditTarget: Identifiable {
     let personName: String
 }
 
-/// The meeting editor — `meeting_edit_screen.dart` ported as a sheet over the
+/// The meeting editor — the old meeting editor ported as a sheet over the
 /// detail (Ruling I): titled "1:1 with {name}", a delete in the title row
-/// asking through its own confirm, and the four fields Dart labelled verbatim
+/// asking through its own confirm, and the four fields the old app labelled verbatim
 /// — Summary, Duration (minutes), Channel (optional) with its hint, and the
 /// Markdown notes under their "What did you talk about?" header. The date
 /// picker replaces live's pick-date/pick-time buttons with a `DatePicker`
@@ -283,7 +283,7 @@ struct MeetingEditView: View {
     }
 }
 
-/// The delete confirm — the dialog `meeting_edit_screen.dart`'s `_delete`
+/// The delete confirm — the dialog the old meeting editor's `_delete`
 /// asked through, its curly-quoted promise carried verbatim: the meeting
 /// goes, its spawned items stay on the person's list. Same walk protocol as
 /// every sheet here, parked on Cancel; the success-only hook closes the

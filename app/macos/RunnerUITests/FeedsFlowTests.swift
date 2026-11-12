@@ -1,7 +1,7 @@
 import Foundation
 import XCTest
 
-// Port of the Dart `feeds_flow_test.dart` beats — paste a feed through to the
+// Port of the old feeds-flow suite's beats — paste a feed through to the
 // person its event books, choose the check interval and watch it stick — plus
 // `feed_fetch_test`'s two single-feed lines (fetch, then a conditional
 // re-fetch; and a failed fetch that reports the status, records the attempt,
@@ -19,12 +19,12 @@ import XCTest
 // source a `https://` URL while the request arrives at the listener with its
 // path verbatim, and a conditional path answers 304 exactly when the recorded
 // If-None-Match equals the ETag it offered, the server's own logic rather
-// than a scripted flag. Dart read its `sentTokens` from a mock client inside
+// than a scripted flag. The old app read its `sentTokens` from a mock client inside
 // the test process; this port reads the same tokens from the other end of the
 // socket — the server's seen file in the scratch directory, one JSON line per
 // request (the runner's sandbox reads any path read-only).
 //
-// Dart's assertions against stored rows land UI-side: the stored ETag as the
+// The old app's assertions against stored rows land UI-side: the stored ETag as the
 // SECOND request's recorded If-None-Match (a client that stored nothing asks
 // unconditionally), and the check stamp as the row's "checked" subtitle
 // segment. The seed's `"never"` key takes every fetch launch off the
@@ -162,7 +162,7 @@ final class FeedsFlowTests: XCTestCase {
         try TomAppSession.pickPopup(app, title: title)
     }
 
-    /// Dart's whole flow: type the label, source, and pasted ICS, sync, and
+    /// The old app's whole flow: type the label, source, and pasted ICS, sync, and
     /// watch the feed row, the event row, and the person's "Next up" line all
     /// agree — then re-paste the SAME uid under a new summary and the one
     /// event updates instead of doubling. No feed server: nothing fetches,
@@ -182,7 +182,7 @@ final class FeedsFlowTests: XCTestCase {
         defer { app.terminate() }
         try TomAppSession.wait(app, identifier: "feeds")
 
-        // The label holds real focus from the launch grant — Dart's ⌘⇧F
+        // The label holds real focus from the launch grant — the old app's ⌘⇧F
         // landing on it, ported as the screen's appear grant.
         try TomAppSession.enter(app, "Work", identifier: "feed-label")
         // Source and ICS ride the sheet-proven multi-field shape: fire the
@@ -202,7 +202,7 @@ final class FeedsFlowTests: XCTestCase {
         try TomAppSession.focus(app, identifier: "sync", maxHops: 24)
         try TomAppSession.activate(app)
 
-        // The row shows Dart's subtitle, and the snackbar sentence is on the
+        // The row shows the old app's subtitle, and the snackbar sentence is on the
         // banner stack.
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "URL · https://x/work.ics")
@@ -212,7 +212,7 @@ final class FeedsFlowTests: XCTestCase {
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Work: 1 inserted, 0 updated")
                 .waitForExistence(timeout: 10),
-            "the sync never said Dart's sentence"
+            "the sync never said the old app's sentence"
         )
         // The event sits on "Next 14 days" under its summary.
         XCTAssertTrue(
@@ -221,7 +221,7 @@ final class FeedsFlowTests: XCTestCase {
         )
 
         // Re-paste the same UID with the moved summary — the success path
-        // cleared the ICS field, exactly like Dart's `_ics.clear()`.
+        // cleared the ICS field, exactly like the old app's `_ics.clear()`.
         try TomAppSession.focus(app, identifier: "feed-ics", maxHops: 24)
         try TomAppSession.activate(app)
         try TomAppSession.enter(
@@ -241,7 +241,7 @@ final class FeedsFlowTests: XCTestCase {
             TomAppSession.textElement(app, "1:1 Alice — moved").waitForExistence(timeout: 10),
             "the event never took the moved summary"
         )
-        // Dart's `upcoming.single`: the old title is gone, not shadowed —
+        // The old app's `upcoming.single`: the old title is gone, not shadowed —
         // the event row's title element carries exactly its words.
         XCTAssertFalse(
             TomAppSession.textElement(app, "1:1 Alice").exists,
@@ -261,7 +261,7 @@ final class FeedsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's interval test, reshaped for a UI process that cannot read the
+    /// The old app's interval test, reshaped for a UI process that cannot read the
     /// store: the untouched choice shows on the picker; a choice made shows
     /// immediately (a dropdown that snapped back would be lying), and shows
     /// again after a RELAUNCH on the same database (the store); and "Never"
@@ -287,13 +287,13 @@ final class FeedsFlowTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "feeds")
         try waitInterval(app, containing: "Every 6 hours")
 
-        // "Never" is a written choice — and the control shows it, Dart's
+        // "Never" is a written choice — and the control shows it, the old app's
         // snapped-back-dropdown guard.
         try chooseInterval(app, "Never")
         try waitInterval(app, containing: "Never")
     }
 
-    /// Dart's oddball: a stored 90 — not one of the list's own rows — shows
+    /// The old app's oddball: a stored 90 — not one of the list's own rows — shows
     /// AS ITSELF on the control while the ordinary rows (the hour, "never")
     /// stay in the list beside it, and choosing the oddball itself changes
     /// nothing (the store still answers 90 after a relaunch).
@@ -326,10 +326,10 @@ final class FeedsFlowTests: XCTestCase {
         try waitInterval(app, containing: "Every 90 minutes")
     }
 
-    /// Dart's fetch pair: the refresh button fetches, the store takes the
+    /// The old app's fetch pair: the refresh button fetches, the store takes the
     /// body and the ETag, and the SECOND request carries the stored token as
     /// If-None-Match and comes back "up to date" — the token equality itself
-    /// read from the server's own record, the port of Dart's `sentTokens`.
+    /// read from the server's own record, the port of the old app's `sentTokens`.
     func testFetchThenConditionalRefetch() throws {
         let directory = TomAppSession.scratch(prefix: "feeds-fetch")
         let app = TomAppSession.launch(
@@ -357,7 +357,7 @@ final class FeedsFlowTests: XCTestCase {
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Work: 0 inserted, 1 updated")
                 .waitForExistence(timeout: 10),
-            "the fetch never reported Dart's counts"
+            "the fetch never reported the old app's counts"
         )
         XCTAssertTrue(
             TomAppSession.textElement(app, "1:1 Alice").waitForExistence(timeout: 10),
@@ -383,7 +383,7 @@ final class FeedsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's failure port: a 500 reports TomKit's sentence (the ORIGINAL
+    /// The old app's failure port: a 500 reports TomKit's sentence (the ORIGINAL
     /// stored URL, `FeedFetchError`'s words, reaching a banner), records the
     /// attempt anyway (the row's subtitle grows its "checked" segment), keeps
     /// the stored events, and stores NO ETag — proven by the next request

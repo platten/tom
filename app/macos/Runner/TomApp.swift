@@ -13,7 +13,7 @@ import TomKitUI
 /// environment seams redirect when an XCUITest launches the app — and hands
 /// it to the one lifetime object (`AppModel`, Task 6) that owns the service,
 /// the router, the feed schedule and the report stack. The shell holds it and
-/// starts the schedule after everything else, which is `main.dart`'s rule
+/// starts the schedule after everything else, which is the old shell's rule
 /// ("start() is called only from main") kept as the thing that keeps launched
 /// behavior out of every view test: hooks make both the database redirect and
 /// the schedule skip debug-only, so this call site carries no `#if`.
@@ -103,7 +103,7 @@ struct TomApp: App {
                 // rest were placeholders until the tasks that own the work
                 // replaced them, each replacing only its own body — and every
                 // one is wired now, the feed pass last: the floor answers ⌘R
-                // with the home screen's own handler, which is what Dart's
+                // with the home screen's own handler, which is what the old app's
                 // floor answered when no screen claimed the command. The claim
                 // is never released — an application has one for its whole
                 // life, and the router keeps it alive.
@@ -116,7 +116,7 @@ struct TomApp: App {
                     .calendarFeeds: { model.selection = .feeds },
                     .refreshFeeds: { await model.refreshFeedsFromHome() },
                 ])
-                // Started last, as `main.dart` started it only after `runApp`.
+                // Started last, as the old shell started it only after `runApp`.
                 model.startSchedule()
                 return model
             } catch {
@@ -194,11 +194,11 @@ struct TomApp: App {
 
 /// The menu bar read from the one command declaration: every item takes its
 /// title, help text and key from `TomCommand` — "writing them out twice is
-/// how a menu ends up lying about the keys it answers" (`commands.dart`),
+/// how a menu ends up lying about the keys it answers" (the old command catalog),
 /// and here there is no second writing at all: the buttons read the enum, so
 /// a changed label or chord is a changed menu with nothing to keep in step.
 ///
-/// The groups mirror `commands.dart`'s separators: File makes a record, then
+/// The groups mirror the old command catalog's separators: File makes a record, then
 /// the two halves of the backup pair, then their undo; View says where you
 /// are looking, then how it got there. Undo is the only item the app knows
 /// it cannot honour without trying — greyed exactly while an undo copy

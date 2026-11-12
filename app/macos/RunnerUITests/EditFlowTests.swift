@@ -1,16 +1,16 @@
 import XCTest
 
-// Port of the Dart `edit_flow_test.dart` beats — the person detail's
+// Port of the old edit-flow suite's beats — the person detail's
 // mutations: rename the open item, reopen the done one, edit the seeded
 // meeting's summary, and delete that meeting while the items it spawned
-// survive. Dart built its fixture through widget callbacks in setup; this
+// survive. The old app built its fixture through widget callbacks in setup; this
 // port launches into the same state through `TestSeed` (the meeting seed's
 // fields and its items' done-states are that extension), so every assertion
-// below reads the app exactly as Dart's did, through `TomAppSession`'s
+// below reads the app exactly as the old app's did, through `TomAppSession`'s
 // typed-key channels.
 //
-// The drill-in is Dart's own route: firing the focused due row now lands on
-// the person *detail* (Ruling A — Dart pushed PersonScreen from the same
+// The drill-in is the old app's own route: firing the focused due row now lands on
+// the person *detail* (Ruling A — the old app pushed PersonScreen from the same
 // row), and `edit-person` exists only there. The walk to any row control is
 // by predicate with a generous hop budget — `edit-item-2` sits eight stops
 // deep behind back/record/edit/archive — and the ported beats themselves are
@@ -29,8 +29,8 @@ final class EditFlowTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// The whole Dart flow: rename → reopen → meeting edit → meeting delete,
-    /// with Dart's "its items stay" asserted at both crossings.
+    /// The whole ported flow: rename → reopen → meeting edit → meeting delete,
+    /// with the old app's "its items stay" asserted at both crossings.
     func testRenameReopenMeetingEditAndMeetingDelete() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "edit-flow"),
@@ -61,7 +61,7 @@ final class EditFlowTests: XCTestCase {
             "the meeting row never carried its duration and channel"
         )
 
-        // Dart's setup state: both items visible, the done one sitting
+        // The old app's setup state: both items visible, the done one sitting
         // completed, so the done list's empty line is *not* on screen.
         XCTAssertTrue(
             TomAppSession.textElement(app, "Review deck").waitForExistence(timeout: 10),
@@ -108,7 +108,7 @@ final class EditFlowTests: XCTestCase {
 
         // The meeting editor: open through its row, replace the summary,
         // save — the exact new title replaces the exact old one, and
-        // Dart's items are untouched by a meeting edit.
+        // The old app's items are untouched by a meeting edit.
         try TomAppSession.focus(app, identifier: "meeting-1", maxHops: 24)
         try TomAppSession.activate(app)
         XCTAssertTrue(

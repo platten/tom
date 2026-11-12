@@ -1,20 +1,20 @@
 import Foundation
 import XCTest
 
-// Port of Dart's `export_test.dart` save/cancel beats — the native answer to
-// `export_backup.dart`'s prose. Dart drove its beats through a
+// Port of the old export suite's save/cancel beats — the native answer to
+// the old export dialog's prose. The old app drove its beats through a
 // `MissingPluginException` fallback (a widget test has no save panel, so the
 // fake written there lands in a temp directory); the native shell always has
 // the real `NSSavePanel`, so these tests drive the real panel, exactly as the
 // plan's shared preamble demands: ⌘⇧G to a scratch path, Return to accept.
-// The Dart fallback beat is not ported (ruling: the panel always exists
+// The old-suite fallback beat is not ported (ruling: the panel always exists
 // natively; cancel says "Export cancelled" and writes nothing).
 //
 // The success sentence names the file the user chose (`Exported to <path>`),
-// and the file is checked where Dart checked it — parsed, its array lengths
+// and the file is checked where the old app checked it — parsed, its array lengths
 // against what `currentCounts` would say for the seeded database: one person,
 // one meeting, one open item, no feeds, no events (ruling: the document
-// carries no counts field; the lengths are the counts). The seed is Dart's:
+// carries no counts field; the lengths are the counts). The seed is the old app's:
 // Alice weekly, one Sync meeting, one open "ship it" item.
 //
 // The keyboard beats ride proven channels only: menu leaf press for the
@@ -36,7 +36,7 @@ final class ExportFlowTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// The database Dart's export test seeded: one person, one meeting with
+    /// The database the old app's export test seeded: one person, one meeting with
     /// one open item, and the "never" interval so no feed pass stirs while
     /// the panel is being driven.
     private func exportSeed() throws -> String {
@@ -63,7 +63,7 @@ final class ExportFlowTests: XCTestCase {
         ).firstMatch
     }
 
-    /// Dart's save beat: the suggested name is the plan's (a local stamp in
+    /// The old app's save beat: the suggested name is the plan's (a local stamp in
     /// `tom-backup-…json`), the path the user chooses wins over it, the file
     /// parses to the whole database, and the banner names the chosen path.
     func testExportWritesChosenFileAndNamesThePath() throws {
@@ -146,7 +146,7 @@ final class ExportFlowTests: XCTestCase {
         XCTAssertEqual((doc["calendar_feeds"] as? [Any])?.count ?? -1, 0)
         XCTAssertEqual((doc["calendar_events"] as? [Any])?.count ?? -1, 0)
 
-        // And the sentence Dart showed on a snackbar is the banner here —
+        // And the sentence the old app showed on a snackbar is the banner here —
         // naming the path the user chose, not the suggested name.
         let banner = app.descendants(matching: .any).matching(
             NSPredicate(format: "value CONTAINS %@ AND value CONTAINS %@", "Exported to", "chosen-by-user.json")
@@ -157,7 +157,7 @@ final class ExportFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's cancel beat: the banner says "Export cancelled" in its exact
+    /// The old app's cancel beat: the banner says "Export cancelled" in its exact
     /// words, the panel goes away, and nothing was written anywhere the seed
     /// could have aimed.
     func testExportCancelSaysCancelledAndWritesNothing() throws {
@@ -184,7 +184,7 @@ final class ExportFlowTests: XCTestCase {
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Export cancelled")
                 .waitForExistence(timeout: 10),
-            "the cancel never said Dart's sentence"
+            "the cancel never said the old app's sentence"
         )
         // The panel has left when nothing holds keyboard focus again: the
         // due screen underneath owns no text field at all.

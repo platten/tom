@@ -12,7 +12,7 @@ import XCTest
 // launch wiring is what the XCUITest ports then ride on.
 //
 // Relative day counts (`anchorDaysAgo`, `occurredDaysAgo`) rather than fixed
-// dates are the shape on purpose: a ported Dart test computed its anchors from
+// dates are the shape on purpose: a ported old-suite test computed its anchors from
 // `DateTime.now().subtract(...)` at run time, and a seed format that keeps
 // that property stays deterministic on every future run date.
 
@@ -182,7 +182,7 @@ final class TestSeedTests: XCTestCase {
     /// sees is the core's own completion transition, not a forged row. Item
     /// matching is by text, first-unmatched (the ledger's Task 11 ruling —
     /// seeds use distinct texts). This seed shape is what lets the
-    /// edit_flow port launch into the meeting Dart's test created in setup
+    /// edit_flow port launch into the meeting the old app's test created in setup
     /// instead of driving a record flow it has not built yet.
     func testSeededMeetingCarriesItsFieldsAndItsItemsInTheirStates() throws {
         try skipUnlessBridgeBuilt()

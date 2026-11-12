@@ -5,7 +5,7 @@ import XCTest
 /// The grammar the core's FTS snippets carry (each `snippet` field wraps its
 /// hit words in `<mark>…</mark>`, Domain.swift's comment): the search screen
 /// shows the hit words with the markers GONE from the words and the hit bolded
-/// — Dart's `_snippet` did the same split. These tests pin the split itself;
+/// — the old app's `_snippet` did the same split. These tests pin the split itself;
 /// the view that renders it is Task 13's SearchView.
 final class SnippetTests: XCTestCase {
     func testPlainTextIsOnePlainSegment() {

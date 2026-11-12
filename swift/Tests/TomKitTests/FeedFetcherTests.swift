@@ -5,7 +5,7 @@ import XCTest
 
 /// Answers `data(for:)` from canned fields and remembers the last request, so
 /// the header the fetcher *sent* is as assertable as the outcome it *returned*
-/// — the `MockClient` role from `feed_fetch_test.dart`.
+/// — the `MockClient` role from the old fetch suite.
 actor StubHTTPClient: FeedHTTPClient {
     private var statusCode = 200
     private var headers: [String: String] = [:]
@@ -50,7 +50,7 @@ actor StubHTTPClient: FeedHTTPClient {
     }
 }
 
-/// The port of `feed_fetch_test.dart`'s URL-side cases. No dylib involved: the
+/// The port of the old fetch suite's URL-side cases. No dylib involved: the
 /// fetcher talks to the stub, never to Rust.
 final class FeedFetcherTests: XCTestCase {
     private static let feedURL = "https://cal.example/a.ics"
@@ -93,7 +93,7 @@ final class FeedFetcherTests: XCTestCase {
         XCTAssertEqual(result, .notModified)
     }
 
-    func testFailureSentenceIsTheDartOneVerbatim() async throws {
+    func testFailureSentenceIsThePortedOneVerbatim() async throws {
         let stub = StubHTTPClient()
         await stub.respond(status: 500)
         let fetcher = FeedFetcher(client: stub)
@@ -167,7 +167,7 @@ final class FeedFetcherTests: XCTestCase {
     /// against a real server, because the bug it pins lives in what the real
     /// `URLSession.shared` does with a response it stored: when the conditional
     /// GET comes back 304, the shared response cache synthesizes a 200 from the
-    /// body it kept, and no stub can show that — Dart's http client kept no
+    /// body it kept, and no stub can show that — the old app's http client kept no
     /// cache, so the port had to say this out loud. The production change it
     /// names: dropping the request's cache policy (or handing the default a
     /// caching client again) turns "up to date" back into a pointless re-sync.

@@ -2,7 +2,7 @@ import Foundation
 
 #if DEBUG
 // The launch seed behind `TestHooks.seedJSON`: small JSON that populates a
-// scratch database before a UI test sees its first frame, so ports of Dart
+// scratch database before a UI test sees its first frame, so ports of the old app
 // tests that seeded through widget callbacks can launch straight into the
 // state those callbacks produced.
 //
@@ -15,7 +15,7 @@ import Foundation
 //
 // The format is deliberately small and relative: day counts, not fixed dates,
 // so a port stays deterministic on every future run date exactly like the
-// Dart tests' `today.subtract(Duration(days: n))`. `TomApp` applies the seed
+// The old suite's `today.subtract(Duration(days: n))`. `TomApp` applies the seed
 // with NSLog-and-continue — a malformed seed is a loud launch log line and a
 // visibly failing UI test, never a crash of the app under test.
 public enum TestSeed {

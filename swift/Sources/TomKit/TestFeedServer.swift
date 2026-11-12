@@ -9,7 +9,7 @@ import Network
 // (its entitlements are synthesized by Xcode onto the outer runner app, and a
 // test target's own code-sign settings reach only the `.xctest` bundle
 // inside), so `bind` in a test process fails with `Operation not permitted`.
-// TOM's debug profile has carried the key since the Flutter template and its
+// TOM's debug profile has carried the key since the project template and its
 // release profile does not carry it, so this listener can only ever answer a
 // DEBUG launch that names a spec: the shipping app cannot hear a port.
 //
@@ -21,7 +21,7 @@ import Network
 // JSON line to the seen file inside the scratch database directory, which the
 // runner can read (its sandbox carries an absolute-path read-only exception
 // for the whole filesystem): the test still reads its tokens from the other
-// end of the socket, parsed off the wire bytes, as Dart read them from a mock
+// end of the socket, parsed off the wire bytes, as the old app read them from a mock
 // client inside its own process.
 
 /// A canned answer for one path.
@@ -32,7 +32,7 @@ enum FeedReply: Sendable {
     case conditional(body: String, etag: String?)
     /// Always answers this status with a short body.
     case failure(status: Int, body: String)
-    /// The heal shape — the port of Dart's fake fetcher flipping
+    /// The heal shape — the port of the old app's fake fetcher flipping
     /// `aIsBroken = false` mid-test: the first `failuresRemaining[path]`
     /// requests (counted and decremented under the server's lock) answer
     /// this status with an empty body, and every later request answers the
@@ -320,7 +320,7 @@ public final class TestFeedServer: @unchecked Sendable {
     /// Consumes one owed failure for the path, under the lock: true while
     /// the path still owes one (and the debt drops by one), false once the
     /// recovery is spent — the same "first N fail, the rest heal" rule the
-    /// Dart fake encoded in its `aIsBroken` flip.
+    /// The old fake encoded in its `aIsBroken` flip.
     private func oweFailure(path: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }

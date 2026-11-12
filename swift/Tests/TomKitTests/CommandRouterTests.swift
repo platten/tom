@@ -9,7 +9,7 @@ actor Recorder {
     func record(_ name: String) { calls.append(name) }
 }
 
-/// The port of `commands_test.dart`'s semantics: last claim answers, release
+/// The port of the old commands suite's semantics: last claim answers, release
 /// hands back (idempotently), and `invoke` deliberately ignores availability.
 @MainActor
 final class CommandRouterTests: XCTestCase {

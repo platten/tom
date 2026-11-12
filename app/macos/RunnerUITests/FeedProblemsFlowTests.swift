@@ -1,11 +1,11 @@
 import Foundation
 import XCTest
 
-// Port of Dart's feed-problem beats — the card that appears with nobody
+// Port of the old app's feed-problem beats — the card that appears with nobody
 // watching, the joined red banner of a refresh-all that fails twice, and the
-// two screens' refusals to pretend there is anything to fetch. Dart drove
+// two screens' refusals to pretend there is anything to fetch. The old app drove
 // these through `showProblem` snack bars and the home screen's problem card
-// (`home_screen.dart`'s `_feedProblems`, `feeds_screen.dart`'s `_refreshAll`
+// (the old home screen's `_feedProblems`, the old feeds screen's `_refreshAll`
 // toolbar); the native shell shows the same sentences as stacked banners
 // (Task 15's `ReportBanners`) and the same card above DueView's heading.
 //
@@ -13,7 +13,7 @@ import XCTest
 // `FeedsFlowTests` (the ledger's Task 14 relocation), and this file adds the
 // one shape that test could not script: a feed that fails and then heals.
 // TomKit's `TestFeedServer` answers the first `failFirst` requests with the
-// status and the later ones with the conditional pair — the port of Dart's
+// status and the later ones with the conditional pair — the port of the old app's
 // fake fetcher flipping `aIsBroken` mid-test, so the HEAL beat here is a real
 // second round trip through a real socket, not a scripted flag.
 //
@@ -114,7 +114,7 @@ final class FeedProblemsFlowTests: XCTestCase {
         return lines.joined(separator: "\n")
     }
 
-    /// Dart's unwatched failure, whole: nobody pressed anything — the
+    /// The old app's unwatched failure, whole: nobody pressed anything — the
     /// scheduled startup pass fetches and the server refuses — and the
     /// complaint appears BY ITSELF on the screen showing the queue built
     /// from the stale events. Tapping it deep-links to the one screen where
@@ -153,7 +153,7 @@ final class FeedProblemsFlowTests: XCTestCase {
             "the card never carried the server's status sentence"
         )
 
-        // The card's tap is Dart's `_openFeeds`: activation deep-links to
+        // The card's tap is the old app's `_openFeeds`: activation deep-links to
         // the feeds screen, selecting no row.
         try TomAppSession.focus(app, identifier: "feed-problem", maxHops: 24)
         try TomAppSession.activate(app)
@@ -208,7 +208,7 @@ final class FeedProblemsFlowTests: XCTestCase {
         return lastCardLabel.contains(phrase)
     }
 
-    /// Dart's refresh-all with both feeds dead: ONE banner naming both
+    /// The old app's refresh-all with both feeds dead: ONE banner naming both
     /// failures joined by " · " (a snackbar per feed would queue for
     /// seconds), and it STACKS rather than replaces — the walk firing a
     /// single-feed retry afterwards puts its line beside the joined one,
@@ -249,7 +249,7 @@ final class FeedProblemsFlowTests: XCTestCase {
             joined.waitForExistence(timeout: 10),
             "no single banner ever named both failed feeds"
         )
-        // Every banner carries its own dismissal leaf (Dart's bars timed out;
+        // Every banner carries its own dismissal leaf (the old app's bars timed out;
         // these live until dismissed).
         try TomAppSession.wait(app, identifier: "report-dismiss")
 
@@ -283,7 +283,7 @@ final class FeedProblemsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's ⌘R with nothing due: the schedule exists and every feed was
+    /// The old app's ⌘R with nothing due: the schedule exists and every feed was
     /// just checked by its own startup pass, so a forced nothing is exactly
     /// the case the sentence points at the card — on THIS screen, where the
     /// queue is being read from stale events.
@@ -320,7 +320,7 @@ final class FeedProblemsFlowTests: XCTestCase {
     }
 
     /// Both halves of "there is nothing to fetch" with no URL feed stored:
-    /// the toolbar control is not drawn at all (Dart's `if (_feeds.any(url))`
+    /// the toolbar control is not drawn at all (the old app's `if (_feeds.any(url))`
     /// — a sync icon over an empty list is a lie), and the menu command
     /// answers with the refusal sentence instead — as an ordinary report:
     /// a refusal is not a problem, and nothing pressed into a failure.

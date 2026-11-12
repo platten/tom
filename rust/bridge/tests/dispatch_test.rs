@@ -1,4 +1,4 @@
-//! The drift gate that replaces FRB's mirror check: every callable method
+//! The drift gate that replaces the generated surface's mirror check: every callable method
 //! round-tripped through `dispatch` on an in-memory `Service`, plus golden
 //! fixtures of one response per wire type. If a field is renamed, an enum
 //! changes shape, or an envelope stops being `{ok}`-xor-`{err}`, a test here

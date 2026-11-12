@@ -1,16 +1,16 @@
 import XCTest
 
-// Port of the Dart `search_flow_test.dart` beats — search a word, see the
+// Port of the old search-flow suite's beats — search a word, see the
 // three kinds come back, drill one through to the person, and back out to a
 // search that still holds its words — plus the `commands_test` ⌘F line that
-// "again it only takes the caret". Dart drove the field through widget
+// "again it only takes the caret". The old app drove the field through widget
 // callbacks and pushed routes; this port launches *into* search through
 // `TOM_TEST_SECTION`, because no detail-side focus ever lands after a
 // programmatic split navigation on this machine (the Task 10 spike rulings)
 // while a launch-time grant does (the DueView row's precedent): the section
 // seam is the only channel that gives `enter` its focused field here.
 //
-// "Still mounted" ports as state-on-model: Dart's search screen lived under
+// "Still mounted" ports as state-on-model: the old app's search screen lived under
 // the pushed person route, so backing out showed the same query and results;
 // the native switch unmounts the screen, and the query coming back from the
 // model re-renders the same thing. The retype-after-navigation beat cannot
@@ -48,7 +48,7 @@ final class SearchFlowTests: XCTestCase {
         ])
     }
 
-    /// The whole Dart flow: type the word, read the three groups and the
+    /// The whole ported flow: type the word, read the three groups and the
     /// snippets with their `<mark>` markers gone, drill the meeting hit to
     /// the person it belongs to, and back out to a search that still shows
     /// the same result list.
@@ -61,7 +61,7 @@ final class SearchFlowTests: XCTestCase {
         defer { app.terminate() }
 
         // The field is the screen's first stop and holds real focus at the
-        // first frame — Dart's autofocus ported as the onAppear grant.
+        // first frame — the old app's autofocus ported as the onAppear grant.
         try TomAppSession.wait(app, identifier: "query")
         try TomAppSession.enter(app, "revenue", identifier: "query")
 
@@ -82,7 +82,7 @@ final class SearchFlowTests: XCTestCase {
         // The meeting row keeps its summary, and both snippet lines show the
         // hit words with the markers GONE: "Talked about the revenue deck"
         // and "Review revenue deck" — two elements carrying the phrase,
-        // Dart's count of two.
+        // The old app's count of two.
         XCTAssertTrue(TomAppSession.textElement(app, "Coffee chat").exists)
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Talked about the revenue deck").exists,
@@ -92,7 +92,7 @@ final class SearchFlowTests: XCTestCase {
             TomAppSession.textElementContaining(app, "Review revenue deck").exists,
             "the item line never carried its words"
         )
-        // The item subtitle is Dart's search wording: status, pinned, person.
+        // The item subtitle is the old app's search wording: status, pinned, person.
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "person 1").exists,
             "the item line never named its person"
@@ -113,7 +113,7 @@ final class SearchFlowTests: XCTestCase {
         )
 
         // Back out to the people list, then re-open search through the REAL
-        // menu leaf — and the old result list is still on screen. Dart got
+        // menu leaf — and the old result list is still on screen. The old app got
         // this from a screen that stayed mounted under the pushed route; the
         // native port gets it from the query and results living on the model.
         try TomAppSession.focus(app, identifier: "person-back", maxHops: 24)
@@ -129,7 +129,7 @@ final class SearchFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's no-match beat, on its own fresh launch: a word nothing says
+    /// The old app's no-match beat, on its own fresh launch: a word nothing says
     /// answers with the sentence, raw query and all.
     func testSearchNoMatchFromAFreshLaunch() throws {
         let app = TomAppSession.launch(

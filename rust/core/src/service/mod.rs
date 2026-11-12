@@ -1,7 +1,7 @@
 //! The service layer: owns the connection, runs the ICS ingestion pipeline,
 //! answers cadence questions ("who is due for a 1:1?"), and takes the whole
 //! database out and back in again as JSON. This is the surface the M3
-//! flutter_rust_bridge crate will wrap; the repository modules stay thin data
+//! `tom-bridge` crate wraps; the repository modules stay thin data
 //! access, and everything user-facing passes through here.
 
 pub mod ics;
@@ -241,7 +241,7 @@ impl Service {
     /// [`DEFAULT_REFRESH_MINUTES`](settings::DEFAULT_REFRESH_MINUTES), so
     /// upgrading does not change when a feed gets asked.
     ///
-    /// What the app *does* with the answer is Dart's: this stores the choice, and
+    /// What the app *does* with the answer is the caller's: this stores the choice, and
     /// a running schedule follows a new one only once the screen has told it.
     /// Keeping the two apart is what lets the buttons and `⌘R` keep working while
     /// the answer is `None` — off means "not on a timer", never "not fetchable".

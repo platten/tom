@@ -1,12 +1,12 @@
 import SwiftUI
 import TomKit
 
-/// The people list — `home_screen.dart`'s `_PeopleSection` ported: a heading,
+/// The people list — the old home screen's `_PeopleSection` ported: a heading,
 /// its empty sentence, one row per active person (avatar, name, the cadence
-/// line Dart built — `cadenceLabel · n open items` plus the email when there
+/// line the old app built — `cadenceLabel · n open items` plus the email when there
 /// is one), and an archived section that only exists while someone is in it,
 /// collapsed to its promise and opened by the toggle to rows with Restore
-/// buttons. The sentences are Dart's verbatim; the avatar is its HSL circle
+/// buttons. The sentences are the old app's verbatim; the avatar is its HSL circle
 /// read as SwiftUI's HSB at the same numbers. Since Task 11 this view is also
 /// the people pane's *container*: with a person selected the pane shows
 /// `PersonDetailView` instead of the list (Ruling A's route), and the list
@@ -325,7 +325,7 @@ public struct PeopleView: View {
         .padding(.vertical, 4)
     }
 
-    /// The archived section — Dart's only-when-someone-is-in-it shape: the
+    /// The archived section — the old app's only-when-someone-is-in-it shape: the
     /// counted heading, the toggle whose tooltip says which way it goes, and
     /// either the collapsed promise or the rows it hides.
     @ViewBuilder
@@ -358,7 +358,7 @@ public struct PeopleView: View {
         }
     }
 
-    /// One archived person: the grey name Dart drew, its cadence line without
+    /// One archived person: the grey name the old app drew, its cadence line without
     /// an email segment (his rows never carried one), and the Restore button
     /// that is the section's whole purpose. The row is the active row's
     /// two-node shape — plain readable visuals over a colorless drill-in
@@ -419,7 +419,7 @@ public struct PeopleView: View {
         .padding(.vertical, 4)
     }
 
-    /// Dart's `CircleAvatar`: the seed wrapped into a hue the way its
+    /// The old app's `CircleAvatar`: the seed wrapped into a hue the way its
     /// `((seed % 360) + 360) % 360` does (a negative seed stays in the wheel),
     /// at the same saturation and lightness, carrying the capitalized initial.
     private func avatar(_ person: Person) -> some View {
@@ -431,8 +431,8 @@ public struct PeopleView: View {
             .background(Circle().fill(Color(hue: hue, saturation: 0.5, brightness: 0.55)))
     }
 
-    /// Dart's row subtitle: cadence and open items, with the email segment
-    /// only when the person has one — the same null test Dart ran.
+    /// The old app's row subtitle: cadence and open items, with the email segment
+    /// only when the person has one — the same null test the old app ran.
     private func subtitle(_ person: Person) -> String {
         var line = "\(cadenceLabel(person.cadence)) · \(openCounts[person.id] ?? 0) open items"
         if let email = person.email {
@@ -441,7 +441,7 @@ public struct PeopleView: View {
         return line
     }
 
-    /// Everyone, both halves, and everyone's open count — Dart's single
+    /// Everyone, both halves, and everyone's open count — the old app's single
     /// `_refresh` read the whole list to count everyone; the same read lives
     /// here because the archived rows show counts too.
     private func reload() {
@@ -473,7 +473,7 @@ struct ArchiveTarget: Identifiable {
     }
 }
 
-/// The confirm sheet — `person_screen.dart`'s `_archive` dialog word for word:
+/// The confirm sheet — the old person screen's `_archive` dialog word for word:
 /// it names the person, promises the history survives, and only its
 /// `confirm-archive` button acts. It opens with focus on Cancel (the ledger's
 /// sheet rule: a sheet focuses its safe first stop, so the Tab walk starts

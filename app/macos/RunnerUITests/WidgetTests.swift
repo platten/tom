@@ -1,11 +1,11 @@
 import XCTest
 
-// Port of `widget_test.dart`'s one test, "due list, people list and
+// Port of the old widget test's one test, "due list, people list and
 // add-person dialog", beat for beat in its order. The queue beat: a launch
 // lands on the due list, seeded with one overdue person whose last meeting
 // moves the due date to yesterday. The people beat: opening her moves the
-// detail to People, where the cadence line reads as Dart's. The dialog beat:
-// the add command opens the form, the form focuses its name field (Dart's
+// detail to People, where the cadence line reads as the old app's. The dialog beat:
+// the add command opens the form, the form focuses its name field (the old app's
 // autofocus), a Return fires its default save button, and Bob appears — the
 // 'Added Bob' snackbar sentence is Task 15's banners, per the ledgered
 // ruling; the row is proof enough today.
@@ -13,7 +13,7 @@ import XCTest
 // Same ritual as every flow test here: a scratch database (`TOM_TEST_DB_DIR`)
 // filled by the launch seed (`TOM_TEST_SEED`) — the meeting eight days back
 // arrives through the same `createMeeting` the real form drives, exactly as
-// Dart's callback did.
+// The old app's callback did.
 
 @MainActor
 final class WidgetTests: XCTestCase {
@@ -59,7 +59,7 @@ final class WidgetTests: XCTestCase {
         // detail, where the `people` id rides her name line — so the test
         // backs out through the detail's back arrow first, exactly as
         // DueListTests learned to (the walk parks there free of charge).
-        // Only then does the list show, with Alice's line in it — Dart's
+        // Only then does the list show, with Alice's line in it — the old app's
         // verbatim: cadence label, zero open items, no email segment
         // because the seed gave her none.
         try TomAppSession.pressFocused(app, identifier: "due-1")
@@ -84,7 +84,7 @@ final class WidgetTests: XCTestCase {
             TomAppSession.buttonElement(app, "Add").waitForExistence(timeout: 10),
             "the new-person form did not name its button Add"
         )
-        // Dart's typing: its TextField was first and focused; here the form's
+        // The old app's typing: its TextField was first and focused; here the form's
         // focus contract puts the caret in `person-name` on open (live's
         // autofocus), so `enter` arrives and the typed Return is met at the
         // field itself — the form wires `onSubmit` on its single-line fields
@@ -92,7 +92,7 @@ final class WidgetTests: XCTestCase {
         // field is not dependable on this OS; the field handler is).
         try TomAppSession.enter(app, "Bob", identifier: "person-name")
         try TomAppSession.pressFocused(app, identifier: "person-name")
-        // Dart snacked 'Added Bob' and then found 'Bob' on the home screen;
+        // The old app snacked 'Added Bob' and then found 'Bob' on the home screen;
         // we are already standing in People, so the row is the assertion —
         // a weekly newcomer anchored today needs no edit to sit in the list.
         XCTAssertTrue(

@@ -1,8 +1,7 @@
 //! The request half of the C ABI: one JSON-in, JSON-out call that reaches
-//! every `Service` method, forwarded straight through. This replaces the
-//! flutter_rust_bridge forwarding in `api` with a `Request` enum covering the
-//! same surface method-for-method; `open_in_memory`/`open_file` are absent
-//! because those belong to `tom_open`, not to a request.
+//! every `Service` method, forwarded straight through. A `Request` enum
+//! covers the same surface method-for-method; `open_in_memory`/`open_file`
+//! are absent because those belong to `tom_open`, not to a request.
 //!
 //! Wire conventions — the Swift side mirrors these exactly, and the fixtures
 //! in `tests/fixtures` pin them:
@@ -36,7 +35,7 @@ use tom_core::domain::{FeedSourceKind, Meeting};
 use tom_core::error::Result;
 use tom_core::service::{ImportReport, MeetingDraft, PersonDraft, Service};
 
-/// One feed's result from `sync_feed` — the wire shape the old FRB surface
+/// One feed's result from `sync_feed` — the wire shape the old generated surface
 /// called `SyncOutcome`; owned here now because it is a wire type, not a
 /// domain or service concept.
 #[derive(Debug, Serialize)]
@@ -229,8 +228,8 @@ fn wire<T: Serialize>(value: T) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
 }
 
-/// Every method of the old FRB surface, one match arm each, in the same
-/// order and grouping as `api/mod.rs`. Results serialize straight into the
+/// Every method of the old generated surface, one match arm each, in the same
+/// order and grouping the generated surface used. Results serialize straight into the
 /// envelope; `()` becomes JSON `null`.
 fn call(service: &Service, request: Request) -> Result<Value> {
     use Request::*;

@@ -6,7 +6,7 @@ import Foundation
 // transform, so these structs declare the Swift-idiomatic name and the wire name
 // falls out. The golden fixtures under `rust/bridge/tests/fixtures/` are decoded
 // by these exact types in `TomKitTests` — that pair is the drift gate that
-// replaced flutter_rust_bridge's mirrors.
+// replaced the generated surface's mirrors.
 
 // MARK: - Enums (lowercase strings, matching `#[serde(rename_all = "lowercase")]`)
 
@@ -43,7 +43,7 @@ public enum FeedSourceKind: String, Codable, CaseIterable, Sendable {
 //  * `NaiveDate` — a calendar day with no instant behind it ("the 28th of
 //    February"). It becomes `CalendarDay`, a validated triple, never a `Date`.
 //    Collapsing it onto `Date` would drag a timezone in and let "today" drift
-//    by a day across a midnight boundary — the very bug the Dart `ymd`/`todayUtc`
+//    by a day across a midnight boundary — the very bug the old `ymd`/`todayUtc`
 //    helpers were written to avoid.
 //  * `DateTime<Utc>` — a real instant, RFC 3339 with a trailing `Z`, fractional
 //    seconds only when chrono chose to write them. That becomes a `Date`, via

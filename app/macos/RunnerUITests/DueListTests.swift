@@ -1,7 +1,7 @@
 import XCTest
 
-// Port of `due_list_test.dart` — the manager's queue: how overdue someone is,
-// and a booked feed event taking precedence over the overdue nag. Dart pumped
+// Port of the old due-list suite — the manager's queue: how overdue someone is,
+// and a booked feed event taking precedence over the overdue nag. The old app pumped
 // `TomHome` around an in-memory database it filled through service calls and
 // the feeds screen's paste form; here the launch seed (`TOM_TEST_SEED`,
 // applied by `TestSeed` through those same real service calls) fills the
@@ -58,14 +58,14 @@ final class DueListTests: XCTestCase {
     }
 
     /// The display string the queue will show for that instant — local
-    /// components, mirroring `ymd` (Dart's `CalendarEvent.startAt` arrived as
+    /// components, mirroring `ymd` (the old app's `CalendarEvent.startAt` arrived as
     /// a local `DateTime`, and `Support.ymd` kept the local reading).
     private func localYmd(_ date: Date) -> String {
         let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
         return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 
-    /// The booked event's ICS, built as Dart's test built it — CRLF-joined,
+    /// The booked event's ICS, built as the old app's test built it — CRLF-joined,
     /// no DTEND, an attendee email as the only booker.
     private func bookedIcs(summary: String, start: Date, attendee: String) -> String {
         [
@@ -91,7 +91,7 @@ final class DueListTests: XCTestCase {
         ]
     }
 
-    /// Dart's first beat: the counted header, the overdue severity — and only
+    /// The old app's first beat: the counted header, the overdue severity — and only
     /// Alice in the queue. A fresh scratch database numbers its people from
     /// one, so Alice's row is `due-1` by construction.
     func testOverdueSeverityQueuesOnlyTheOverduePerson() throws {
@@ -107,7 +107,7 @@ final class DueListTests: XCTestCase {
             TomAppSession.textElement(app, "13d overdue").waitForExistence(timeout: 10),
             "the queue never said how overdue Alice is"
         )
-        // Bob stays out of the queue. Dart also found him in the home screen's
+        // Bob stays out of the queue. The old app also found him in the home screen's
         // people list — the split view separates those halves, and since
         // Task 11 the row's landing is one half deeper: firing Alice's queue
         // row lands on *her* detail (the `people` id rides her name line), so
@@ -127,7 +127,7 @@ final class DueListTests: XCTestCase {
         )
     }
 
-    /// Dart's second beat, staged through the seed instead of the paste form:
+    /// The old app's second beat, staged through the seed instead of the paste form:
     /// with Alice's next 1:1 booked by a feed, she stays in the queue but the
     /// red nag becomes "scheduled", and the booking names itself.
     func testBookedFeedEventReplacesTheOverdueNag() throws {
@@ -162,7 +162,7 @@ final class DueListTests: XCTestCase {
         )
     }
 
-    /// The row's other half of Dart's test — tapping it opened that person.
+    /// The row's other half of the old app's test — tapping it opened that person.
     /// The native shell pushes no route: firing the focused row calls
     /// `AppModel.showPerson`, which selects People and carries the person id
     /// (Task 10's PeopleView reads it; until then the detail landing on
@@ -184,7 +184,7 @@ final class DueListTests: XCTestCase {
     }
 
     /// The queue row answers *activation*: it must be typed as a button
-    /// vending its drill-in as the default action, the way Flutter's ListTile
+    /// vending its drill-in as the default action, the way the old ListTile
     /// vended it and the way a VoiceOver user (or any accessibility client)
     /// opens a row. The release build shipped rows as plain text carrying only
     /// a Return handler, so a mouse click and an activation alike found

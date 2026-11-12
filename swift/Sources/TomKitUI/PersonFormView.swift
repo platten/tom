@@ -1,11 +1,11 @@
 import SwiftUI
 import TomKit
 
-/// The person form — `person_form.dart` ported as one sheet with two lives:
+/// The person form — the old person form ported as one sheet with two lives:
 /// no editing id means add (greets its guest with "New person" and an **Add**
 /// button), an id means edit (loads that person on appear, titled "Edit
 /// person", its button "Save"). The field labels, the capitalized cadence
-/// literals and the trim-then-blank-is-nothing cleaning are Dart's.
+/// literals and the trim-then-blank-is-nothing cleaning are the old app's.
 ///
 /// The name field takes focus on open — live's autofocus, and the reason the
 /// typing tests land where they mean to — with its text selected whole
@@ -194,7 +194,7 @@ public struct PersonFormView: View {
     }
     #endif
 
-    /// Dart's `_submit`: the name and notes trim, and an email or team that
+    /// The old app's `_submit`: the name and notes trim, and an email or team that
     /// trims to nothing *is* nothing (its `_clean` returned null, which the
     /// wire stores as null). A throw — an empty name reaching the core —
     /// lands as one published sentence and leaves the sheet open to fix,

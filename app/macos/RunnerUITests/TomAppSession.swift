@@ -4,7 +4,7 @@ import XCTest
 
 // The one doorway every TOM flow test launches and drives the app through.
 // Locators are identifier literals written at each call site — the same
-// discipline as Dart's `find.byKey(ValueKey("…"))`: the identifier strings are
+// discipline as the old app's `find.byKey(ValueKey("…"))`: the identifier strings are
 // part of the UI's contract with its tests, and importing them from product
 // code would hide a rename until the next test run instead of failing one.
 

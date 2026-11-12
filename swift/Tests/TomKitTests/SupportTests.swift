@@ -2,9 +2,9 @@ import XCTest
 
 @testable import TomKit
 
-/// The helpers ported from `common.dart` and `restore_backup.dart` are tested
+/// The helpers ported from the old shared helpers and the old restore dialog are tested
 /// prose: their sentences reached the user unchanged for the whole life of the
-/// Flutter app, so a test pins each one now. No dylib involved.
+/// old app, so a test pins each one now. No dylib involved.
 final class SupportTests: XCTestCase {
     func testCadenceLabels() {
         XCTAssertEqual(cadenceLabel(.none), "no cadence")
@@ -34,7 +34,7 @@ final class SupportTests: XCTestCase {
 
     func testRestoredLineReadsTheCountsThenTheWayBack() {
         // The confirmation's sentence: the counts it promised, then where the
-        // replaced state went (`_restoredLine` in `home_screen.dart`).
+        // replaced state went (`_restoredLine` in the old home screen).
         let some = TableCounts(
             actionItems: 1, calendarEvents: 0, calendarFeeds: 0, meetings: 1, people: 1
         )
@@ -92,7 +92,7 @@ final class SupportTests: XCTestCase {
         XCTAssertEqual(ymd(date), "2026-02-03")
         XCTAssertEqual(ymdHm(date), "2026-02-03 07:05")
 
-        // The year is *not* zero-padded here (Dart wrote `%d`), unlike the wire
+        // The year is *not* zero-padded here (the old app wrote `%d`), unlike the wire
         // form `CalendarDay` carries.
         components.year = 999
         components.month = 1

@@ -1,27 +1,27 @@
 import SwiftUI
 import TomKit
 
-/// The calendar feeds screen — `feeds_screen.dart` ported: paste (or read) an
+/// The calendar feeds screen — the old feeds screen ported: paste (or read) an
 /// ICS text, keep it under a label + source identity, and see what landed.
-/// The sentences are Dart's verbatim — the field labels and hints, the
+/// The sentences are the old app's verbatim — the field labels and hints, the
 /// refusal "Label, source and ICS text are all needed", the empty lines
 /// "Nothing synced yet." and "Nothing on the calendar soon.", the subtitle
 /// segments joined by " · " with both stamps ("synced" and "checked", because
 /// they answer different questions), and the interval list `(null, Never)`
-/// through `(1440, Every day)` with Dart's own comment on why a handful of
+/// through `(1440, Every day)` with the old app's own comment on why a handful of
 /// choices beats a number field. The sync button reuses the core's pure
 /// import path (`syncFeed` with no etag), clears only the ICS field on
 /// success — the identity stays edited, not retyped — and reports
-/// "label: N inserted, M updated" exactly as Dart's snack bar did; a
+/// "label: N inserted, M updated" exactly as the old app's snack bar did; a
 /// refusal publishes the core's own sentence.
 ///
-/// The check-interval picker keeps Dart's store-first rule through a custom
+/// The check-interval picker keeps the old app's store-first rule through a custom
 /// binding: `chooseFeedInterval` writes the store and only returns whether
 /// it took, and the picker moves on the yes — "a dropdown that moved to
 /// something the store refused would be a promise this app does not keep,
 /// and the next launch would quietly put it back". What the store holds
 /// that is not one of the offered choices — a hand-edited 90 — is inserted
-/// at index 0 and shown as itself, exactly like Dart's `_intervalItems`,
+/// at index 0 and shown as itself, exactly like the old app's `_intervalItems`,
 /// because a picker whose current value is missing from its items cannot
 /// show it.
 ///
@@ -47,7 +47,7 @@ import TomKit
 public struct FeedsView: View {
     private let model: AppModel
 
-    /// The per-attempt text — Dart's three controllers. Dart cleared only
+    /// The per-attempt text — the old app's three controllers. The old app cleared only
     /// the ICS field after a sync; the label and source describe the feed
     /// that was just written and stay for the next paste to edit.
     @State private var label = ""
@@ -78,8 +78,8 @@ public struct FeedsView: View {
         case refresh(Int64)
     }
 
-    /// Dart's `_intervals` word for word. The bounds the store enforces are
-    /// wider than this list on purpose — Dart's note is the reason, not a
+    /// The old app's `_intervals` word for word. The bounds the store enforces are
+    /// wider than this list on purpose — the old app's note is the reason, not a
     /// paraphrase: what a person may pick and what the app is able to keep
     /// are two different questions.
     private static let intervals: [(minutes: Int64?, label: String)] = [
@@ -145,7 +145,7 @@ public struct FeedsView: View {
                 }
                 #endif
                 // The app's own schedule, above the feeds it applies to — one
-                // interval for all of them, as Dart reasoned: a per-feed
+                // interval for all of them, as the old app reasoned: a per-feed
                 // choice would be five settings to find.
                 Picker("Check URL feeds", selection: intervalChoice) {
                     ForEach(intervalOptions, id: \.label) { option in
@@ -161,12 +161,12 @@ public struct FeedsView: View {
                 // The heading row. The screen's own identifier stays on the
                 // heading Text — a leaf, never the container: an identifier
                 // on the HStack would hide every field below from the tests'
-                // identifier lookup (the ledger's ruling). Dart drew the
+                // identifier lookup (the ledger's ruling). The old app drew the
                 // fetch-all control in the app-bar toolbar (`refresh-all`,
                 // an IconButton disabled while a pass runs); the native
                 // shell has no per-screen app bar, so it rides this row as
                 // a labelled button, drawn only when a URL feed exists —
-                // Dart's `if (_feeds.any((f) => f.sourceKind == .url))`,
+                // The old app's `if (_feeds.any((f) => f.sourceKind == .url))`,
                 // because a fetch-all over a list with nothing fetchable
                 // is a lie.
                 HStack {
@@ -207,12 +207,12 @@ public struct FeedsView: View {
             .padding()
         }
         .onAppear {
-            // Real focus first — Dart's screen handed its first field the
+            // Real focus first — the old app's screen handed its first field the
             // caret, and the launch-time grant lands while this frame is
             // still the first one. Then the walk parks on the label, the
             // screen claims its two commands before the first read (DueView's
             // rule: the keys work the instant the window opens), and then it
-            // reads, as Dart's `initState` did.
+            // reads, as the old app's `initState` did.
             focused = .label
             #if DEBUG
             walkedStop = .label
@@ -241,7 +241,7 @@ public struct FeedsView: View {
         .onChange(of: model.feedsFocusTick) { _, _ in
             focused = .label
         }
-        // Every attempt re-reads this screen, as Dart's refresher listener
+        // Every attempt re-reads this screen, as the old app's refresher listener
         // did: an automatic pass changes the very rows and stamps shown here,
         // and once the pass is over is when the stamps have arrived (the
         // per-feed spinner toggling mid-pass would re-read to change
@@ -314,10 +314,10 @@ public struct FeedsView: View {
         .padding(.vertical, 4)
     }
 
-    /// Dart's event card: the summary, then the range and the feed it came
+    /// The old app's event card: the summary, then the range and the feed it came
     /// from. No identifier and no focus stop, deliberately: an identifier
     /// here would promote the row and swallow the summary's exact value that
-    /// the flow tests match one moved event by, and Dart's tile was not
+    /// the flow tests match one moved event by, and the old app's tile was not
     /// tappable either.
     @ViewBuilder
     private func eventRow(_ event: CalendarEvent) -> some View {
@@ -335,7 +335,7 @@ public struct FeedsView: View {
         .padding(.vertical, 4)
     }
 
-    /// Dart's subtitle: kind word and source, then "synced" only when there
+    /// The old app's subtitle: kind word and source, then "synced" only when there
     /// is a sync to date, then "checked" only when there is an attempt. The
     /// two stamps answer "changed then" and "looked then", and a feed whose
     /// server keeps answering 304 needs both to be distinguishable from a
@@ -352,8 +352,8 @@ public struct FeedsView: View {
         return line
     }
 
-    /// Dart's event subtitle: the start, the end when the feed gave one, and
-    /// the feed's label — or Dart's `feed <id>` fallback when the label is
+    /// The old app's event subtitle: the start, the end when the feed gave one, and
+    /// the feed's label — or the old app's `feed <id>` fallback when the label is
     /// gone but the event outlived it.
     private func eventSubtitle(_ event: CalendarEvent) -> String {
         var line = ymdHm(event.startAt)
@@ -364,9 +364,9 @@ public struct FeedsView: View {
         return "\(line) · \(label)"
     }
 
-    /// Dart's `_sync`: all three fields trimmed and required (the ICS only
+    /// The old app's `_sync`: all three fields trimmed and required (the ICS only
     /// for blankness — the text itself goes to the parser as pasted), the
-    /// core's pure import path, then Dart's order: clear the ICS, re-read,
+    /// core's pure import path, then the old app's order: clear the ICS, re-read,
     /// and report the counts. A throw publishes the core's own sentence —
     /// the whole `err` envelope text, the wire's user-facing authority.
     private func sync() {
@@ -392,7 +392,7 @@ public struct FeedsView: View {
                 "\(trimmedLabel): \(outcome.report.inserted) inserted, \(outcome.report.updated) updated"
             )
         } catch {
-            // Dart's `_sync` catch was a `showError` (`feeds_screen.dart:143`)
+            // The old app's `_sync` catch was a `showError` (the old feeds screen)
             // — a throw here is a problem, not an ordinary sentence.
             model.publishProblem("\(error)")
         }
@@ -400,19 +400,19 @@ public struct FeedsView: View {
 
     /// One feed, now — the same attempt the schedule makes, forced past the
     /// freshness rule. The attempt never throws, so its line carries the
-    /// answer either way; the red-versus-ordinary branch Dart's `_refreshFeed`
+    /// answer either way; the red-versus-ordinary branch the old app's `_refreshFeed`
     /// made on the attempt lives in `AppModel.refreshOneFeedFromFeeds`,
     /// where a unit test pins it.
     private func refresh(_ feed: CalendarFeed) {
         Task {
             await model.refreshOneFeedFromFeeds(feed)
-            // The attempt re-reads this screen as Dart's listener did — the
+            // The attempt re-reads this screen as the old app's listener did — the
             // stamps and event rows it just moved are what this screen shows.
             reload()
         }
     }
 
-    /// Every fetchable feed at once — Dart's `_refreshAll` button press. The
+    /// Every fetchable feed at once — the old app's `_refreshAll` button press. The
     /// pass is forced, and the pass's own settling re-reads this screen
     /// through the running observer, so no second reload waits here; the
     /// joined red-versus-ordinary reporting lives in `AppModel.refreshAll`,
@@ -421,7 +421,7 @@ public struct FeedsView: View {
         Task { await model.refreshAll() }
     }
 
-    /// Dart's `_load`: feeds, near events, and the interval as the store
+    /// The old app's `_load`: feeds, near events, and the interval as the store
     /// keeps it — read on every load rather than kept only in this screen's
     /// memory, so a second screen or the next launch cannot show a different
     /// answer than the schedule is running on.
@@ -430,20 +430,20 @@ public struct FeedsView: View {
             feeds = try model.service.listFeeds()
             events = try model.service.upcomingEvents(withinDays: 14)
         } catch {
-            // Dart's `_load` reported through `showError`
-            // (`feeds_screen.dart:197`) — the screen showing nothing is a
+            // The old app's `_load` reported through `showError`
+            // (the old feeds screen) — the screen showing nothing is a
             // problem, not an ordinary sentence.
             model.publishProblem("\(error)")
             return
         }
-        // Dart's `_load` let a settings throw take the frame with it; here
+        // The old app's `_load` let a settings throw take the frame with it; here
         // an unreadable store answers "never", which is `startSchedule`'s
         // own flattening rather than a second sentence.
         minutes = (try? model.service.feedRefreshMinutes()) ?? nil
     }
 
     /// The offered choices plus whatever number the store is holding that is
-    /// not one of them, inserted at Dart's index 0 — the picker has to be
+    /// not one of them, inserted at the old app's index 0 — the picker has to be
     /// able to show its own current value, and the store keeps what a
     /// hand-edited file put there instead of throwing it away.
     private var intervalOptions: [(minutes: Int64?, label: String)] {
@@ -454,7 +454,7 @@ public struct FeedsView: View {
         return options
     }
 
-    /// Dart's `_chooseMinutes` as a binding: the store is written FIRST, and
+    /// The old app's `_chooseMinutes` as a binding: the store is written FIRST, and
     /// the picker's value moves only after the store accepted — on a refusal
     /// nothing is reassigned, the getter still answers the old number, and
     /// the live schedule was never touched. The schedule itself re-arms

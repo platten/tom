@@ -3,7 +3,7 @@ import Foundation
 /// One run of snippet words: either plain context or a search hit. The split
 /// of a core FTS snippet into these runs is `Snippet.segments`; the search
 /// screen renders plain runs as ordinary text and hit runs bolded, with the
-/// `<mark>` markers gone from the words themselves — exactly what Dart's
+/// `<mark>` markers gone from the words themselves — exactly what the old app's
 /// `_snippet` span-builder did visually.
 public struct SnippetSegment: Equatable {
     public var text: String

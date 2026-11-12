@@ -1,10 +1,10 @@
 import SwiftUI
 import TomKit
 
-/// The queue of sentences the app publishes — Dart's snack bars, which
+/// The queue of sentences the app publishes — the old app's snack bars, which
 /// stacked rather than replaced: a feed that failed and a feed that
 /// reported counts in the same pass were two facts, and the old UI showed
-/// both. Dart's bars timed out on their own; these live until dismissed —
+/// both. The old app's bars timed out on their own; these live until dismissed —
 /// Task 15 gave the queue its dismissal, so every banner carries its own
 /// xmark button and a sentence that outlived its moment can be pressed
 /// away without waiting for a timer the user never asked for. That button

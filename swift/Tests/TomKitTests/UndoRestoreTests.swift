@@ -10,7 +10,7 @@ import TomKitUI
 // (deleted-copy → "nothing to undo" → card gone) cannot run here, because the
 // runner cannot delete a file inside TOM's container and cannot run a database
 // anywhere the sandboxed app may also reach — witnessed on both walls with
-// `NSCocoaErrorDomain` 513. The behavior is the same promise Dart's
+// `NSCocoaErrorDomain` 513. The behavior is the same promise the old app's
 // `restoreLastBackup` guard made, and it is pinned here instead, where the
 // slot is a file the test itself wrote.
 

@@ -1,8 +1,8 @@
 import XCTest
 
-// Port of the Dart `recording_flow_test.dart` beats — record a 1:1 from the
+// Port of the old recording-flow suite's beats — record a 1:1 from the
 // person detail, spawn two items through the form's own fields, complete one,
-// and watch the due queue answer the meeting. Dart built its fixture through
+// and watch the due queue answer the meeting. The old app built its fixture through
 // widget callbacks in setup; this port launches into the same state through
 // `TestSeed` (a weekly person anchored twenty days back with no meeting is
 // due by construction), and drives the record sheet through `TomAppSession`'
@@ -28,7 +28,7 @@ final class RecordingFlowTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// The whole Dart flow: due row → record sheet → two typed items and
+    /// The whole ported flow: due row → record sheet → two typed items and
     /// notes → save → complete one item → back out → the queue reads nobody
     /// due.
     func testRecordAOneOnOneGetItsItemsCompleteOneAndClearTheQueue() throws {
@@ -58,7 +58,7 @@ final class RecordingFlowTests: XCTestCase {
 
         // The record sheet: the toolbar button opens it, and it titles
         // itself with the person it is about. Real focus parks on the summary
-        // on open — Dart's autofocus — so the first typing needs no walk.
+        // on open — the old app's autofocus — so the first typing needs no walk.
         try TomAppSession.focus(app, identifier: "record-meeting", maxHops: 24)
         try TomAppSession.activate(app)
         try TomAppSession.wait(app, identifier: "summary")
@@ -121,7 +121,7 @@ final class RecordingFlowTests: XCTestCase {
 
         // Back to the people list: the walked stop this walk stands on has
         // vanished with the completed item, so the walk wraps to its first
-        // stop — the back arrow — and the list reads Dart's line: one open
+        // stop — the back arrow — and the list reads the old app's line: one open
         // item left standing.
         try TomAppSession.focus(app, identifier: "person-back", maxHops: 24)
         try TomAppSession.activate(app)
@@ -131,7 +131,7 @@ final class RecordingFlowTests: XCTestCase {
         )
 
         // And the queue answers the meeting: a 1:1 recorded today moves the
-        // weekly due date out past the horizon — Dart's last beat, verbatim.
+        // weekly due date out past the horizon — the old app's last beat, verbatim.
         try TomAppSession.menu(app, "TOM Test", "Go to Due List")
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Nobody is due. 🎉")

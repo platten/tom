@@ -1,7 +1,7 @@
 import Foundation
 
-// The port of `app/lib/feed_fetch.dart`. HTTP lives here, not in Rust, for the
-// same reason it lived in Dart: every bridge method is synchronous, and a
+// The port of the old fetcher. HTTP lives here, not in Rust, for the
+// same reason it lived in the old app: every bridge method is synchronous, and a
 // blocking request inside the core would sit on the caller's thread (the main
 // actor, in the app's case). Parsing and persistence stay in `sync_feed`.
 
@@ -12,7 +12,7 @@ public enum FeedFetch: Sendable, Equatable {
     case notModified
 }
 
-/// A non-success HTTP status from a feed URL. The sentence is the Dart one
+/// A non-success HTTP status from a feed URL. The sentence is the old app's own
 /// verbatim — it reaches the feed-problem card and the one-line report — and
 /// `CustomStringConvertible` is what makes `"\(error)"` print exactly that.
 public struct FeedFetchError: Error, CustomStringConvertible, Sendable {
@@ -28,7 +28,7 @@ public struct FeedFetchError: Error, CustomStringConvertible, Sendable {
 }
 
 /// The slice of `URLSession` the fetcher uses, so tests can answer with canned
-/// responses instead of the network — the Dart `MockClient` pattern, one method.
+/// responses instead of the network — the old `MockClient` pattern, one method.
 /// `URLSession` already satisfies it.
 public protocol FeedHTTPClient: Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
@@ -70,7 +70,7 @@ public struct FeedFetcher: FeedFetching {
 
     /// GETs `url`, sending `If-None-Match: etag` when the feed has one stored.
     public func fetch(url: String, etag: String?) async throws -> FeedFetch {
-        // Dart let `Uri.parse` and the http client reject a source that cannot
+        // The old app let `Uri.parse` and the http client reject a source that cannot
         // be requested; here the two failure shapes (an unparseable string, and
         // a URL no transport speaks) get one honest sentence up front.
         guard let validated = URL(string: url), validated.scheme == "http" || validated.scheme == "https" else {
@@ -91,7 +91,7 @@ public struct FeedFetcher: FeedFetching {
         // body it stored, so the revalidation answer never arrives and "up to
         // date" becomes a pointless re-sync. The fetcher does its own
         // revalidation with the stored etag; the cache would only get in its
-        // way. Dart's http client kept no cache, so this line is the port's
+        // way. The old app's http client kept no cache, so this line is the port's
         // one added decision — pinned by the real-server test.
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let etag {

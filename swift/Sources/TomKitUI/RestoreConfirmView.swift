@@ -1,11 +1,11 @@
 import SwiftUI
 import TomKit
 
-/// The restore/undo confirmation — `restore_backup.dart`'s `_restoreDialog`
+/// The restore/undo confirmation — the old restore dialog's `_restoreDialog`
 /// word for word: the file's stamp, its counts set against the live
 /// database's, and the three warnings, one title and stamp sentence apart
 /// between the restore and the undo. `undo` changes the words and not the
-/// mechanics (Dart's own comment says it): the app's safety copy is a backup
+/// mechanics (the old app's own comment says it): the app's safety copy is a backup
 /// like any other, so the undo dialog carries all three warnings too — the
 /// second one is true *because* an undo is itself undoable — and its
 /// confirm button is "Replace everything" there as well.
@@ -14,7 +14,7 @@ import TomKit
 /// the only thing that writes: the presenter already read and checked the
 /// file (nothing this sheet shows could fail for being malformed — the
 /// malformed file never reached here), so its only failure surface is the
-/// write itself, and Dart's threw past the dialog into a `showError` with
+/// write itself, and the old app threw past the dialog into a `showError` with
 /// the database untouched.
 @MainActor
 struct RestoreConfirmView: View {
@@ -45,7 +45,7 @@ struct RestoreConfirmView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(prompt.undo ? "Undo the last restore?" : "Restore this backup?")
                 .font(.headline)
-            // Dart drew this line in blueGrey — the calm tint, neither an
+            // The old app drew this line in blueGrey — the calm tint, neither an
             // error nor a warning; the ordinary secondary label is this
             // app's idiom for that (the due screen's severity comment).
             Text(prompt.undo
@@ -63,7 +63,7 @@ struct RestoreConfirmView: View {
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.restoreDialog)
             // The two columns the user is comparing, in table order and in
-            // the bold header Dart used, its number columns right-aligned.
+            // the bold header the old app used, its number columns right-aligned.
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
                 GridRow {
                     Text("")
@@ -118,7 +118,7 @@ struct RestoreConfirmView: View {
             }
         }
         .padding()
-        // Dart's dialog content was 380 wide; the archive sheet's idiom of
+        // The old app's dialog content was 380 wide; the archive sheet's idiom of
         // a fixed frame applies here at that width.
         .frame(width: 380)
         .onAppear {
@@ -151,7 +151,7 @@ struct RestoreConfirmView: View {
     }
 
     /// One table row: the label, and the two counts the user is comparing —
-    /// bare numbers, as Dart's `'${row.$2}'` printed them.
+    /// bare numbers, as the old app's `'${row.$2}'` printed them.
     private func countRow(_ label: String, _ backup: Int64, _ live: Int64) -> some View {
         GridRow {
             Text(label)
@@ -193,7 +193,7 @@ struct RestoreConfirmView: View {
     }
     #endif
 
-    /// Backing out is an answer too: Dart's `cancelled` outcome snacked —
+    /// Backing out is an answer too: the old app's `cancelled` outcome snacked —
     /// restore and undo name it differently because what was abandoned
     /// differs, "Restore cancelled" for a file never applied and "Undo
     /// cancelled" for the way back declined.

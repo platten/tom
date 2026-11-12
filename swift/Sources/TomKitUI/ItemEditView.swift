@@ -10,9 +10,9 @@ struct ItemEditTarget: Identifiable {
     let initialText: String
 }
 
-/// The item text editor — `person_screen.dart`'s `_editItem` dialog ported as
+/// The item text editor — the old person screen's `_editItem` dialog ported as
 /// a sheet: titled "Edit item", one field (identifier `item-edit`) with
-/// Dart's hint, Cancel, and a Save that only closes the sheet when
+/// The old app's hint, Cancel, and a Save that only closes the sheet when
 /// `renameItem` accepted the text — an empty-after-trim rename publishes
 /// "An item needs text" and stays open to fix, live's snackbar-and-stay.
 ///

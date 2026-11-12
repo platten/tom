@@ -2,7 +2,7 @@ import XCTest
 
 @testable import TomKit
 
-/// The drift gate that replaced flutter_rust_bridge's mirrors: every golden
+/// The drift gate that replaced the generated surface's mirrors: every golden
 /// fixture Rust writes is decoded here and each field is asserted against the
 /// bytes in the file. If either side changes a wire type without the other,
 /// this suite says so. (No dylib needed — these are pure decodes.)

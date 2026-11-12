@@ -3,7 +3,7 @@ import XCTest
 @testable import TomKit
 
 /// The service round-trip over a real Rust core: every test opens a fresh
-/// in-memory database through the loaded dylib — the `bridge_smoke_test.dart`
+/// in-memory database through the loaded dylib — the old bridge smoke test
 /// trick (dlopen the debug cdylib), with typed calls instead of a smoke ping.
 /// Nothing here touches the real `~/.tom`.
 ///

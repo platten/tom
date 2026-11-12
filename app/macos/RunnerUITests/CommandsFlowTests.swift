@@ -1,6 +1,6 @@
 import XCTest
 
-// Port of the Dart `commands_test.dart` group "the keys" — the chord half of
+// Port of the old commands suite's group "the keys" — the chord half of
 // the command contract: every shortcut reaches the same handler its menu item
 // reaches, from every screen, with the per-screen wording both sides wrote, a
 // second pass while busy refused rather than crashed, and ⌘Z inside a field
@@ -18,9 +18,9 @@ import XCTest
 // claims — People (whose view claims nothing) and Search (which claims only
 // ⌘F) — answer ⌘R from the shell's floor claim, which shipped as a
 // placeholder. The first beat below is the failing witness of that, and the
-// floor's wiring into `refreshFeedsFromHome` (Dart's floor was home's own
+// floor's wiring into `refreshFeedsFromHome` (the old app's floor was home's own
 // handler; DueView already claims the same function) is the production change
-// it drives. The remaining beats are ports of Dart beats whose doors were
+// it drives. The remaining beats are ports of the old app's beats whose doors were
 // already wired; they ride the new chord channel, which is itself the new
 // coverage (the ledger's coverage-re-port rulings).
 //
@@ -34,7 +34,7 @@ import XCTest
 //
 // The busy beat does not schedule its own pass — it lets the launch's own
 // startup pass (one pass ~4 s after the model starts, `FeedRefresher.arm`)
-// own the in-flight state, exactly as Dart's comment described that beat
+// own the in-flight state, exactly as the old app's comment described that beat
 // ("started by the schedule rather than by the key"). `delayMs` on the canned
 // path holds the reply while the seen-file record lands at once, so the test
 // knows the pass is in flight by the fact rather than by a sleep, and every
@@ -72,7 +72,7 @@ final class CommandsFlowTests: XCTestCase {
     }
 
     /// The seen file's recorded `If-None-Match` values in arrival order (nil
-    /// where the client sent none) — the port of Dart's `sentTokens` tokens.
+    /// where the client sent none) — the port of the old app's `sentTokens` tokens.
     private func seenTokens(_ directory: URL) -> [String?] {
         let url = directory.appendingPathComponent("feed-seen.jsonl")
         guard let data = try? Data(contentsOf: url) else { return [] }
@@ -161,7 +161,7 @@ final class CommandsFlowTests: XCTestCase {
             .appendingPathComponent("before-restore.json")
     }
 
-    /// Dart's save beat on the keys the export file proved: the name field
+    /// The old app's save beat on the keys the export file proved: the name field
     /// bridges, its buttons do not, so Return IS the save; the panel's exit
     /// is awaited before the file is polled.
     private func exportViaPanel(_ app: XCUIApplication, to file: URL) throws {
@@ -243,7 +243,7 @@ final class CommandsFlowTests: XCTestCase {
     /// RED witness the class was written for — while the shell's floor claim
     /// carries its placeholder, the chord here answers the placeholder and
     /// this beat fails; the floor wired into home's own refresh handler is
-    /// what greens it, exactly as Dart's floor answered home's handler.
+    /// what greens it, exactly as the old app's floor answered home's handler.
     func testFloorRefreshChordAnswersHomeSentencesOnPeopleAndSearch() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "commands-floor"),
@@ -272,7 +272,7 @@ final class CommandsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's per-screen wordings: the home screen refuses ⌘R with the
+    /// The old app's per-screen wordings: the home screen refuses ⌘R with the
     /// schedule sentence while the feeds screen — which has no schedule guard
     /// at all — says nothing is fetchable. Both screens' claims were already
     /// wired; this beat is the ports' ride on the new chord channel (the
@@ -303,14 +303,14 @@ final class CommandsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's ⌘R-fetches beat, witnessed through the chord channel where the
+    /// The old app's ⌘R-fetches beat, witnessed through the chord channel where the
     /// home handler can reach it without racing its own launch: the launch's
     /// startup pass fetches the never-checked seed feed (the row's "checked"
     /// segment is the witness that pass completed — a sync alone never
     /// stamps it), and the chord on the feeds screen then FORCES a refetch:
     /// the stored ETag rides the second request and the server answers 304,
     /// so "up to date" is the conditional path's own sentence, and the seen
-    /// file is Dart's `sentTokens` read from the other end of the socket.
+    /// file is the old app's `sentTokens` read from the other end of the socket.
     func testRefreshChordFromFeedsRefetchesConditionallyWhenFree() throws {
         let directory = TomAppSession.scratch(prefix: "commands-fetch")
         let app = TomAppSession.launch(
@@ -357,7 +357,7 @@ final class CommandsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's busy beat: with a pass genuinely in flight — the launch's own
+    /// The old app's busy beat: with a pass genuinely in flight — the launch's own
     /// startup pass, its reply held by `delayMs` while its request stands
     /// recorded in the seen file — a second refresh is refused on every door
     /// the user can press, in each door's own sentence, and adds no request
@@ -427,7 +427,7 @@ final class CommandsFlowTests: XCTestCase {
         )
 
         // Refusals refuse: the whole exchange asked the server exactly the
-        // one question the in-flight pass asked — Dart's exactly-one-request
+        // one question the in-flight pass asked — the old app's exactly-one-request
         // assertion read off the wire.
         XCTAssertEqual(
             waitSeen(directory, atLeast: 1), 1,
@@ -442,7 +442,7 @@ final class CommandsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's ⌘N beat on the chord door: the same handler the menu leaf fires
+    /// The old app's ⌘N beat on the chord door: the same handler the menu leaf fires
     /// (the floor's `presentPersonForm`), the form's own first-field focus
     /// grant arriving under a chord-opened sheet exactly as under a leaf-opened
     /// one, and the submit reaching the row — "Added Bob".
@@ -466,7 +466,7 @@ final class CommandsFlowTests: XCTestCase {
         try TomAppSession.pressFocused(app, identifier: "person-name")
         XCTAssertTrue(
             TomAppSession.textElement(app, "Added Bob").waitForExistence(timeout: 10),
-            "the chord-opened form never snacked Dart's add sentence"
+            "the chord-opened form never snacked the old app's add sentence"
         )
         try TomAppSession.menu(app, "TOM Test", "Go to People")
         try TomAppSession.wait(app, identifier: "people")
@@ -510,7 +510,7 @@ final class CommandsFlowTests: XCTestCase {
         )
         XCTAssertTrue(
             TomAppSession.textElement(app, "Export cancelled").waitForExistence(timeout: 10),
-            "the ⌘E panel cancel never said Dart's sentence"
+            "the ⌘E panel cancel never said the old app's sentence"
         )
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: files.path)
         XCTAssertTrue(
@@ -531,7 +531,7 @@ final class CommandsFlowTests: XCTestCase {
         cancel.click()
         XCTAssertTrue(
             TomAppSession.textElement(app, "Restore cancelled").waitForExistence(timeout: 10),
-            "the ⌘O panel cancel never said Dart's sentence"
+            "the ⌘O panel cancel never said the old app's sentence"
         )
         XCTAssertTrue(
             TomAppSession.element(app, identifier: "restore-dialog")
@@ -540,7 +540,7 @@ final class CommandsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's once-then-caret ⌘F beat, reshaped to the launch the caret can
+    /// The old app's once-then-caret ⌘F beat, reshaped to the launch the caret can
     /// live in (the Task 13 ruling): standing ON the search screen with a
     /// query typed, a second ⌘F must not move or clear anything, and the
     /// caret lands on the field — proven the SearchFlowTests way, by typing
@@ -650,7 +650,7 @@ final class CommandsFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's "the copy makes Undo live" beat on the menu door: after a real
+    /// The old app's "the copy makes Undo live" beat on the menu door: after a real
     /// restore, the flattened File leaf reads enabled (the MenuBarTests idiom
     /// — `isEnabled` answers through a closed bar), the leaf's click asks its
     /// question, and a walked Cancel leaves everything standing.
@@ -714,7 +714,7 @@ final class CommandsFlowTests: XCTestCase {
         try cancelDialog(app)
         XCTAssertTrue(
             TomAppSession.textElement(app, "Undo cancelled").waitForExistence(timeout: 10),
-            "the undo cancel never said Dart's exact sentence"
+            "the undo cancel never said the old app's exact sentence"
         )
         XCTAssertTrue(
             undoCard(app, path: slot.path).waitForExistence(timeout: 10),

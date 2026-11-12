@@ -4,7 +4,7 @@ import XCTest
 @testable import TomKit
 
 // The one lifetime object the screens stand on, and the queue they report to.
-// What `main.dart` did inline at launch — build the service, read the stored
+// What the old shell did inline at launch — build the service, read the stored
 // policy before the schedule exists, hold the scope that is never disposed,
 // start the schedule after everything else — is what these tests pin into a
 // type. The queue semantics port as-is per the design's ruling: "brief
@@ -156,7 +156,7 @@ final class AppModelTests: XCTestCase {
     // Task 9 moves the queue screen's two model-side promises into `AppModel`:
     // a due row selects its person over in People (the People screen reads
     // `selectedPersonId` once it exists), and the home-screen ⌘R wording —
-    // `home_screen.dart`'s `_refreshFeeds` ported sentence-for-sentence, one
+    // The old home screen's `_refreshFeeds` ported sentence-for-sentence, one
     // test per branch so the sentence that appears pins the branch that fired.
 
     /// A row press moves the detail to People and remembers which person,
@@ -174,10 +174,10 @@ final class AppModelTests: XCTestCase {
 
     // Task 10 moves the person form's model-side promises here: the sheet's
     // presentation (add or edit — the id is the whole difference), the
-    // submit that `home_screen.dart`'s `_addPerson` and `_PeopleScreen`'s save
+    // submit that the old home screen's `_addPerson` and `_PeopleScreen`'s save
     // did around their routes, the archive pair behind the list's restore
     // button, and the revision counter that tells the split views their data
-    // moved (Dart refreshed queue and list together on one screen; here one
+    // moved (the old app refreshed queue and list together on one screen; here one
     // bump makes both re-read).
 
     /// Adding through the form creates the person, closes the sheet, reports
@@ -283,7 +283,7 @@ final class AppModelTests: XCTestCase {
 
     /// Branch 1: "unscheduled" outranks everything — even a database with no
     /// feeds whatsoever reports the missing schedule, not the missing feed,
-    /// exactly as the Dart handler checked `scheduled` first.
+    /// exactly as the old handler checked `scheduled` first.
     func testHomeRefreshWithoutScheduleSaysThereIsNothingToRefresh() async throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -381,7 +381,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// Branch 5: failures outrank ordinary lines, and every failed feed is
-    /// named — the joined sentence the Dart handler built from
+    /// named — the joined sentence the old handler built from
     /// `failed.map(…).join(' · ')`.
     func testHomeRefreshJoinsEveryFailedFeedLine() async throws {
         try skipUnlessBridgeBuilt()
@@ -514,7 +514,7 @@ final class AppModelTests: XCTestCase {
     // reopen), the item-text rename with live's guard sentence, the meeting
     // edit with its two guards, and the meeting delete that keeps the items
     // it spawned (the dialog promises exactly that). Each is the model half
-    // of a Dart callback on `person_screen.dart` — service call, revision
+    // of an old-app callback on the old person screen — service call, revision
     // bump, and the words live said (usually none).
 
     /// A person with one meeting and two open items, the shape most of these
@@ -536,7 +536,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// The detail's back button: the section stays People, the person clears
-    /// — Dart's popped route, expressed as the one property the drill-in set.
+    /// — the old app's popped route, expressed as the one property the drill-in set.
     func testShowPersonListDropsThePersonAndKeepsPeopleSelected() throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -795,14 +795,14 @@ final class AppModelTests: XCTestCase {
 
     // Task 12 moves the record screen's model side here: the meeting created
     // with its spawned items (`createMeeting(draft:)`'s `newActionItems`), and
-    // the two refusal sentences `record_screen.dart`'s `_save` checked before
-    // anything was sent — in Dart's order, summary before duration, because
+    // the two refusal sentences the old record screen's `_save` checked before
+    // anything was sent — in the old app's order, summary before duration, because
     // that is the order the snackbars appeared.
 
     /// A record creates the meeting and its items: the summary trims, a blank
     /// duration is genuinely *no* duration, a blanked channel is nil, and the
-    /// notes ride raw — Dart passed `_notes.text` untrimmed. Item texts trim
-    /// per Dart's `_save` (map-then-where-notEmpty), blank rows dropped, and
+    /// notes ride raw — the old app passed `_notes.text` untrimmed. Item texts trim
+    /// per the old app's `_save` (map-then-where-notEmpty), blank rows dropped, and
     /// the survivors spawn from the new meeting in order — Review deck first,
     /// Book offsite second, the exact ids the flow test later fires. Success
     /// says nothing, the way live popped back.
@@ -866,7 +866,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// The duration refusal: neither empty nor a whole number, and — in
-    /// Dart's order — only reached once the summary has already passed.
+    /// The old app's order — only reached once the summary has already passed.
     func testRecordingWithANonNumericDurationRefusesAndSaysWhy() throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -893,7 +893,7 @@ final class AppModelTests: XCTestCase {
 
     // MARK: - Search state (Task 13)
 
-    /// The person, meeting and item all carrying the word, the shape Dart's
+    /// The person, meeting and item all carrying the word, the shape the old app's
     /// search fixture keeps: the snippet is the wire's `<mark>`-wrapped text
     /// exactly as `search_results.json` shows it.
     private func seededSearchShape(_ service: TomService) throws {
@@ -911,11 +911,11 @@ final class AppModelTests: XCTestCase {
         )
     }
 
-    /// The query lives on the model, not the view: Dart's search screen stayed
+    /// The query lives on the model, not the view: the old app's search screen stayed
     /// mounted under a pushed person route, so backing out returned to the
     /// SAME query and results — a section switch unmounts the native screen,
     /// and model-held state is what re-renders the same thing on re-entry.
-    /// Blank clears, Dart's `_search` verbatim: trim, blank → results nil.
+    /// Blank clears, the old app's `_search` verbatim: trim, blank → results nil.
     func testSearchBlankClearsResults() throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -955,7 +955,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(item.snippet.contains("revenue"))
     }
 
-    /// A failed fetch shows NOTHING and reports nothing: Dart's `_search`
+    /// A failed fetch shows NOTHING and reports nothing: the old app's `_search`
     /// swallowed the throw into `results = null`, and the run must not
     /// publish either — a search that cannot reach the database is not an
     /// event worth a banner. (`TomService.close()` is idempotent — TomService.swift:32
@@ -978,7 +978,7 @@ final class AppModelTests: XCTestCase {
     // MARK: - Feeds screen state (Task 14)
 
     // Task 14 moves the feeds screen's own ⌘R wording and the interval
-    // choice's store-first order here. The feeds ⌘R is `feeds_screen.dart`'s
+    // choice's store-first order here. The feeds ⌘R is the old feeds screen's
     // `_refreshFromCommand` ported: NO schedule guard (the buttons on this
     // screen are the manual version of the schedule's attempts and answer
     // even under "never"), a running pass points at the spinners rather than
@@ -988,7 +988,7 @@ final class AppModelTests: XCTestCase {
 
     /// The schedule guard home has is absent here: even a refresher explicitly
     /// unscheduled answers the missing-feed sentence, because on this screen
-    /// a manual press works under "never" (feeds_screen.dart's own comment).
+    /// a manual press works under "never" (the old feeds screen's own comment).
     func testFeedsScreenRefreshWithNoURLFeedSaysThereIsNothingToFetch() async throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -1114,7 +1114,7 @@ final class AppModelTests: XCTestCase {
     /// A refused interval (0 is below the core's floor) publishes the core's
     /// own sentence verbatim, and NOTHING else moves: the store keeps its
     /// number, the policy keeps its interval, the scheduler was never touched
-    /// — Dart's `_chooseMinutes` only re-armed after the store accepted. The
+    /// — the old app's `_chooseMinutes` only re-armed after the store accepted. The
     /// sentence is the WHOLE `err` envelope text: the hand-written wire says
     /// the message is `TomError`'s Display, "written to be shown to the
     /// user" (dispatch.rs), and Validation's Display is deliberately
@@ -1140,15 +1140,15 @@ final class AppModelTests: XCTestCase {
 
     // MARK: - Report kinds (Task 15)
 
-    // Dart kept two snackbars: `_report` said ordinary things in grey and
-    // `showProblem`/`showError` said failures in red (`common.dart:44–52`).
+    // The old app kept two snackbars: `_report` said ordinary things in grey and
+    // `showProblem`/`showError` said failures in red (the old shared helpers).
     // The branches above already pin WHICH sentence appears at each site;
     // what the UI tests cannot pin is the color — red-versus-grey is
     // invisible to the accessibility runner — so the KIND each sentence
     // publishes as is pinned here, one branch at a time, per the brief's
     // classification table.
 
-    /// A failed home pass publishes its joined line as a PROBLEM — Dart's
+    /// A failed home pass publishes its joined line as a PROBLEM — the old app's
     /// `showProblem` — while the guards above it answer ordinary (pinned by
     /// the next test).
     func testFailedHomePassPublishesAProblemNotAnOrdinaryReport() async throws {
@@ -1173,7 +1173,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// The refusal sentences stay ordinary: every `_refreshFeeds` guard
-    /// answered Dart's `_report`, not `showProblem` — "there is no schedule"
+    /// answered the old app's `_report`, not `showProblem` — "there is no schedule"
     /// is a fact about a switch, not a failure.
     func testHomeGuardSentencesStayOrdinaryKind() async throws {
         try skipUnlessBridgeBuilt()
@@ -1187,7 +1187,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// "Nothing was fetched — see the card on this screen" points at a red
-    /// card: Dart wrote it through `showProblem` (`home_screen.dart`), so
+    /// card: the old app wrote it through `showProblem` (the old home screen), so
     /// the sentence is problem-kind like the card it names.
     func testNothingWasFetchedHomeLineIsAProblem() async throws {
         try skipUnlessBridgeBuilt()
@@ -1212,7 +1212,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.reports.visible[0].problem)
     }
 
-    /// The feeds screen's failed join is the same red join Dart's
+    /// The feeds screen's failed join is the same red join the old app's
     /// `_refreshAll` published through `showProblem`.
     func testFeedsScreenFailedJoinIsAProblem() async throws {
         try skipUnlessBridgeBuilt()
@@ -1235,7 +1235,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.reports.visible[0].problem)
     }
 
-    /// The interval refusal is Dart's `_chooseMinutes` `showError` — red —
+    /// The interval refusal is the old app's `_chooseMinutes` `showError` — red —
     /// and its sentence is the core's own (pinned verbatim above); this adds
     /// the color that sentence carries.
     func testRefusedIntervalPublishesTheCoreSentenceAsAProblem() throws {
@@ -1250,7 +1250,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.reports.visible[0].problem)
     }
 
-    /// `refreshAll()` is the toolbar button's method — Dart's `_refreshAll`
+    /// `refreshAll()` is the toolbar button's method — the old app's `_refreshAll`
     /// called straight from the button, guards and all its joins living in
     /// AppModel so the ⌘R handler can delegate to it. A failed join here is
     /// the same red sentence the command path publishes.
@@ -1304,7 +1304,7 @@ final class AppModelTests: XCTestCase {
     }
 
     /// A per-feed button press publishes the attempt's own line, RED when
-    /// the fetch failed — Dart's `_refreshFeed` branched red-versus-plain on
+    /// the fetch failed — the old app's `_refreshFeed` branched red-versus-plain on
     /// the attempt, and that branch is view logic with a decision in it, so
     /// it lives in AppModel where it can be pinned.
     func testRefreshOneFeedFromFeedsMarksAFailedAttemptAProblem() async throws {

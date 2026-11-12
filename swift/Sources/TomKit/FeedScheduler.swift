@@ -1,7 +1,7 @@
 import Foundation
 
 // The schedule `FeedRefresher` arms lives behind this seam so a test can speak
-// of tomorrow: the Dart original armed plain `Timer`s on a wall clock no test
+// of tomorrow: the old implementation armed plain `Timer`s on a wall clock no test
 // could move, and this port must be able to hand the refresher a fake whose
 // actions fire when the test says, and an injected instant to stamp with.
 
@@ -31,7 +31,7 @@ public protocol FeedScheduling: Sendable {
 }
 
 /// The production scheduler: Foundation `Timer`s on the main run loop, one-for-one
-/// the successors of the `Timer.scheduledTimer` pair the Dart port armed — same
+/// the successors of the `Timer.scheduledTimer` pair the old port armed — same
 /// default run-loop mode, so a held-open menu silences feed ticks exactly as it
 /// did there, and the refresher's own `[weak self]` capture is what keeps a
 /// forgotten timer from keeping the refresher alive.

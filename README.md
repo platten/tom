@@ -6,25 +6,18 @@ items, calendar feeds, full-text search. SQLite in, SwiftUI out.
 The live app is the native one: a SwiftUI shell (`app/macos/Runner`) over
 the Swift UI library (`swift/Sources/TomKitUI`) and the Swift logic core
 (`swift/Sources/TomKit`), which speaks to the Rust core over the
-hand-written JSON-over-C `ffi/` surface. The Flutter app (`app/`) is
-pending removal — it builds and ships nothing anymore — and its Dart suite
-runs on as the frozen behavioral spec until Stage 2 deletes it (the
-migration's rule: the Dart tests are the spec being ported against, never
-edited to match a ported bug).
+hand-written JSON-over-C `ffi/` surface.
 
 ## Layout
 
 - `rust/core/` — `tom-core`: domain types, SQLite repository (+FTS5 search),
   service layer. Plain `cargo test`, no FFI concerns.
-- `rust/bridge/` — `tom-bridge`, two surfaces side by side: `ffi/` is the
+- `rust/bridge/` — `tom-bridge`, one surface: `ffi/` is the
   hand-written JSON-over-C ABI the native app speaks (`tom_open`/`tom_call`/
   `tom_free_string`/`tom_close`, contract in `include/tom_bridge.h`, golden
   fixtures under `tests/fixtures` pinned by both the Rust dispatch tests and
-  the Swift ones); `api/` is the flutter_rust_bridge surface feeding the
-  pending-removal Flutter app — every method sync (local SQLite
-  transactions), crossed types *mirrored* in `rust/bridge/src/api/mirrors.rs`
-  — when you change a wire type there, update its dummy there too; generated
-  static checks turn drift into a compile error. Wire conventions
+  the Swift ones — changing a wire shape means regenerating them with
+  `UPDATE_FIXTURES=1`, and both sides read the same bytes). Wire conventions
   (dispatch.rs): request `{"method":"snake_case_name","params":{…}}` with
   `params` always present (`{}` if empty), response `{"ok":…}` /
   `{"err":"one sentence for the user"}`, enums lowercase strings, dates
@@ -37,8 +30,8 @@ edited to match a ported bug).
   `CalendarDay` and `TomTimestamp` (`Domain.swift`, `Bridge.swift`).
   `AppModel` is the one lifetime object the shell holds: service, router,
   feed schedule and report stack — created once at launch, and its
-  `startSchedule()` is called only from that launch, never from a view, which
-  is `main.dart`'s rule kept for the same reason it had one (a timer started
+  `startSchedule()` is called only from that launch, never from a view, a rule
+  kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
   launched behavior). `Navigation.swift` holds `TomSection` — the four sidebar
   destinations: Due, People, Feeds, Search.
@@ -51,12 +44,10 @@ edited to match a ported bug).
   launches, content minimum 720×560, default size 960×700. The *Embed Rust
   bridge* Run Script phase stays: cargo release build → dylib into
   `Contents/Frameworks` → ad-hoc sign. `RunnerUITests/` is the XCUITest flow
-  suite described under Dev loop. (`AppDelegate.swift`,
-  `MainFlutterWindow.swift` and `Base.lproj/MainMenu.xib` sit on disk
-  unreferenced — Flutter fossils, and Stage 2 deletes them.)
-- `app/` — the Flutter app, pending removal: no build product, and its Dart
-  suite is the behavioral spec Stage 1 ports against. Its sentences below
-  that name Dart files describe that frozen spec, not what runs.
+  suite described under Dev loop.
+- `app/` — the shell's home: `macos/` (the Xcode project just described) and
+  `build/`, the disposable derived-data directory dev.sh and the release
+  scripts hand to xcodebuild. Nothing else lives here.
 
 The screens: a due queue (counted header, "13d overdue" severity lines,
 "Last met …", "weekly · N open items" — with a booked calendar event
@@ -105,24 +96,20 @@ calendar needs. It lives in a `settings` key/value table (migration
 someone else's data leaves this machine's choice alone, and switching it to
 never stops the ticks without disabling the fetch buttons.
 
-Transient reports go through a queue (`TomKit/ReportQueue.swift`), the
-semantics the Dart snack bars had, adapted in exactly one way: sentences
-stack and appear in order, so back-to-back operations both report, but while
-Dart's messenger expired each bar on its own fixed four-second clock, these
-live until the user dismisses them (every banner carries its own xmark) —
-dismissal belongs to the user, and a queue that expires nothing by clock
-cannot hand a UI test a timing race — so instead the stack is bounded: it
-keeps its newest four and the oldest falls off when a newer one arrives, the
-same wall-proof the clock bought, taken clock-free.
+Transient reports go through a queue (`TomKit/ReportQueue.swift`): sentences
+stack and appear in order, so back-to-back operations both report, but a bar
+never expires on its own clock — these live until the user dismisses them
+(every banner carries its own xmark) — dismissal belongs to the user, and a
+queue that expires nothing by clock cannot hand a UI test a timing race — so
+instead the stack is bounded: it keeps its newest four and the oldest falls
+off when a newer one arrives, wall-proof taken clock-free.
 
 The shell also exports the whole database as one pretty-printed JSON document
 (`Service::export_json` — archived people and done items included), through a
 real `NSSavePanel` it runs itself with a `suggestedName` (`TomRootView.runExportBackup`);
 success names the chosen path and cancel says "Export cancelled" and writes
-nothing. (The Dart app reached the same panels through tagged
-`MethodChannel`s, because there a bare `nil` is indistinguishable from an
-unimplemented channel; the native shell owns its panels outright, so no reply
-can be mistaken.) That document is also what `restore_json` reads back
+nothing. (The shell owns its panels outright, so no reply can be mistaken.)
+That document is also what `restore_json` reads back
 (`service/restore.rs`); because a restore *replaces* every row — a row the
 file does not mention is a row the user had deleted — it is two service
 calls with the user between them: `check_restore_json` previews the file's
@@ -159,11 +146,9 @@ and there is one declaration and no second writing of it: the `TomCommand`
 enum in `swift/Sources/TomKit/CommandRouter.swift` carries the label, the
 tooltip and the chord; the SwiftUI `.commands` builder in `TomApp.swift` reads
 that enum, and chords come along with the buttons that declare them, so a
-changed label or key is a changed menu with nothing to keep in step. (The Dart
-app behind the same table wrote it out twice — a serialized
-`PlatformMenuBar` *and* `CallbackShortcuts` bindings — because writing them
-twice is how a menu ends up lying about the keys it answers; here there is no
-second writing at all.)
+changed label or key is a changed menu with nothing to keep in step. (Writing
+a menu out twice is how a menu ends up lying about the keys it answers; here
+there is no second writing at all.)
 
 | Key      | Command               | Menu |
 | -------- | --------------------- | ---- |
@@ -187,13 +172,9 @@ window is the app — and the four commands above; View holds its three.
 The Edit menu is where the native app gains most from the switch: it is the
 real responder chain's — Undo, Redo, Cut, Copy, Paste and Select All answered
 by App Kit behind SwiftUI's own text fields, with App Kit's tail (Writing
-Tools, Start Dictation… and Emoji & Symbols) working for the same reason. The
-Flutter build had to *fight* this menu, because a native menu item's key
-equivalent is matched before the key reaches the Flutter view, so the app had
-to point those items at Flutter's own text intents or they would have stolen
-⌘X, ⌘C, ⌘V, ⌘A and ⌘Z from the field being edited; and the old no-reserved-chord
-promise ("those keys stay with the text field") is simply how App Kit behaves
-now.
+Tools, Start Dictation… and Emoji & Symbols) working for the same reason —
+those keys stay with the text field because that is simply how App Kit
+behaves.
 
 Who answers is separate from what the commands are, because a menu bar is not a
 view tree. `CommandRouter` holds a claim stack: the shell claims all seven at
@@ -206,10 +187,9 @@ into its own field instead of pushing a second search screen on top of the
 first — and the same for ⌘⇧F and ⌘R once the feeds screen is open. The
 destination commands deep-link by selecting their sidebar row, the same move a
 row click makes, because the selection is the model's, not a route pushed on
-top of it. Divergence, deliberate and ledgered: the Dart bar re-serialized its
-whole description on every claim change, while SwiftUI items are static and
-resolve *at invoke* against the claim stack — so the Dart rebuild-on-claim
-assertion ports as "the right handler answers", not "the menu redrew".
+top of it. SwiftUI items are static and resolve *at invoke* against the claim
+stack — so what gets asserted is "the right handler answers", not "the menu
+redrew".
 
 Only Undo Last Restore is ever greyed out. The other reasons a command cannot run
 — a fetch pass already in flight, no URL feed stored — are true for a moment and
@@ -225,45 +205,35 @@ route the migration's feasibility spike proved works for the app's own bar,
 even though driving *another* application's menus is refused on this machine
 (`-1719`, and `screencapture` denied) and a widget-style test never mounts a
 bar at all. The bar is built by SwiftUI from `TomApp`'s scene and `.commands`
-alone: no nib loads at launch (`NSMainNibFile` is empty, and
-`Base.lproj/MainMenu.xib`, still on disk, compiles into nothing).
+alone: no nib loads at launch (`NSMainNibFile` is empty).
 
 ## Dates
 
 Date-only values travel the wire as `"YYYY-MM-DD"` and timestamps as
 ISO-8601 UTC; the golden fixtures pin the shapes and TomKit's `CalendarDay`
-and `TomTimestamp` codecs are their Swift home. On the Dart side (until
-Stage 2 deletes it) `NaiveDate` ↔ `DateTime` values travel as UTC-midnight
-microseconds: build them with `DateTime.utc(y, m, d)`; received ones equal
-`DateTime.utc(...)` exactly.
+and `TomTimestamp` codecs are their Swift home.
 
 ## Dev loop
 
-All commands from the repo root. Toolchain pins: flutter_rust_bridge
-**2.13.0** everywhere (codegen binary, Rust runtime dep, Dart package) —
-only while the pending-removal Dart surface compiles; Stage 2 drops the
-pins. `./tool/dev.sh` is the whole loop scripted, in the one order that
+All commands from the repo root. Rust is edition 2024 on stable.
+`./tool/dev.sh` is the whole loop scripted, in the one order that
 works.
 
 ```sh
-flutter_rust_bridge_codegen generate      # see note below
 cargo test --workspace                    # core logic, no UI needed
-cargo build -p tom-bridge                 # debug dylib BOTH suites dlopen
+cargo build -p tom-bridge                 # debug dylib the Swift suite dlopens
 (cd swift && swift test)                  # the native logic suite — load-bearing
-(cd app && flutter test && flutter analyze)   # the Dart spec, still green, frozen
 DEVELOPER_DIR=… xcodebuild -project app/macos/Runner.xcodeproj -scheme Runner \
   -configuration Debug -derivedDataPath app/build/macos build
 ```
 
-The generated glue (`rust/bridge/src/frb_generated.rs`,
-`app/lib/src/rust/`) is gitignored. On a fresh clone run
-`flutter_rust_bridge_codegen generate` **before** `cargo build` — the bridge
-crate does not compile without it.
+A fresh clone needs nothing before the first `cargo build`: the committed
+sources are the whole bridge — no codegen step, no generated glue.
 
 The XCUITest flow suite is deliberately *not* in `dev.sh`: it launches the
 built app for roughly thirty-five minutes, needs the screen unlocked
 (`ioreg -l -w0 | grep -o 'CGSSessionScreenIsLocked"=[A-Za-z]*'` must answer
-nothing), and must never overlap another xcodebuild/swift/flutter run (shared
+nothing), and must never overlap another xcodebuild/swift run (shared
 DerivedData, single-instance app):
 
 ```sh
@@ -321,14 +291,12 @@ plain `file` answers a universal binary with three lines and two of them are
 not paths), and only then hands each bundle to `tool/sign-macos.sh` — so a
 release build always leaves in shippable shape rather than in whatever Xcode's
 ad-hoc signature left it. The window keeps a 720×560 content minimum and
-restores its size and position across launches (a stable `Window` scene id —
-the frame persistence the Flutter-era `MainFlutterWindow` got by frame
-autosave, native now).
+restores its size and position across launches (a stable `Window` scene id).
 
 Both entitlement files keep `com.apple.security.app-sandbox` on, so the app's
 `HOME` is its container and the database lives at
 `~/Library/Containers/com.platen.tom/Data/.tom/tom.db` (verified against a
-release run). Un-sandboxed runs (`cargo test`, `flutter test`, `swift test`)
+release run). Un-sandboxed runs (`cargo test`, `swift test`)
 stay on in-memory databases or hook-redirected temp dirs; `openDefaultTom`
 from a plain shell would use `~/.tom/tom.db`. The same files grant
 `com.apple.security.files.user-selected.read-write`, which is what lets the

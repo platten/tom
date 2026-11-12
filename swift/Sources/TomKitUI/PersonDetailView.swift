@@ -1,14 +1,14 @@
 import SwiftUI
 import TomKit
 
-/// The person detail — `person_screen.dart` ported: a toolbar (back, record,
+/// The person detail — the old person screen ported: a toolbar (back, record,
 /// edit, archive), the archived card with its Restore, the info card (cadence
-/// line, email, next booking, notes), then Dart's three sections — open items
+/// line, email, next booking, notes), then the old app's three sections — open items
 /// with their four buttons each, recent meetings whose rows open the editor,
 /// and the done list's last twenty with a reopen each. Every sentence is
-/// Dart's verbatim, including the emoji and the × in `carried ×n`.
+/// The old app's verbatim, including the emoji and the × in `carried ×n`.
 ///
-/// The route is Dart's (the ledger's Ruling A): firing a due row or a people
+/// The route is the old app's (the ledger's Ruling A): firing a due row or a people
 /// row lands *here*, and the detail's back returns to the list — live pushed
 /// this screen from both places, and the split detail reproduces that by
 /// branching on `model.selectedPersonId` inside `PeopleView`. The name text
@@ -20,7 +20,7 @@ import TomKit
 /// hosting — the editor's `sheet(item:)` grammar, so the Ruling M placeholder
 /// ("not wired yet") retires with this commit. The detail's archive asks
 /// through the list's shared confirm sheet, and confirming
-/// *backs out to the list* afterwards, because Dart's detail popped on a
+/// *backs out to the list* afterwards, because the old app's detail popped on a
 /// successful archive rather than staying to show the archived card.
 ///
 /// The debug walk follows PeopleView's protocol exactly: a logical `@State`
@@ -250,7 +250,7 @@ public struct PersonDetailView: View {
     }
     #endif
 
-    /// Dart's AppBar trailing row plus the leading back arrow, drawn as a
+    /// The old app's AppBar trailing row plus the leading back arrow, drawn as a
     /// toolbar row at the head of the scroll: back first (walk's first stop),
     /// record, edit, and archive only while she is active.
     @ViewBuilder
@@ -345,7 +345,7 @@ public struct PersonDetailView: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
     }
 
-    /// The info card: Dart's cadence line (`weekly · anchored 2026-…` with
+    /// The info card: the old app's cadence line (`weekly · anchored 2026-…` with
     /// the team segment when there is one — a `CalendarDay`'s description is
     /// already the `YYYY-MM-DD` display form), the email line, the next
     /// booking when a feed has one, and the notes when there are any.
@@ -383,14 +383,14 @@ public struct PersonDetailView: View {
         return line
     }
 
-    /// Dart's section headings, one voice for all three.
+    /// The old app's section headings, one voice for all three.
     private func section(_ title: String) -> some View {
         Text(title)
             .font(.title2.weight(.semibold))
             .padding(.top, 4)
     }
 
-    /// One open item: title and Dart's state line (`new`, `carried ×n`,
+    /// One open item: title and the old app's state line (`new`, `carried ×n`,
     /// `pinned`, joined by " · "), then the four buttons the card had. No
     /// identifier on the body — live's open card carried no key and nothing
     /// waits on it; the buttons keep their own ids because no ancestor
@@ -461,7 +461,7 @@ public struct PersonDetailView: View {
         .padding(.vertical, 4)
     }
 
-    /// Dart's open-card subtitle: new-vs-carried first, then `pinned` only
+    /// The old app's open-card subtitle: new-vs-carried first, then `pinned` only
     /// when pinned, joined the way its list-of-parts `join(' · ')` was.
     private func itemSubtitle(_ item: ActionItem) -> String {
         var parts: [String] = [
@@ -473,7 +473,7 @@ public struct PersonDetailView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// One meeting: live's ListTile — summary, the subtitle line Dart built
+    /// One meeting: live's ListTile — summary, the subtitle line the old app built
     /// (`ymdHm · 30 min · meet`), a trailing pencil to say *editable* — and
     /// the whole row opens the editor. The EditFlow run settled the shape:
     /// wrapping the row in a `Button` merged its two `Text`s into the button
@@ -532,7 +532,7 @@ public struct PersonDetailView: View {
         return line
     }
 
-    /// One done item: the strikethrough title Dart drew, its `done` stamp
+    /// One done item: the strikethrough title the old app drew, its `done` stamp
     /// line, and the reopen arrow. Same no-ancestor-id rule as an open row.
     @ViewBuilder
     private func doneItemRow(_ item: ActionItem) -> some View {
@@ -636,7 +636,7 @@ public struct PersonDetailView: View {
     }
 
     private func openMeeting(_ id: Int64) {
-        // The row exists (Dart guarded on the meeting too) and the person is
+        // The row exists (the old app guarded on the meeting too) and the person is
         // on hand — the editor itself re-reads the meeting on appear.
         guard meetings.contains(where: { $0.id == id }), let person else { return }
         meetingEditTarget = MeetingEditTarget(id: id, personName: person.name)
@@ -650,7 +650,7 @@ public struct PersonDetailView: View {
         }
     }
 
-    /// Dart's `_load`: the person, both item lists (done capped at twenty
+    /// The old app's `_load`: the person, both item lists (done capped at twenty
     /// here, the way its `take(20)` did), the meeting page, and the next
     /// booking — one read, one published sentence if it fails.
     private func reload() {

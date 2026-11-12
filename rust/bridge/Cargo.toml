@@ -1,6 +1,6 @@
 [package]
 name = "tom-bridge"
-description = "FFI surface over tom-core: flutter_rust_bridge (until the Swift migration) and the JSON-over-C ABI"
+description = "FFI surface over tom-core: the hand-written JSON-over-C ABI the native app consumes"
 version.workspace = true
 edition.workspace = true
 
@@ -9,9 +9,6 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
 tom-core = { path = "../core" }
-# Pinned to match the installed flutter_rust_bridge_codegen 2.13.0: the Rust
-# runtime, the pub.dev Dart package, and the codegen must agree on the wire.
-flutter_rust_bridge = { version = "=2.13.0", features = ["chrono"] }
 anyhow = { workspace = true }
 chrono = { workspace = true }
 # The C ABI speaks JSON: `Request` deserialization and the `{"ok": …}` /

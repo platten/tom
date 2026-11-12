@@ -39,7 +39,7 @@ final class ShellTests: XCTestCase {
         let app = TomAppSession.launch(dbDirectory: TomAppSession.scratch(prefix: "shell"))
         defer { app.terminate() }
 
-        // The queue is what the shell shows at its first beat — Dart's home
+        // The queue is what the shell shows at its first beat — the old app's home
         // screen was the queue — and the sidebar carries four rows, each
         // titled and identified.
         try TomAppSession.wait(app, identifier: "due")

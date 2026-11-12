@@ -52,7 +52,6 @@
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		33CC10ED2044A3C60003C045 /* TOM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TOM.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		33CC10F22044A3C60003C045 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Runner/Assets.xcassets; sourceTree = "<group>"; };
-		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
 		33CC10F72044A3C60003C045 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Runner/Info.plist; sourceTree = "<group>"; };
 		33E51913231747F40026EE4D /* DebugProfile.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DebugProfile.entitlements; sourceTree = "<group>"; };
 		33E51914231749380026EE4D /* Release.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = Release.entitlements; sourceTree = "<group>"; };
@@ -149,7 +148,6 @@
 			isa = PBXGroup;
 			children = (
 				33CC10F22044A3C60003C045 /* Assets.xcassets */,
-				33CC10F42044A3C60003C045 /* MainMenu.xib */,
 				33CC10F72044A3C60003C045 /* Info.plist */,
 			);
 			name = Resources;
@@ -355,7 +353,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\n# Build the Rust bridge (workspace root is two levels above app/macos) and\n# embed the cdylib in Contents/Frameworks, ad-hoc signed so arm64 dyld\n# accepts it. main.dart opens the bundle-relative path directly:\n# Contents/Frameworks/libtom_bridge.dylib next to Contents/MacOS/tom.\nWORKSPACE=\"$SRCROOT/../..\"\nCARGO=\"$(command -v cargo || echo \"$HOME/.cargo/bin/cargo\")\"\ntest -x \"$CARGO\" || { echo \"error: cargo not found; install Rust first\"; exit 1; }\n\"$CARGO\" build --release --manifest-path \"$WORKSPACE/rust/bridge/Cargo.toml\"\nFWK=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\nrm -rf \"$FWK/tom_bridge.framework\"\nmkdir -p \"$FWK\"\ncp \"$WORKSPACE/target/release/libtom_bridge.dylib\" \"$FWK/libtom_bridge.dylib\"\ncodesign --force --sign - \"$FWK/libtom_bridge.dylib\"\n";
+			shellScript = "set -eu\n# Build the Rust bridge (workspace root is two levels above app/macos) and\n# embed the cdylib in Contents/Frameworks, ad-hoc signed so arm64 dyld\n# accepts it. the app binary opens the bundle-relative path directly:\n# Contents/Frameworks/libtom_bridge.dylib next to Contents/MacOS/tom.\nWORKSPACE=\"$SRCROOT/../..\"\nCARGO=\"$(command -v cargo || echo \"$HOME/.cargo/bin/cargo\")\"\ntest -x \"$CARGO\" || { echo \"error: cargo not found; install Rust first\"; exit 1; }\n\"$CARGO\" build --release --manifest-path \"$WORKSPACE/rust/bridge/Cargo.toml\"\nFWK=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\nrm -rf \"$FWK/tom_bridge.framework\"\nmkdir -p \"$FWK\"\ncp \"$WORKSPACE/target/release/libtom_bridge.dylib\" \"$FWK/libtom_bridge.dylib\"\ncodesign --force --sign - \"$FWK/libtom_bridge.dylib\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -412,18 +410,6 @@
 			targetProxy = AA850000000000000000000002 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
-
-/* Begin PBXVariantGroup section */
-		33CC10F42044A3C60003C045 /* MainMenu.xib */ = {
-			isa = PBXVariantGroup;
-			children = (
-				33CC10F52044A3C60003C045 /* Base */,
-			);
-			name = MainMenu.xib;
-			path = Runner;
-			sourceTree = "<group>";
-		};
-/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		331C80DB294CF71000263BE5 /* Debug */ = {

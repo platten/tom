@@ -1,14 +1,14 @@
 import Foundation
 import XCTest
 
-// Port of Dart's `restore_test.dart` — the native answer to
-// `restore_backup.dart`'s prose. Dart drove its beats through injected file
+// Port of the old restore suite — the native answer to
+// the old restore dialog's prose. The old app drove its beats through injected file
 // choosers and two seeded in-memory databases; the native shell always has the
 // real `NSOpenPanel`, so these tests drive the real panel, and the two
 // databases are two launched instances over scratch directories — a first
-// instance exports a real backup read off disk (Dart's header rule), and a
+// instance exports a real backup read off disk (the old app's header rule), and a
 // second restores it. The refuse beats restore files the test writes itself
-// (garbage, a version-2 rewrite), which is also Dart's design.
+// (garbage, a version-2 rewrite), which is also the old app's design.
 //
 // The panel beats ride the accessibility tree, and a witnessed GREEN run's
 // own hierarchy dumps settled three things its failures left open. One: the
@@ -67,7 +67,7 @@ import XCTest
 // the sheet is up; the beats that only read sentences and rows have no walk
 // to disturb and choose whichever section their row checks live in.
 //
-// One Dart beat has no home here: the copy deleted by hand before pressing
+// One old-suite beat has no home here: the copy deleted by hand before pressing
 // the undo card needs the slot as a *file* the test deletes, and the runner
 // has no hands either side of that wall — not inside TOM's container, and not
 // under `/private/tmp` either (witnessed refusals on both). Its three
@@ -83,7 +83,7 @@ final class RestoreFlowTests: XCTestCase {
         return String(decoding: data, as: UTF8.self)
     }
 
-    /// The database Dart's export test seeded — the restoring *file*'s origin:
+    /// The database the old app's export test seeded — the restoring *file*'s origin:
     /// one person, one meeting, one open item, and `never` so no feed pass
     /// stirs while a panel is being driven.
     private func exportSeed() throws -> String {
@@ -162,7 +162,7 @@ final class RestoreFlowTests: XCTestCase {
             .appendingPathComponent("before-restore.json")
     }
 
-    /// Dart's save beat, on the keys `ExportFlowTests` proved for the save
+    /// The old app's save beat, on the keys `ExportFlowTests` proved for the save
     /// panel — the name field bridges to the test, the panel's buttons do
     /// not, so Return is the save. Only the *base* name is typed: the field
     /// holds its proposed name with the extension kept apart from it, and
@@ -276,7 +276,7 @@ final class RestoreFlowTests: XCTestCase {
         ).firstMatch
     }
 
-    /// Dart's full confirm beat: the dialog counts the file against the
+    /// The old app's full confirm beat: the dialog counts the file against the
     /// live database, the confirm replaces every row, the sentence names the
     /// counts and the copy, the copy holds what was there, and its path
     /// stands on the due screen as the way back.
@@ -311,7 +311,7 @@ final class RestoreFlowTests: XCTestCase {
         )
         // The dialog counts the file against this database: header, the
         // five table rows in their fixed order (row-by-row truth rides the
-        // people list below), every warning Dart wrote, and the file's own
+        // people list below), every warning the old app wrote, and the file's own
         // stamp — a real export carries one, so "Taken " is a real time.
         for sentence in ["Restore this backup?", "This database", "Backup", "people", "2"] {
             XCTAssertTrue(
@@ -336,7 +336,7 @@ final class RestoreFlowTests: XCTestCase {
             "no banner named the counts the restore promised and the copy it wrote"
         )
 
-        // Dart read the copy's JSON from disk here; this beat cannot — the
+        // The old app read the copy's JSON from disk here; this beat cannot — the
         // slot lives inside TOM's container, which the runner has no hands
         // inside of (`slot`'s comment), and a read that throws mid-beat
         // would abort every later beat in this class. What the copy *is
@@ -401,7 +401,7 @@ final class RestoreFlowTests: XCTestCase {
 
         XCTAssertTrue(
             TomAppSession.textElement(app, "Restore cancelled").waitForExistence(timeout: 10),
-            "the dialog cancel never said Dart's exact sentence"
+            "the dialog cancel never said the old app's exact sentence"
         )
         XCTAssertTrue(
             TomAppSession.textElement(app, "Bob").waitForExistence(timeout: 10),
@@ -448,7 +448,7 @@ final class RestoreFlowTests: XCTestCase {
 
         XCTAssertTrue(
             TomAppSession.textElement(app, "Restore cancelled").waitForExistence(timeout: 10),
-            "the panel cancel never said Dart's exact sentence"
+            "the panel cancel never said the old app's exact sentence"
         )
         XCTAssertTrue(
             TomAppSession.element(app, identifier: "restore-dialog")
@@ -532,7 +532,7 @@ final class RestoreFlowTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "due")
         try exportViaPanel(app, to: ownExport)
 
-        // Dart's rewrite beat: read the real export back, make it claim
+        // The old app's rewrite beat: read the real export back, make it claim
         // version 2, write it in place.
         var doc = try XCTUnwrap(
             JSONSerialization.jsonObject(with: try Data(contentsOf: ownExport)) as? [String: Any],
@@ -560,7 +560,7 @@ final class RestoreFlowTests: XCTestCase {
         )
     }
 
-    /// Dart's round trip: restore, undo, and the world is back — and after
+    /// The old app's round trip: restore, undo, and the world is back — and after
     /// the undo the card keeps offering, because an undo that re-snapshots
     /// like any other restore is itself undoable (the slot now holds the
     /// restored state, which is what a wrong undo would go back to).
@@ -594,7 +594,7 @@ final class RestoreFlowTests: XCTestCase {
                 .waitForExistence(timeout: 10),
             "the restore leg of the round trip never said its sentence"
         )
-        // Dart read the copy's JSON here (`["Bob","Carol"]`); from outside
+        // The old app read the copy's JSON here (`["Bob","Carol"]`); from outside
         // the container the card standing at the exact slot path is the
         // reachable half — the app found a copy there and offers it. What
         // that copy holds is proven behaviorally below: the undo restores
@@ -629,7 +629,7 @@ final class RestoreFlowTests: XCTestCase {
             "the undo's sentence never named the counts it brought back"
         )
         // What the undo's own copy holds gets its proof below, one door
-        // deeper than Dart's file read: pressing the card again restores
+        // deeper than the old app's file read: pressing the card again restores
         // exactly the state this undo replaced.
         try TomAppSession.menu(app, "TOM Test", "Go to People")
         try TomAppSession.wait(app, identifier: "people")
@@ -646,7 +646,7 @@ final class RestoreFlowTests: XCTestCase {
             "the undo left the restored person in place"
         )
 
-        // The card stays offering (Dart's restore_backup.dart comment and
+        // The card stays offering (the old restore dialog's comment and
         // its after-undo assertion are the authority here, against the plan
         // line that said "becomes unavailable after").
         try TomAppSession.menu(app, "TOM Test", "Go to Due List")
@@ -658,7 +658,7 @@ final class RestoreFlowTests: XCTestCase {
         // And that re-snapshot holds what it promised: the state this undo
         // replaced. The undo door needs no panel — it reads its own copy —
         // so this leg is the round trip one door deeper, and it is where
-        // Dart's `namesInBackup == ["Alice"]` moves to: the second undo
+        // The old app's `namesInBackup == ["Alice"]` moves to: the second undo
         // restores exactly Alice's world back.
         try TomAppSession.focus(app, identifier: "undo-restore")
         try TomAppSession.activate(app)
@@ -724,7 +724,7 @@ final class RestoreFlowTests: XCTestCase {
 
         XCTAssertTrue(
             TomAppSession.textElement(app, "Undo cancelled").waitForExistence(timeout: 10),
-            "the undo cancel never said Dart's exact sentence"
+            "the undo cancel never said the old app's exact sentence"
         )
         try TomAppSession.menu(app, "TOM Test", "Go to People")
         try TomAppSession.wait(app, identifier: "people")

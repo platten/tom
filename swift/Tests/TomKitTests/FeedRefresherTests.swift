@@ -92,7 +92,7 @@ actor FakeFetcher: FeedFetching {
     }
 }
 
-/// The port of `feed_refresh_test.dart`'s meaningful cases: due-by-check-stamp,
+/// The port of the old refresh suite's meaningful cases: due-by-check-stamp,
 /// ask-once-is-enough, 304-and-failures-still-stamp, carry-on-past-failure,
 /// healing, never-policy, busy overlap, and the row-vanishing-mid-fetch branch.
 /// Passes are called by hand, and since Task 5 the schedule is too: the

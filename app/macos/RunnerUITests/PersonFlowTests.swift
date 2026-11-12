@@ -1,10 +1,10 @@
 import XCTest
 
-// Ports of the Dart person flow (`person_flow_test.dart`): the disclosure and
-// row-archive halves through `home_screen.dart`'s confirm dialog, and the
+// Ports of the old person flow (the old person-flow suite): the disclosure and
+// row-archive halves through the old home screen's confirm dialog, and the
 // detail side — the pre-filled edit that saves in place with the anchor
 // carried, and the detail's own archive→confirm→back route (Task 11). The
-// edit beat types name and notes where Dart also switched the cadence picker:
+// edit beat types name and notes where the old app also switched the cadence picker:
 // no drivable channel exists for a picker on this runner (the ledger's
 // Ruling C), and cadence-edit saving is a model unit test instead.
 //
@@ -24,7 +24,7 @@ import XCTest
 // The seeded person arrives *already* archived (`TestSeed`'s optional
 // "archived" flag through the real `setPersonArchived`) rather than by
 // driving an archive dialog the disclosure test would otherwise have to
-// build — the launch is the state Dart's callback produced.
+// build — the launch is the state the old app's callback produced.
 //
 // Identifier literals at the call sites, as everywhere here (`TomAppSession`'s
 // header); the shared row-control identifiers (`archive-person` on every
@@ -62,7 +62,7 @@ final class PersonFlowTests: XCTestCase {
     }
 
     /// Crosses from the queue to the people list the way a user does now:
-    /// fire the focused due row — which lands on the person *detail*, Dart's
+    /// fire the focused due row — which lands on the person *detail*, the old app's
     /// pushed-route semantics (Ruling A), and the detail shares the "people"
     /// identifier so this wait answers in either mode — then fire the
     /// detail's back button to arrive at the list, exactly where a user who
@@ -96,7 +96,7 @@ final class PersonFlowTests: XCTestCase {
         defer { app.terminate() }
         try goToPeople(app)
 
-        // Collapsed: the count and the promise Dart's words keep, and no
+        // Collapsed: the count and the promise the old app's words keep, and no
         // restore button — Bob is named by count, not reachable.
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Archived (1)")
@@ -121,7 +121,7 @@ final class PersonFlowTests: XCTestCase {
             "the collapsed hint outstayed the opening"
         )
 
-        // Restored: back in the active rows and back with Dart's cadence
+        // Restored: back in the active rows and back with the old app's cadence
         // line; the whole archived section is gone with its last member, so
         // "Archived" no longer reads anywhere — safe against the rows'
         // "Archive" buttons, because "Archive" does not contain "Archived".
@@ -187,7 +187,7 @@ final class PersonFlowTests: XCTestCase {
         )
     }
 
-    /// The remaining Dart edit beat: the edit form opens pre-filled, a rename
+    /// The remaining old-app edit beat: the edit form opens pre-filled, a rename
     /// and a notes edit save *in place*, and cadenceAnchor/email/team ride
     /// through untouched — the visible anchor proof is the detail's cadence
     /// line, asserted with the seeded anchor's `ymd` both before and after
@@ -287,7 +287,7 @@ final class PersonFlowTests: XCTestCase {
 
     /// The detail's own archive route (the spec's §4 promise): firing the
     /// detail toolbar's archive asks through the same confirm sheet the list
-    /// uses, and confirming lands back on the list — Dart's detail popped
+    /// uses, and confirming lands back on the list — the old app's detail popped
     /// back, so the archived card must *not* outstay the confirmation, and
     /// the collapsed count is the list's voice answering.
     func testDetailArchiveConfirmsAndBacksOutToList() throws {

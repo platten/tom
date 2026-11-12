@@ -10,7 +10,7 @@ import TomKit
 /// without any row being touched).
 ///
 /// The first beat has no selection — `AppModel`'s doc calls nil the honest
-/// answer — and the detail shows the due queue anyway, because Dart's home
+/// answer — and the detail shows the due queue anyway, because the old app's home
 /// screen was that queue. The window's minimum content size moved here from
 /// the placeholder it replaced.
 @MainActor
@@ -50,7 +50,7 @@ public struct TomRootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 560)
-        // The shell's own toolbar holds Export — Dart put it in the home
+        // The shell's own toolbar holds Export — the old app put it in the home
         // screen's actions, and the native shell is where a macOS window
         // puts a command that belongs to the whole database rather than to
         // whichever screen is up. The button and the menu/⌘E route run the
@@ -68,7 +68,7 @@ public struct TomRootView: View {
             }
         }
         // Reported sentences float over whichever screen is showing, the way
-        // Dart's snack bars did — the shell hosts them because every screen
+        // The old app's snack bars did — the shell hosts them because every screen
         // publishes into the one queue (a feed sync from the feeds screen and
         // an archive from People are the same kind of fact).
         .overlay(alignment: .top) {
@@ -102,12 +102,12 @@ public struct TomRootView: View {
     /// The export flow, called from both doors: the toolbar button here and
     /// the floor claim behind the menu and ⌘E in the app entry point
     /// (ruling: one function, so the two can never disagree about what
-    /// Export does). Dart waited on a platform channel to show a panel for
+    /// Export does). The old app waited on a platform channel to show a panel for
     /// it; the native shell owns its panel outright — `NSSavePanel` run
     /// modally on the main actor, which is what macOS apps have always done
     /// with save panels. The panel proposes the stamped name; whatever the
     /// user chooses wins over it, and the success sentence names the chosen
-    /// path exactly as Dart's did. A cancel is a plain report, not a
+    /// path exactly as the old app's did. A cancel is a plain report, not a
     /// problem: nothing went wrong.
     public static func runExportBackup(model: AppModel) {
         let json: String
@@ -143,7 +143,7 @@ public struct TomRootView: View {
     /// The restore flow, called from the floor claim behind File → Restore
     /// from Backup… / ⌘O. A plain open panel run modally, the sibling of
     /// export's save panel: the same user-selected read-write grant that lets
-    /// the app write where the user pointed is what lets it read there. Dart
+    /// the app write where the user pointed is what lets it read there. The old app
     /// sequenced the file ahead of the question (`_restoreFrom`: read,
     /// `checkRestoreJson`, `currentCounts`, and the dialog last), so a file
     /// that is not a backup refuses with Rust's one sentence and shows no
@@ -188,7 +188,7 @@ public struct TomRootView: View {
     }
 
     /// The undo door: the app's own copy beside the database, offered by the
-    /// due card and the "Undo Last Restore" menu. Dart's guard before the
+    /// due card and the "Undo Last Restore" menu. The old app's guard before the
     /// dialog was one question (`restoreLastBackup`: the card was drawn from
     /// a stat and the file can be gone by the time it is tapped), so a
     /// missing copy says so plainly, re-reads availability — the card goes
