@@ -40,8 +40,10 @@ final class SpikeTests: XCTestCase {
     func testLaunchAndWindow() throws {
         let app = TomAppSession.launch(dbDirectory: scratchDirectory())
         defer { app.terminate() }
-        let window = app.windows.matching(NSPredicate(format: "title == %@", "TOM")).firstMatch
-        XCTAssertTrue(window.exists, "launch() waited for a window titled \"TOM\"")
+        XCTAssertTrue(
+            TomAppSession.mainWindow(app).exists,
+            "launch() waited for the main window (tom-main)"
+        )
     }
 
     /// Are launch-environment hooks honored across the process boundary — the

@@ -105,19 +105,19 @@ public struct SearchView: View {
                         Text("No matches for \"\(model.searchQuery)\".")
                     }
                     if !results.people.isEmpty {
-                        Text("People").font(.title3)
+                        SectionHeader("People")
                         ForEach(results.people, id: \.person.id) { hit in
                             personRow(hit)
                         }
                     }
                     if !results.meetings.isEmpty {
-                        Text("Meetings").font(.title3)
+                        SectionHeader("Meetings")
                         ForEach(results.meetings, id: \.meeting.id) { hit in
                             meetingRow(hit)
                         }
                     }
                     if !results.items.isEmpty {
-                        Text("Action items").font(.title3)
+                        SectionHeader("Action items")
                         ForEach(results.items, id: \.item.id) { hit in
                             itemRow(hit)
                         }
@@ -130,6 +130,7 @@ public struct SearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        .navigationTitle("Search")
         .onAppear {
             // Real focus — the autofocus on opening, and the launch-time
             // grant lands while this frame is still the first one — and the

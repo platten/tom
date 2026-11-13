@@ -77,11 +77,15 @@ enum TomAppSession {
     /// alive in one launch and die in four, so the file is named to the
     /// launch instead; see TomKit's `TestHooks`). All seven hooks are
     /// debug-build behavior — see TomKit's `TestHooks`.
-    /// Waits for the main window titled "TOM" and for TOM to really be the
-    /// active app before returning, so the first click of a test lands on its
-    /// control rather than merely activating the app (run 16: a tap fired at
-    /// t=3.7s while TOM was still settling synthesized cleanly and pressed
-    /// nothing).
+    /// Waits for the main window and for TOM to really be the active app
+    /// before returning, so the first click of a test lands on its control
+    /// rather than merely activating the app (run 16: a tap fired at t=3.7s
+    /// while TOM was still settling synthesized cleanly and pressed nothing).
+    /// The window is found by its scene id, `tom-main`, not its title: each
+    /// screen's navigation title becomes the window's title ("Due",
+    /// "Feeds", a person's name), so "TOM" names no window once a screen is
+    /// up — the redesign's launch run watched System Events report the
+    /// window as "Feeds".
     @MainActor
     static func launch(
         dbDirectory: URL, feedBase: String? = nil, feedSpec: String? = nil,
@@ -109,10 +113,10 @@ enum TomAppSession {
             app.launchEnvironment["TOM_TEST_PANEL_FILE"] = panelFile.path
         }
         app.launch()
-        let window = app.windows.matching(NSPredicate(format: "title == %@", "TOM")).firstMatch
+        let window = mainWindow(app)
         XCTAssertTrue(
             window.waitForExistence(timeout: 30),
-            "TOM launched but no window titled \"TOM\" appeared"
+            "TOM launched but its main window (tom-main) never appeared"
         )
         bringForward(app)
         return app
@@ -175,6 +179,12 @@ enum TomAppSession {
     private static func panelIsOpen(_ app: XCUIApplication) -> Bool {
         app.descendants(matching: .any).matching(identifier: "save-panel").firstMatch.exists
             || app.descendants(matching: .any).matching(identifier: "open-panel").firstMatch.exists
+    }
+
+    /// TOM's main window, by the id its `Window` scene declares — the one
+    /// name that holds whichever screen is up (see `launch`).
+    static func mainWindow(_ app: XCUIApplication) -> XCUIElement {
+        app.windows.matching(identifier: "tom-main").firstMatch
     }
 
     /// The element every identifier locator resolves through — anywhere in the

@@ -102,7 +102,18 @@ never expires on its own clock — these live until the user dismisses them
 (every banner carries its own xmark) — dismissal belongs to the user, and a
 queue that expires nothing by clock cannot hand a UI test a timing race — so
 instead the stack is bounded: it keeps its newest four and the oldest falls
-off when a newer one arrives, wall-proof taken clock-free.
+off when a newer one arrives, wall-proof taken clock-free. The banners float
+over whichever screen is up, so they belong to the control layer and are the
+one place TOM draws Liquid Glass of its own (sidebar, toolbar and sheets get
+theirs from the system): capsules in one shared `GlassEffectContainer`,
+problems tinted red and led by a warning symbol so the difference is never
+colour alone. Content — rows, cards, notices — stays solid, from one shared
+vocabulary in `TomKitUI/TomStyle.swift`.
+
+Each screen's navigation title is the window's title ("Due", "Feeds", a
+person's name), so nothing that needs to find the main window may look for
+it by title: the UI harness and the debug Take Key Window leaf find it by
+its scene id, `tom-main`.
 
 The shell also exports the whole database as one pretty-printed JSON document
 (`Service::export_json` — archived people and done items included), through a

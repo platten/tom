@@ -169,7 +169,7 @@ public struct FeedsView: View {
                 // fetchable is a lie.
                 HStack {
                     Text("Feeds")
-                        .font(.title2.weight(.semibold))
+                        .pageTitle()
                         .accessibilityIdentifier(TomIdentifiers.feeds)
                     Spacer()
                     if feeds.contains(where: { $0.sourceKind == .url }) {
@@ -191,8 +191,7 @@ public struct FeedsView: View {
                 ForEach(feeds, id: \.id) { feed in
                     feedRow(feed)
                 }
-                Text("Next 14 days")
-                    .font(.title2.weight(.semibold))
+                SectionHeader("Next 14 days")
                 if events.isEmpty {
                     Text("Nothing on the calendar soon.")
                         .foregroundStyle(.secondary)
@@ -204,6 +203,7 @@ public struct FeedsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        .navigationTitle("Feeds")
         .onAppear {
             // Real focus first — this screen has always handed its first
             // field the caret, and the launch-time grant lands while this

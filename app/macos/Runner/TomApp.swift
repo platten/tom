@@ -178,8 +178,13 @@ struct TomApp: App {
                     // does.
                     Button("Take Key Window") {
                         NSApp.activate(ignoringOtherApps: true)
+                        // Found by its scene id, not its title: the title
+                        // follows the screen ("Due", "Feeds", a person's
+                        // name). SwiftUI may suffix the id it hands AppKit,
+                        // so the match is on the prefix.
                         if let window = NSApp.windows.first(where: {
-                            $0.isVisible && $0.title == "TOM"
+                            $0.isVisible
+                                && $0.identifier?.rawValue.hasPrefix("tom-main") == true
                         }) {
                             window.makeKeyAndOrderFront(nil)
                         }

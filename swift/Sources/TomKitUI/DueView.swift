@@ -80,7 +80,7 @@ public struct DueView: View {
                     undoCard
                 }
                 Text(entries.isEmpty ? "Due for a 1:1" : "Due for a 1:1 (\(entries.count))")
-                    .font(.title2.weight(.semibold))
+                    .pageTitle()
                     .accessibilityIdentifier(TomIdentifiers.due)
                 if entries.isEmpty {
                     Text("Nobody is due. 🎉")
@@ -104,6 +104,7 @@ public struct DueView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        .navigationTitle("Due")
         .onAppear {
             // Claimed before the first read: ⌘R has to work the instant the
             // window opens.
@@ -176,7 +177,8 @@ public struct DueView: View {
             Spacer()
             trailing(entry)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .onTapGesture {
             model.showPerson(id: entry.personId)
@@ -217,14 +219,11 @@ public struct DueView: View {
     private func trailing(_ entry: DueEntry) -> some View {
         if nextEvents[entry.personId] != nil {
             // The calm end of the ramp: booked, not wrong.
-            Text("scheduled")
-                .foregroundStyle(.secondary)
+            StatusLabel(status: .scheduled)
         } else if overdueDays(from: entry.dueOn) > 0 {
-            Text("\(overdueDays(from: entry.dueOn))d overdue")
-                .foregroundStyle(.red)
+            StatusLabel(status: .overdue(days: overdueDays(from: entry.dueOn)))
         } else {
-            Text("due today")
-                .foregroundStyle(.orange)
+            StatusLabel(status: .dueToday)
         }
     }
 
@@ -287,24 +286,14 @@ public struct DueView: View {
         Button {
             model.selection = .feeds
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.title3)
-                    .foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(cardHeadline)
-                    Text(cardSubtitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            NoticeCard(
+                systemImage: "exclamationmark.triangle.fill",
+                title: cardHeadline,
+                detail: cardSubtitle,
+                tone: .problem
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardButtonStyle())
         .accessibilityIdentifier(TomIdentifiers.feedProblem)
         .accessibilityLabel(Text(cardHeadline) + Text(", ") + Text(cardSubtitle))
         .focusable()
@@ -346,24 +335,13 @@ public struct DueView: View {
         Button {
             TomRootView.runUndoRestore(model: model)
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Undo the last restore")
-                    Text(model.undoBackupPath ?? "")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            NoticeCard(
+                systemImage: "arrow.uturn.backward.circle.fill",
+                title: "Undo the last restore",
+                detail: model.undoBackupPath ?? ""
+            )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardButtonStyle())
         .accessibilityIdentifier(TomIdentifiers.undoRestore)
         .accessibilityLabel(Text("Undo the last restore, ") + Text(model.undoBackupPath ?? ""))
         .focusable()

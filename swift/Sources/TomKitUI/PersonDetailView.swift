@@ -71,7 +71,7 @@ public struct PersonDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let person {
                     Text(person.name)
-                        .font(.title)
+                        .pageTitle()
                         .accessibilityIdentifier(TomIdentifiers.people)
                     toolbar(person)
                     #if DEBUG
@@ -118,6 +118,7 @@ public struct PersonDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        .navigationTitle(person?.name ?? "People")
         .onAppear {
             reload()
         }
@@ -292,17 +293,11 @@ public struct PersonDetailView: View {
     /// means, what it keeps, and the Restore that undoes it.
     @ViewBuilder
     private var archivedCard: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "archivebox")
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Archived — out of the queue")
-                    .font(.headline)
-                Text("History stays intact. Restore to put them back in the list.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
+        NoticeCard(
+            systemImage: "archivebox.fill",
+            title: "Archived — out of the queue",
+            detail: "History stays intact. Restore to put them back in the list."
+        ) {
             Button {
                 restore()
             } label: {
@@ -315,8 +310,6 @@ public struct PersonDetailView: View {
                 return .handled
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
     }
 
     /// The info card: the cadence line (`weekly · anchored 2026-…` with
@@ -341,8 +334,9 @@ public struct PersonDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.background.secondary))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(.fill.quaternary, in: tomCardShape)
         }
     }
 
@@ -357,11 +351,9 @@ public struct PersonDetailView: View {
         return line
     }
 
-    /// The section headings, one voice for all three.
+    /// The section headings, one voice for all three — the app-wide one.
     private func section(_ title: String) -> some View {
-        Text(title)
-            .font(.title2.weight(.semibold))
-            .padding(.top, 4)
+        SectionHeader(title)
     }
 
     /// One open item: title and the state line (`new`, `carried ×n`,

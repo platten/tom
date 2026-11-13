@@ -96,7 +96,7 @@ public struct PeopleView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("People")
-                    .font(.title)
+                    .pageTitle()
                     .accessibilityIdentifier(TomIdentifiers.people)
                 #if DEBUG
                 // The debug walk's report line (`TomIdentifiers.focusReport`):
@@ -143,6 +143,7 @@ public struct PeopleView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        .navigationTitle("People")
         .onAppear {
             reload()
         }
