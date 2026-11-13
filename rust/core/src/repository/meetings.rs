@@ -1,7 +1,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, params};
 
-use crate::domain::{Meeting, fmt_dt, parse_date, parse_dt};
+use crate::domain::{Meeting, fmt_dt, parse_dt};
 use crate::error::{Result, TomError};
 use crate::repository::{clean_opt, items, people, required_text};
 use serde::{Deserialize, Serialize};
@@ -192,14 +192,7 @@ pub fn last_meeting_date(conn: &Connection, person_id: i64) -> Result<Option<Nai
         params![person_id],
         |r| r.get(0),
     )?;
-    match raw {
-        None => Ok(None),
-        Some(s) => {
-            let prefix: String = s.chars().take(10).collect();
-            if prefix.len() < 10 {
-                return Err(TomError::Validation(format!("stored timestamp too short: {s}")));
-            }
-            Ok(Some(parse_date(&prefix)?))
-        }
-    }
+    // A stored timestamp is `fmt_dt`'s UTC ISO-8601, so the day it names is
+    // just the parsed instant's UTC date part — no manual prefix surgery.
+    raw.map(|s| Ok(parse_dt(&s)?.date_naive())).transpose()
 }

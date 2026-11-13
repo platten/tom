@@ -87,7 +87,6 @@ impl ItemStatus {
             ItemStatus::Carried => "carried",
         }
     }
-
 }
 
 impl FromStr for ItemStatus {
@@ -117,7 +116,6 @@ impl FeedSourceKind {
             FeedSourceKind::File => "file",
         }
     }
-
 }
 
 impl FromStr for FeedSourceKind {

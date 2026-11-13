@@ -21,7 +21,7 @@ typealias TomCloseFn = @convention(c) (UInt64) -> Void
 
 private let TOM_OK: Int32 = 0
 
-/// The bridge refusing something, carrying the Rust `anyhow`/`TomError` message
+/// The bridge refusing something, carrying the Rust `TomError` message
 /// verbatim. Every error that reaches the UI comes from here or from a fetch, and
 /// its text is written to be shown, not parsed — so this is what `"\(error)"`
 /// must print. `CustomStringConvertible` makes that true even when the value is

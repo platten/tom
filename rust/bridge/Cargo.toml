@@ -9,7 +9,6 @@ crate-type = ["lib", "cdylib", "staticlib"]
 
 [dependencies]
 tom-core = { path = "../core" }
-anyhow = { workspace = true }
 chrono = { workspace = true }
 # The C ABI speaks JSON: `Request` deserialization and the `{"ok": …}` /
 # `{"err": …}` envelopes. Already proven in `tom_core::service::restore`.

@@ -270,9 +270,10 @@ pub fn upsert_events(conn: &Connection, feed_id: i64, events: &[ParsedEvent]) ->
     let mut report = ImportReport { inserted: 0, updated: 0 };
     for ev in events {
         let attendees = attendees_to_db(&ev.attendees);
+        // Match against the same strings the newline-joined column holds, taken apart again.
         let attendees_lower: Vec<String> = attendees.split('\n').filter(|a| !a.is_empty()).map(str::to_string).collect();
         let person_id = match_person(&people, &attendees_lower);
-        let updated = tx.execute(
+        tx.execute(
             "INSERT INTO calendar_events (feed_id, uid, person_id, summary, attendees, start_at, end_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(feed_id, uid) DO UPDATE SET
@@ -292,9 +293,9 @@ pub fn upsert_events(conn: &Connection, feed_id: i64, events: &[ParsedEvent]) ->
         if existing.contains(&ev.uid) {
             report.updated += 1;
         } else {
-            // `updated` above is rows-changed (1 for insert, 0/1 for noop update);
-            // the uid pre-check is authoritative.
-            let _ = updated;
+            // The rows-changed count `execute` returns (1 for insert, 0/1 for a
+            // noop update) is deliberately not read; the uid pre-check is
+            // authoritative.
             report.inserted += 1;
             existing.insert(ev.uid.clone());
         }

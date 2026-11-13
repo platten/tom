@@ -1056,7 +1056,7 @@ mod tests {
         assert_eq!(r.meetings.len(), 1);
         // Bare FTS5 operators are quoted away too — no syntax errors, no hits.
         let r = svc.search("AND OR NOT", 10).unwrap();
-        assert!((r.people.len() + r.meetings.len() + r.items.len()) == 0);
+        assert_eq!(r.people.len() + r.meetings.len() + r.items.len(), 0);
     }
 
     #[test]

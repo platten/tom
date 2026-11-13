@@ -5,7 +5,6 @@ edition.workspace = true
 description = "TOM core: domain, persistence, and business logic for the 1:1 meeting recorder"
 
 [dependencies]
-anyhow = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 rusqlite = { workspace = true }

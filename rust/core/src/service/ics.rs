@@ -102,10 +102,13 @@ fn unescape_text(value: &str) -> String {
 /// trimmed and lower-cased (matching what person matching compares against).
 fn normalize_attendee(value: &str) -> String {
     let value = value.trim();
-    let core = if value.len() >= 7 && value[..7].eq_ignore_ascii_case("mailto:") {
-        &value[7..]
-    } else {
-        value
+    // `mailto:` is seven ASCII bytes, so a match guarantees byte 7 is a char
+    // boundary and `&value[7..]` is safe; `get(..7)` rather than `&value[..7]`
+    // is what makes a *non*-matching attendee whose multibyte character lands
+    // on byte 7 answer "no prefix" instead of panicking mid-slice.
+    let core = match value.get(..7) {
+        Some(head) if head.eq_ignore_ascii_case("mailto:") => &value[7..],
+        _ => value,
     };
     core.trim().to_lowercase()
 }
@@ -258,6 +261,27 @@ mod tests {
         assert_eq!(e.start_at, parse_dt("2026-11-09T14:30:00Z").unwrap());
         assert_eq!(e.end_at, Some(parse_dt("2026-11-09T15:00:00Z").unwrap()));
         assert_eq!(e.attendees, vec!["ada@example.com".to_string()]);
+    }
+
+    #[test]
+    fn non_ascii_attendee_names_do_not_slice_mid_char() {
+        // The old `&value[..7]` prefix check panicked when byte 7 of a
+        // bare-name attendee landed inside a multibyte character — "Renéeą"
+        // cuts mid-`ą`. A feed's ATTENDEE is untrusted input, and only the
+        // bridge's `catch_unwind` was saving the call; `get(..7)` refuses the
+        // prefix instead, and a real `mailto:` ahead of the accents still
+        // strips.
+        assert_eq!(normalize_attendee("  Renéeą@tom.test "), "renéeą@tom.test");
+        assert_eq!(normalize_attendee("MAILTO:Renée@Example.COM"), "renée@example.com");
+        let events = parse_ics(&ics(wrap(&[
+            "BEGIN:VEVENT",
+            "UID:nonascii",
+            "DTSTART:20261109T080000Z",
+            "ATTENDEE:Renéeą@tom.test",
+            "END:VEVENT",
+        ])))
+        .unwrap();
+        assert_eq!(events[0].attendees, vec!["renéeą@tom.test".to_string()]);
     }
 
     #[test]

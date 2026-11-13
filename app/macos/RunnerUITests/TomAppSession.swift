@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 import XCTest
 
 // The one doorway every TOM flow test launches and drives the app through.
@@ -541,32 +540,4 @@ enum TomAppSession {
         }
         app.typeKey(String(character), modifierFlags: flags)
     }
-
-    /// Sends one unmodified key — `"escape"` or `"return"` — to the frontmost
-    /// app: the chord channel minus the ⌘ (activate first, the same combined
-    /// session source, posted to the same HID tap), with the modifier flags
-    /// explicitly cleared so a stale modifier cannot ride along. The open
-    /// panel is why it exists: hosted out of process with no name field,
-    /// `typeText` has no focused AX element to type into there — but the
-    /// panel's buttons are its keys (Task 16's machine fact, learned on the
-    /// save panel's identical hosting), and bare Return and bare Escape are
-    /// the panel's Open and Cancel.
-    @MainActor
-    static func press(_ app: XCUIApplication, _ key: String) throws {
-        app.activate()
-        let virtualKey: CGKeyCode
-        switch key.lowercased() {
-        case "escape": virtualKey = CGKeyCode(kVK_Escape)
-        case "return": virtualKey = CGKeyCode(kVK_Return)
-        default: throw SessionFailure.missingElement
-        }
-        let source = CGEventSource(stateID: .combinedSessionState)
-        let down = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: true)
-        down?.flags = []
-        let up = CGEvent(keyboardEventSource: source, virtualKey: virtualKey, keyDown: false)
-        up?.flags = []
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
-    }
-
 }
