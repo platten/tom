@@ -1,11 +1,11 @@
 import SwiftUI
 import TomKit
 
-/// The restore/undo confirmation — the old restore dialog's `_restoreDialog`
-/// word for word: the file's stamp, its counts set against the live
+/// The restore/undo confirmation — its sentences carried verbatim: the
+/// file's stamp, its counts set against the live
 /// database's, and the three warnings, one title and stamp sentence apart
 /// between the restore and the undo. `undo` changes the words and not the
-/// mechanics (the old app's own comment says it): the app's safety copy is a backup
+/// mechanics: the app's safety copy is a backup
 /// like any other, so the undo dialog carries all three warnings too — the
 /// second one is true *because* an undo is itself undoable — and its
 /// confirm button is "Replace everything" there as well.
@@ -14,7 +14,7 @@ import TomKit
 /// the only thing that writes: the presenter already read and checked the
 /// file (nothing this sheet shows could fail for being malformed — the
 /// malformed file never reached here), so its only failure surface is the
-/// write itself, and the old app threw past the dialog into a `showError` with
+/// write itself — and a throw must land as one published sentence with
 /// the database untouched.
 @MainActor
 struct RestoreConfirmView: View {
@@ -45,7 +45,7 @@ struct RestoreConfirmView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text(prompt.undo ? "Undo the last restore?" : "Restore this backup?")
                 .font(.headline)
-            // The old app drew this line in blueGrey — the calm tint, neither an
+            // This line wants the calm tint — neither an
             // error nor a warning; the ordinary secondary label is this
             // app's idiom for that (the due screen's severity comment).
             Text(prompt.undo
@@ -54,16 +54,16 @@ struct RestoreConfirmView: View {
                 .foregroundStyle(.secondary)
             // The dialog's own identifier, on an invisible leaf of its own —
             // the focus-report shape, because ids worn by content containers
-            // hide their children on this machine (the Task 14 ruling, and
-            // this dialog's whole point is that tests read its cells). The
+            // hide their children on this machine, and
+            // this dialog's whole point is that tests read its cells. The
             // leaf carries its id word as text so it is never empty enough
             // for AX to prune, and no sentence any test asserts-on contains
             // it.
             Text("restore-dialog")
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.restoreDialog)
-            // The two columns the user is comparing, in table order and in
-            // the bold header the old app used, its number columns right-aligned.
+            // The two columns the user is comparing, in table order under a
+            // bold header, the number columns right-aligned.
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
                 GridRow {
                     Text("")
@@ -118,8 +118,8 @@ struct RestoreConfirmView: View {
             }
         }
         .padding()
-        // The old app's dialog content was 380 wide; the archive sheet's idiom of
-        // a fixed frame applies here at that width.
+        // The dialog's content has always been 380 wide; the archive sheet's
+        // idiom of a fixed frame applies here at that width.
         .frame(width: 380)
         .onAppear {
             focusedStop = .cancel
@@ -151,7 +151,7 @@ struct RestoreConfirmView: View {
     }
 
     /// One table row: the label, and the two counts the user is comparing —
-    /// bare numbers, as the old app's `'${row.$2}'` printed them.
+    /// bare numbers, nothing decorated.
     private func countRow(_ label: String, _ backup: Int64, _ live: Int64) -> some View {
         GridRow {
             Text(label)
@@ -193,7 +193,7 @@ struct RestoreConfirmView: View {
     }
     #endif
 
-    /// Backing out is an answer too: the old app's `cancelled` outcome snacked —
+    /// Backing out is an answer too, and gets reported —
     /// restore and undo name it differently because what was abandoned
     /// differs, "Restore cancelled" for a file never applied and "Undo
     /// cancelled" for the way back declined.
@@ -202,8 +202,8 @@ struct RestoreConfirmView: View {
         model.publish(prompt.undo ? "Undo cancelled" : "Restore cancelled")
     }
 
-    /// Live's order, the archive sheet's shape: the dialog has already gone
-    /// (its dismiss was its pop), and only then the write — a throw lands as
+    /// The archive sheet's order: the dialog has already gone
+    /// (dismiss first), and only then the write — a throw lands as
     /// one published sentence with nothing refreshed, because the database
     /// stayed exactly as it was, while the success says the counts the
     /// confirmation just promised and where the replaced state went.

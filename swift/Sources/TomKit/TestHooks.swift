@@ -19,8 +19,7 @@ public enum TestHooks {
     /// a launcher knows a port already; otherwise the app's own
     /// `TestFeedServer` answers through its port file — the app hosts its
     /// canned server because the XCUITest runner is sandboxed without
-    /// `com.apple.security.network.server` and cannot bind a port at all
-    /// (the ledger's Task 14 ruling).
+    /// `com.apple.security.network.server` and cannot bind a port at all.
     public static var feedBase: String? {
         if let base = ProcessInfo.processInfo.environment["TOM_TEST_FEED_BASE"] {
             return base
@@ -63,8 +62,8 @@ public enum TestHooks {
     /// "due", …). Family of the keys above: a launch seam, so a test can
     /// drive a detail's *first-frame* focus grant — the one grant this SDK
     /// lands, while every write after a programmatic navigation is refused
-    /// (the ledger's Task 13 ruling; Task 19's hook-absence grep covers this
-    /// key alongside the others). Deliberately *not* part of `enabled`, for
+    /// (the release script's hook-absence proof walks this key alongside the
+    /// others). Deliberately *not* part of `enabled`, for
     /// `seedJSON`'s reason: a word that names no section is ignored at the
     /// call site, and honouring an unknown word would be a launch mistake,
     /// not a test mode.
@@ -77,7 +76,7 @@ public enum TestHooks {
     /// directory per client bundle id — witness: green2's dumps, where a
     /// fresh test's open panel opened in a directory a previous test's save
     /// panel had saved into, and a cancelled or stuck panel never updates
-    /// the memory either (the ledger's Task 17 ruling). Without a seam here
+    /// the memory either. Without a seam here
     /// a UI test inherits whatever the last launch left, so a file it wrote
     /// this run may be several directories away from where the panel is
     /// looking. Deliberately *not* part of `enabled`: the panels work
@@ -97,8 +96,7 @@ public enum TestHooks {
     /// typing at the save panel's name field never once failed. The open panel
     /// has no field of its own to aim such typing at, and its rows refuse
     /// hit-targeting: they report frames beyond their own dialog, so no click
-    /// or press can reach them either (the ledger's Task 17 rulings). A
-    /// launched test therefore *names* its file: the panel opens on it
+    /// can reach them. A launched test therefore *names* its file: the panel opens on it
     /// selected, and the test presses the panel's real Open button — only the
     /// finger-selection is replaced by a launch fact; the URL grant the panel
     /// hands back and the app's read of the file are entirely real.

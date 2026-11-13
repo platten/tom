@@ -1,12 +1,11 @@
 import Foundation
 
-// The Swift mirror of the Rust wire types (`rust/core/src/domain.rs`, serde
-// derives added in Step 1). Field names are camelCase here and snake_case on the
-// wire; `Bridge`'s configured `JSONDecoder` does the `.convertFromSnakeCase`
-// transform, so these structs declare the Swift-idiomatic name and the wire name
-// falls out. The golden fixtures under `rust/bridge/tests/fixtures/` are decoded
-// by these exact types in `TomKitTests` — that pair is the drift gate that
-// replaced the generated surface's mirrors.
+// The Swift mirror of the Rust wire types (`rust/core/src/domain.rs`). Field
+// names are camelCase here and snake_case on the wire; `Bridge`'s configured
+// `JSONDecoder` does the `.convertFromSnakeCase` transform, so these structs
+// declare the Swift-idiomatic name and the wire name falls out. The golden
+// fixtures under `rust/bridge/tests/fixtures/` are decoded by these exact
+// types in `TomKitTests` — that pair is the drift gate.
 
 // MARK: - Enums (lowercase strings, matching `#[serde(rename_all = "lowercase")]`)
 
@@ -43,8 +42,8 @@ public enum FeedSourceKind: String, Codable, CaseIterable, Sendable {
 //  * `NaiveDate` — a calendar day with no instant behind it ("the 28th of
 //    February"). It becomes `CalendarDay`, a validated triple, never a `Date`.
 //    Collapsing it onto `Date` would drag a timezone in and let "today" drift
-//    by a day across a midnight boundary — the very bug the old `ymd`/`todayUtc`
-//    helpers were written to avoid.
+//    by a day across a midnight boundary — the very bug this day-versus-instant
+//    split was written to avoid.
 //  * `DateTime<Utc>` — a real instant, RFC 3339 with a trailing `Z`, fractional
 //    seconds only when chrono chose to write them. That becomes a `Date`, via
 //    `TomTimestamp`'s hand-written codec (see `Bridge.swift`).

@@ -2,12 +2,11 @@ import SwiftUI
 import TomKit
 
 /// Snippet words as one `Text`: the wire's `<mark>…</mark>` markers gone from
-/// the words themselves and the hit runs bolded — exactly what the old app's
-/// `_snippet` span-builder put on screen. Its tinted plate behind each hit
-/// waits for the Liquid Glass pass; the bold marks the words as hits now.
-/// Plain runs carry no explicit style, so they inherit whatever the caller
-/// asks of this view — a callout subtitle stays a callout subtitle through a
-/// hit word, as the old app's `TextSpan`s inherited their surrounding style.
+/// the words themselves and the hit runs bolded. The tinted plate behind
+/// each hit waits for the Liquid Glass pass; the bold marks the words as hits
+/// now. Plain runs carry no explicit style, so they inherit whatever the
+/// caller asks of this view — a callout subtitle stays a callout subtitle
+/// through a hit word.
 ///
 /// The line is *one* concatenated `Text` rather than a stack of texts: a
 /// snippet is one sentence, and its tests read sentences as single content

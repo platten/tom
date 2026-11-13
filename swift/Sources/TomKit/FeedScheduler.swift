@@ -1,9 +1,9 @@
 import Foundation
 
-// The schedule `FeedRefresher` arms lives behind this seam so a test can speak
-// of tomorrow: the old implementation armed plain `Timer`s on a wall clock no test
-// could move, and this port must be able to hand the refresher a fake whose
-// actions fire when the test says, and an injected instant to stamp with.
+// The schedule `FeedRefresher` arms lives behind this seam because plain
+// `Timer`s on a wall clock cannot be moved by a test: the seam lets a test
+// hand the refresher a fake whose actions fire when the test says, and an
+// injected instant to stamp with.
 
 /// Ends one scheduled thing, permanently — after `cancel` its action may never
 /// run again, even under `cancelAll`'s scheduler.
@@ -30,18 +30,16 @@ public protocol FeedScheduling: Sendable {
     func cancelAll()
 }
 
-/// The production scheduler: Foundation `Timer`s on the main run loop, one-for-one
-/// the successors of the `Timer.scheduledTimer` pair the old port armed — same
-/// default run-loop mode, so a held-open menu silences feed ticks exactly as it
-/// did there, and the refresher's own `[weak self]` capture is what keeps a
-/// forgotten timer from keeping the refresher alive.
+/// The production scheduler: Foundation `Timer`s on the main run loop in its
+/// default mode, so a held-open menu silences feed ticks, and the refresher's
+/// own `[weak self]` capture is what keeps a forgotten timer from keeping the
+/// refresher alive.
 public struct SystemFeedScheduler: FeedScheduling {
     /// Every timer still owed its cancellation. Strongly held until cancelled,
     /// deliberately: a run loop keeps only weak references to its timers, so a
-    /// weak registry would leak live timers nobody can retire. (The brief's
-    /// "weakly held" is honored where it bites — the action closure's capture
-    /// of the refresher is weak, exactly as the old timer blocks captured
-    /// `[weak self]`.)
+    /// weak registry would leak live timers nobody can retire. (Weakness is
+    /// held where it bites — the action closure's capture of the refresher is
+    /// weak, which is the leak that actually threatens the refresher.)
     private final class Registry: @unchecked Sendable {
         // Every access under `lock`; the timers themselves are touched only on
         // the main queue.

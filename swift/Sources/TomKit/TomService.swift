@@ -1,18 +1,16 @@
 import Foundation
 
 /// A live database, reached over the C ABI. This is the whole reason the app
-/// exists: one method per method of the old generated surface
-/// the generated surface, camelCased, with its doc comments — including
-/// the load-bearing ones — carried across. It is a plain synchronous type on
-/// purpose, matching the old app's `Tom` the UI used to hold: calls block, and their
-/// errors are thrown, so callers read like the logic they run.
+/// exists: one Swift method per dispatch method, camelCased, with the
+/// load-bearing doc comments carried across. It is a plain synchronous type
+/// on purpose: calls block, and their errors are thrown, so callers read like
+/// the logic they run.
 ///
 /// `@unchecked Sendable` is honest here, not a shrug. The Rust `Service` is an
 /// `Arc<Mutex<…>>`, so it serializes concurrent calls itself and moving the
 /// handle between threads cannot corrupt it — but this class mutates one handle
-/// without locking, so the rule is a single-thread discipline, exactly the one
-/// the old generated surface assumed. Call it from the main
-/// actor, as the app does.
+/// without locking, so the rule is a single-thread discipline. Call it from
+/// the main actor, as the app does.
 public final class TomService: @unchecked Sendable {
     private let bridge: Bridge
     private var handle: UInt64

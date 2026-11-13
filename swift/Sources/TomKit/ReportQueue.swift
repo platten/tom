@@ -7,10 +7,9 @@ import Observation
 public struct Report: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let text: String
-    /// Whether this sentence is a PROBLEM — the red end of the old app's two
-    /// snackbars (`showProblem`/`showError` in red, `_report` in grey,
-    /// the old shared helpers). Colour is invisible to accessibility, so the
-    /// kind travels with the sentence instead of living in a second queue:
+    /// Whether this sentence is a PROBLEM — the red end of the banner's two
+    /// tones. Colour is invisible to accessibility, so the kind travels with
+    /// the sentence instead of living in a second queue:
     /// the banner view reads it, the unit tests pin it. Ordinary is the
     /// default because most sentences are ordinary.
     public let problem: Bool
@@ -22,8 +21,8 @@ public struct Report: Identifiable, Equatable, Sendable {
     }
 }
 
-/// The stack of reports the views show. The design's ruling for this area
-/// was the old app's — "transient reports keep the queue": "brief messages
+/// The stack of reports the views show. The design's ruling for this area:
+/// "brief messages
 /// stack and appear in order, so back-to-back operations both report" — and
 /// that sentence is the stacking specification of this class: `publish`
 /// appends under whatever is still visible and never replaces it, and
@@ -31,15 +30,14 @@ public struct Report: Identifiable, Equatable, Sendable {
 /// specification is the next paragraph.
 ///
 /// Nothing here decides how long anything stays — that choice belongs to
-/// whoever draws the stack (the banner view, Task 8), so the queue keeps one
+/// whoever draws the stack (the banner view), so the queue keeps one
 /// job — order — and an order is testable without anybody owning a clock.
-/// The old app's snackbars needed no such care: the messenger timed them out on a
-/// fixed four-second duration, so its wall never grew. Here dismissal
-/// belongs to the user (Task 15's ruling), and a stack that nothing ages
+/// A fixed timeout would have kept the wall from growing, but dismissal
+/// here belongs to the user, and a stack that nothing ages
 /// out would bury the content the reports were reporting on, so the
 /// *count* is bounded where the order lives: the queue keeps its newest
 /// `capacity` reports and the oldest fall off when a newer one arrives —
-/// the same bound the old app's clock bought, taken without a clock, so no view
+/// the same bound a clock would have bought, taken without one, so no view
 /// test can race an expiry and the "stack and appear in order" property
 /// survives untouched inside the cap.
 ///

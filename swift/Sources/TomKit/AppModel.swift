@@ -5,14 +5,15 @@ import Observation
 /// schedule and the report stack, hanging off one main-actor object that
 /// lives exactly as long as the application does.
 ///
-/// The old shell spread these across the launch itself — build the service,
-/// build the refresher on the stored policy *rather than corrected afterwards*,
-/// hold the scope that is never disposed, hand everything to the widget tree,
-/// and start the schedule only after `runApp`, "so a widget test that pushes a
-/// screen must never find itself fetching over the network." Each of those
-/// carried a comment explaining why the thing belonged to the application and
-/// not to any screen; here the answers are the same and the *type* is where
-/// they live: being held for the whole run is what this object is.
+/// The rules these parts follow were spelled out at the launch itself long
+/// ago: build the service, build the refresher on the stored policy *rather
+/// than corrected afterwards*, hold the scope that is never disposed, hand
+/// everything to the view tree, and start the schedule only after the app is
+/// on screen — "so a test that pushes a screen must never find itself
+/// fetching over the network." Each of those carried a comment explaining
+/// why the thing belonged to the application and not to any screen; here the
+/// answers are the same and the *type* is where they live: being held for
+/// the whole run is what this object is.
 ///
 /// `@unchecked Sendable` records the discipline its parts already document:
 /// main-actor isolation serializes every access, and the mark is what lets
@@ -33,23 +34,23 @@ public final class AppModel: @unchecked Sendable {
 
     /// Which person the People section should be showing, nil meaning "the
     /// list itself". Set by `showPerson` — the move a due-queue row makes —
-    /// and read by the People screen (Task 10) the way the old app's home screen
-    /// handed a tapped person to `_PeopleScreen` via a pushed route: the
-    /// native shell has no route to push, so the *person* rides along in
-    /// the model while the *section* rides in `selection`.
+    /// and read by the People screen the way a tapped person used to ride a
+    /// pushed route out of the home screen: the native shell has no route to
+    /// push, so the *person* rides along in the model while the *section*
+    /// rides in `selection`.
     public var selectedPersonId: Int64?
 
     /// Whether the person form sheet is showing. The shell hosts one sheet
-    /// (Task 10) and the ⌘N command opens it — the old dialog route's
-    /// native equivalent, so the command and any future on-screen add button
-    /// set this instead of each holding their own presentation.
+    /// and the ⌘N command opens it — the native equivalent of the form
+    /// route this replaces, so the command and any future on-screen add
+    /// button set this instead of each holding their own presentation.
     public var personFormPresented = false
 
     /// Which person the form is editing, nil meaning "a new person". The
-    /// whole difference between the form's two lives — the old home screen's
-    /// FAB made an add and `_PeopleScreen`'s edit button made an update, and
-    /// the form itself (the old person form's `initial`) was one widget
-    /// deciding from exactly this bit of information.
+    /// whole difference between the form's two lives — the home screen's
+    /// add button made an add and the people screen's edit button made an
+    /// update, and one form has always decided from exactly this bit of
+    /// information.
     public var personFormPersonId: Int64?
 
     /// What the restore/undo confirmation sheet should say, nil whenever it
@@ -58,14 +59,14 @@ public final class AppModel: @unchecked Sendable {
     /// the live counts, the checked file's own text and which flow asked *are*
     /// the content, so payload and presentation are one optional value
     /// (`.sheet(item:)`), and a prompt that exists before its dialog cannot
-    /// exist at all. R5's payload of a "source path" is carried as the *text*
-    /// instead, because the old app's two-call rule is that the file written is the
-    /// file that was checked (`_restoreFrom` holds its `text` across the
-    /// dialog); a path could point at different bytes by confirm time.
+    /// exist at all. A "source path" is carried as the *text* instead,
+    /// because the two-call rule is that the file written is the file that
+    /// was checked — the checked text is held across the dialog; a path
+    /// could point at different bytes by confirm time.
     public var restorePrompt: RestorePrompt?
 
     /// The query the search screen holds. On the model rather than in the
-    /// view because the old app's search screen stayed mounted under a pushed
+    /// view because the screen this replaces stayed mounted under a pushed
     /// person route — backing out returned to the SAME query and results —
     /// and a native section switch unmounts the screen, so the state has to
     /// outlive it for the re-entry to show the user the same thing.
@@ -75,13 +76,13 @@ public final class AppModel: @unchecked Sendable {
     /// has run (the screen shows its empty prompt) or the last edit went
     /// blank. Non-nil with all three groups empty is the "no matches" case
     /// — so nil-vs-not is the difference between the prompt and that line,
-    /// exactly the old app's `_results == null` test.
+    /// exactly the null-versus-list test this screen has always made.
     public private(set) var searchResults: SearchResults?
 
-    /// Runs the query against the core — the old app's `_search` semantics: trim
-    /// first, and blank shows nothing; a throw shows nothing and publishes
-    /// nothing, because a search that cannot reach the database is not an
-    /// event worth a banner. The limit is the old app's 30, unchanged.
+    /// Runs the query against the core, with the long-standing semantics:
+    /// trim first, and blank shows nothing; a throw shows nothing and
+    /// publishes nothing, because a search that cannot reach the database is
+    /// not an event worth a banner. The limit is 30, unchanged.
     public func runSearch() {
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else {
@@ -92,11 +93,11 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// Bumped when the ⌘F command should take the caret back to the open
-    /// search screen's own field instead of re-opening anything — the old app's
-    /// `_answerSearch`, which "reads as one command with one effect however
+    /// search screen's own field instead of re-opening anything — behavior
+    /// that "reads as one command with one effect however
     /// many times it is pressed". The tick stands where a stored closure
     /// cannot: a handler kept here would hold a *copy* of the view and write
-    /// focus into the copy (the ledger's stored-copy trap), while the view's
+    /// focus into the copy (the stored-copy trap), while the view's
     /// own `onChange` of this number writes on the live instance. Production
     /// behavior, not debug: the caret is what the user asked for, and so is
     /// the search screen's own `.search` claim that bumps this.
@@ -124,8 +125,8 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// Bumped whenever rows the screens show have changed through the model.
-    /// The old app's home screen refreshed the queue and the people list in one
-    /// `_refresh`, because they shared a screen; the split views cannot, so
+    /// The queue and the people list used to refresh in one read, because
+    /// they shared a screen; the split views cannot, so
     /// they watch this counter instead — archiving someone due removes them
     /// from the queue, and only a shared signal makes both views agree.
     public private(set) var dataRevision = 0
@@ -152,10 +153,10 @@ public final class AppModel: @unchecked Sendable {
         // The policy is seeded from the store at construction rather than
         // left at the refresher's default hour: a refused interval change
         // must leave the live policy answering the number the store keeps
-        // (Task 14's refused-interval test), and construction arms nothing —
-        // timers happen only in `start()`, or in `setPolicy` once started —
-        // so this read cannot start a pass at a time nobody chose, the very
-        // worry the old shell spelled out for its own ordering. The `?? nil`
+        // (the refused-interval test pins it), and construction arms nothing
+        // — timers happen only in `start()`, or in `setPolicy` once started
+        // — so this read cannot start a pass at a time nobody chose, the
+        // very worry the launch ordering was written against. The `?? nil`
         // flattening is `startSchedule`'s rule: unreadable is "never".
         let storedMinutes = (try? service.feedRefreshMinutes()) ?? nil
         self.refresher = FeedRefresher(
@@ -168,16 +169,17 @@ public final class AppModel: @unchecked Sendable {
         refreshUndoAvailability()
     }
 
-    /// Turns the feed schedule on. Deliberately not part of `init`: the old app's
-    /// rule was that `start()` is called only from `main`, never from a
-    /// widget, and that rule is what kept its widget tests off the network.
+    /// Turns the feed schedule on. Deliberately not part of `init`: the
+    /// long-standing rule is that starting is called only from the
+    /// application entry point, never from a view — and that rule is what
+    /// kept its tests off the network.
     /// The same rule keeps this refresher inert in every view test here —
     /// constructing a screen must never fetch, and *starting* stays a call
     /// the application entry point makes once.
     ///
-    /// The policy is set before the start, for the reason the old shell spelled
-    /// out when it read `feed_refresh_minutes` before even constructing the
-    /// refresher: "constructing one at the default hour and then telling it
+    /// The policy is set before the start, for the reason the launch has
+    /// always read the stored interval before anything else: "constructing
+    /// one at the default hour and then telling it
     /// otherwise would start a startup pass at a time nobody chose." Here the
     /// same guarantee takes two lines instead of a reordered constructor,
     /// because `setPolicy` before `start` only stores — nothing is armed
@@ -207,9 +209,9 @@ public final class AppModel: @unchecked Sendable {
         reports.publish(Report(text: text))
     }
 
-    /// Reports a FAILURE to the user — the old app's red snackbar, drawn tinted by
-    /// the banner view. The classification follows the old app exactly: failure
-    /// joins and every `showError` catch are problems; guards, refusals
+    /// Reports a FAILURE to the user — drawn tinted by the banner view. The
+    /// classification is the long-standing one: failure joins and the catches
+    /// that carry a whole screen are problems; guards, refusals
     /// inside a happy flow, and success lines stay ordinary `publish`.
     public func publishProblem(_ text: String) {
         reports.publish(Report(text: text, problem: true))
@@ -223,8 +225,8 @@ public final class AppModel: @unchecked Sendable {
     ///
     /// The walk it drives is *logical*, not AppKit focus: on this SDK no
     /// focus write in a split detail sticks after a programmatic navigation
-    /// while the rail holds first responder (the ledger's Task 10 spike
-    /// rulings), so each screen keeps its walk position in its own `@State`
+    /// while the rail holds first responder (the spike rulings), so each
+    /// screen keeps its walk position in its own `@State`
     /// and reports it in AX-visible text instead of pretending to hold
     /// keyboard focus.
     public private(set) var testFocusTick = 0
@@ -240,12 +242,12 @@ public final class AppModel: @unchecked Sendable {
     #if DEBUG
     // The debug focus router. On this machine Tab keystrokes never reach a
     // split-detail's SwiftUI focus stops and no click lands on window
-    // content (`TomAppSession`'s Task 8 rulings, confirmed by the Task 10
-    // hierarchy dump), so a UI test cannot walk a screen's controls the way
+    // content (`TomAppSession`'s rulings, confirmed by the hierarchy dump),
+    // so a UI test cannot walk a screen's controls the way
     // a user does — and the spikes' final finding is worse: after a
     // programmatic split navigation *no* focus write lands in a detail at
     // all while the rail holds first responder (`@FocusState` writes and
-    // `.defaultFocus` both read back nil, the ledger's Task 10 rulings). So
+    // `.defaultFocus` both read back nil, the spike rulings again). So
     // the walk is logical, not real: a screen with focusable stops claims a
     // token while it is visible, the debug-only "Focus Next" menu bumps
     // `testFocusTick`, and the topmost claimer — the one whose
@@ -301,8 +303,8 @@ public final class AppModel: @unchecked Sendable {
 
     /// The one copy an earlier restore left to undo itself, as the last
     /// `refreshUndoAvailability` read it — the due screen's undo card hangs
-    /// its visibility on this (the old app's home screen drew the card from the same
-    /// `restore_backup_path` stat), nil meaning "no way back to offer".
+    /// its visibility on this (drawn from the same stat the menu greys
+    /// from), nil meaning "no way back to offer".
     public private(set) var undoBackupPath: String?
 
     /// Re-reads the one command availability the app can know before being
@@ -331,9 +333,9 @@ public final class AppModel: @unchecked Sendable {
         selectedPersonId = id
     }
 
-    /// Opens the person form — for an add with no id (the ⌘N command, live's
-    /// FAB) or for editing that person (Task 11's detail button, live's
-    /// `edit-person`). Presentation is the model's because the command that
+    /// Opens the person form — for an add with no id (the ⌘N command, the
+    /// new-person door) or for editing that person (the detail's edit
+    /// button). Presentation is the model's because the command that
     /// opens the sheet and the sheet that closes itself must agree on one
     /// flag, and last-claim-wins routing means the command lives here anyway.
     public func presentPersonForm(editing id: Int64? = nil) {
@@ -341,17 +343,18 @@ public final class AppModel: @unchecked Sendable {
         personFormPresented = true
     }
 
-    /// Submits the form — one form, two lives, the old person form's rule
-    /// kept: with an id it is `updatePerson` and says nothing (live's save
+    /// Submits the form — one form, two lives, the long-standing rule
+    /// kept: with an id it is `updatePerson` and says nothing (the save
     /// popped back silently; the changed row was the report), without one it
-    /// is `createPerson` and snacks `Added \(name)` (the old home screen's
-    /// `_addPerson`, words verbatim). Closing and the revision bump happen
+    /// is `createPerson` and reports `Added \(name)` (words verbatim).
+    /// Closing and the revision bump happen
     /// whichever way it went — the sheet always goes away and the screens
     /// always re-read.
     ///
     /// The anchor rides with the *stored* person, not the draft: the form has
-    /// no anchor control (ledgered ruling — neither did live's), so whatever
-    /// the draft claims about its anchor day is overwritten with what is on
+    /// no anchor control (a shape it has always had — neither did its
+    /// predecessor), so whatever the draft claims about its anchor day is
+    /// overwritten with what is on
     /// the row. `update_person` needs a whole draft and would otherwise
     /// re-anchor on whatever default the form happened to carry — this is the
     /// one line that makes "the update carries the anchor through" a
@@ -371,8 +374,8 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// The archive sheet's confirm: out of the queue and the list, nothing
-    /// said — live's `confirm-archive` popped back to the home screen without
-    /// a snackbar, the vanishing row being the whole report. History stays
+    /// said — confirming used to pop back to the home screen in silence, the
+    /// vanishing row being the whole report. History stays
     /// searchable because archiving is a flag, not a deletion; the core owns
     /// that and this only flips it.
     public func archivePerson(id: Int64) throws {
@@ -381,9 +384,9 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// The archived list's restore — archive's mirror with the one word
-    /// attached: the old home screen's `_restore` snacked 'Restored \(name)'
-    /// after flipping the flag back, and the snackbar arrives with Task 15's
-    /// banners. The name is read first because the sentence names the person
+    /// attached: restoring has always said 'Restored \(name)' after flipping
+    /// the flag back, and the sentence arrives here as a banner. The name is
+    /// read first because the sentence names the person
     /// who just came back.
     public func restorePerson(id: Int64) throws {
         let person = try service.getPerson(id: id)
@@ -392,11 +395,11 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
-    // Task 11 adds the person detail's mutations — the drill-out back to the
+    // The person detail's mutations — the drill-out back to the
     // list, the item row's four buttons, the rename and meeting-edit guards,
     // and the meeting delete. All of them are thin over the service with the
     // revision bump every split view watches; the words they say (usually
-    // none) are live's snackbar semantics ported.
+    // none) keep the same rule: silence where the moved row is the report.
 
     /// The detail's back: stay in People, drop the person — `showPerson`'s
     /// mirror on the half a popped old route used to undo by being
@@ -407,7 +410,7 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// The open row's Complete button: the crossing is the core's (`done_at`
-    /// and all), the report is silence — live refreshed the screen and let
+    /// and all), the report is silence — the screen re-reads and lets
     /// the row moving between sections be the whole news.
     public func completeItem(id: Int64) throws {
         _ = try service.completeItem(id: id)
@@ -415,7 +418,8 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// Carry over: same shape — the core tallies the carry (`carry_count`,
-    /// live's 'carried ×N'), this only bumps what makes the lists re-read.
+    /// which the detail row shows as 'carried ×N'), this only bumps what
+    /// makes the lists re-read.
     public func carryItem(id: Int64) throws {
         _ = try service.carryItem(id: id)
         dataRevision += 1
@@ -427,15 +431,15 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
-    /// Pin/unpin: the flag is the core's, both directions; live's row sorts
-    /// pinned first, which is why the bump matters here too.
+    /// Pin/unpin: the flag is the core's, both directions; the detail's row
+    /// sorts pinned first, which is why the bump matters here too.
     public func setItemPinned(id: Int64, pinned: Bool) throws {
         _ = try service.setItemPinned(id: id, pinned: pinned)
         dataRevision += 1
     }
 
-    /// The edit-item sheet's save, guard first: live checked the trimmed
-    /// text before anything was sent and snacked 'An item needs text' when
+    /// The edit-item sheet's save, guard first: the trimmed text is checked
+    /// before anything is sent, and 'An item needs text' is said when
     /// there was none — refusal writes nothing and bumps nothing, so the
     /// sheet can stay open on the words. Otherwise the *trimmed* text is
     /// what gets stored, and the save itself says nothing.
@@ -451,18 +455,17 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
-    /// The meeting edit's save, guards first and in live's order (summary
-    /// before duration, because that is the order the snackbars appeared):
-    /// an empty summary refuses, and a duration that is neither empty nor a
-    /// whole number refuses — empty meaning genuinely *no* duration, the
-    /// exact `durationText.isEmpty ? null : int.tryParse(…)` split. The
-    /// accepted path rebuilds the whole row like live did, because
+    /// The meeting edit's save, guards first and in the long-standing order
+    /// (summary before duration, because that is the order the refusals
+    /// appeared): an empty summary refuses, and a duration that is neither
+    /// empty nor a whole number refuses — empty meaning genuinely *no*
+    /// duration. The accepted path rebuilds the whole row, because
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
     /// instant) and the stored `updated_at` ride through from
     /// `getMeeting` — the store stamps that one itself — while the form's
-    /// fields land as sent: summary trimmed, notes *raw* (live passed the
-    /// text untrimmed), a blanked channel stored as nil. Success says
-    /// nothing; live popped back silently.
+    /// fields land as sent: summary trimmed, notes *raw* (passed
+    /// untrimmed), a blanked channel stored as nil. Success says nothing;
+    /// the sheet just goes away.
     @discardableResult
     public func saveMeeting(
         id: Int64,
@@ -505,16 +508,15 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
-    /// The record screen's save, the old record screen's `_save` ported: the
-    /// same two guards in live's order — summary before duration, the order
-    /// the snackbars appeared — then `createMeeting` with the form's freshly
-    /// typed item texts. Item rows trim and blanks drop exactly as the old app's
-    /// `_save` mapped-then-filtered them before sending (the core also skips
-    /// blanks, so the words that survive are the same either way — the unit
+    /// The record screen's save: the same two guards in the same order —
+    /// summary before duration, the order the refusals appeared — then
+    /// `createMeeting` with the form's freshly typed item texts. Item rows
+    /// trim and blanks drop before sending (the core also skips blanks, so
+    /// the words that survive are the same either way — the unit
     /// test names them). Notes ride *raw*, as `saveMeeting`'s do; a blanked
     /// channel is nil. A refusal writes nothing and bumps nothing, so the
-    /// sheet can stay open on the words; success says nothing, because live
-    /// popped back silently.
+    /// sheet can stay open on the words; success says nothing, because the
+    /// sheet just goes away.
     @discardableResult
     public func recordMeeting(
         personId: Int64,
@@ -560,14 +562,14 @@ public final class AppModel: @unchecked Sendable {
 
     /// The delete dialog's confirm: the meeting goes, its items stay (the
     /// core's delete leaves spawned rows on the person's list — the dialog
-    /// says so), and nothing is said — live confirmed into silence.
+    /// says so), and nothing is said — confirming goes into silence.
     public func deleteMeeting(id: Int64) throws {
         try service.deleteMeeting(id: id)
         dataRevision += 1
     }
 
-    /// The home-screen ⌘R handler, ported sentence-for-sentence from
-    /// The old home screen's `_refreshFeeds`, in the old order: the missing
+    /// The home-screen ⌘R handler, sentence for sentence as it has always
+    /// been answered, in the long-standing order: the missing
     /// schedule outranks everything, then a pass already running, then the
     /// feeds there are to try, and finally what the pass made of the try —
     /// failures joined, nothing-fetched pointing at the card, ordinary lines
@@ -603,10 +605,10 @@ public final class AppModel: @unchecked Sendable {
         publish(attempts.map(\.line).joined(separator: " · "))
     }
 
-    /// The feeds screen's shared refresh body — the old app's `_refreshAll`, which
-    /// both the toolbar button and the ⌘R handler call after their own
+    /// The feeds screen's shared refresh body, which
+    /// both the fetch-all button and the ⌘R handler call after their own
     /// guards. FORCED, so recently-checked feeds are fetched too; a failed
-    /// join is a problem (the old app's `showProblem`), an empty forced pass is
+    /// join is a problem, an empty forced pass is
     /// quiet (nobody pressed into an emptiness the card would explain), and
     /// success is joined ordinary.
     public func refreshAll() async {
@@ -622,8 +624,8 @@ public final class AppModel: @unchecked Sendable {
         publish(attempts.map(\.line).joined(separator: " · "))
     }
 
-    /// The feeds-screen ⌘R handler, ported from the old feeds screen's
-    /// `_refreshFromCommand`: no schedule guard — the buttons on this screen
+    /// The feeds-screen ⌘R handler: no schedule guard — the buttons on this
+    /// screen
     /// are the manual version of the schedule's attempts and answer even
     /// under "never" — a running pass points at the spinners here rather
     /// than at another screen, and everything after the guards is the
@@ -644,10 +646,10 @@ public final class AppModel: @unchecked Sendable {
         await refreshAll()
     }
 
-    /// One feed's row button — the old app's `_refreshFeed`, branching
+    /// One feed's row button, branching
     /// red-versus-plain on the attempt it got back. A busy feed answers
     /// through the same branch as an ordinary line (the refresher's busy
-    /// attempt is not a failure), which is the old app's behavior too.
+    /// attempt is not a failure), which is the long-standing behavior too.
     public func refreshOneFeedFromFeeds(_ feed: CalendarFeed) async {
         let attempt = await refresher.refreshOne(feed)
         if attempt.failed {
@@ -659,8 +661,8 @@ public final class AppModel: @unchecked Sendable {
 
     /// The interval picker's setter: the store FIRST — a refusal (the core's
     /// bounds, or a broken database) publishes the core's own sentence and
-    /// moves nothing, not the store and not the live schedule, exactly as
-    /// The old app's `_chooseMinutes` re-armed only after the store accepted. On
+    /// moves nothing, not the store and not the live schedule — the schedule
+    /// re-arms only after the store accepted, as it always has. On
     /// success the schedule re-arms through `startSchedule`'s store read, so
     /// the choice is live without a relaunch. Returns whether it took, so
     /// the picker's binding can refuse to move on a refusal.
@@ -680,8 +682,8 @@ public final class AppModel: @unchecked Sendable {
 /// What the restore/undo confirmation sheet shows: what the file claims, what
 /// the database holds, which of the two flows asked, and the file's own text.
 /// The sheet decides nothing itself — title, stamp sentence and button word
-/// are all functions of these four (the old restore dialog's dialog
-/// parameters, carried as a payload because the presenter has already read
+/// are all functions of these four, carried as a payload because the
+/// presenter has already read
 /// and checked the file before the sheet exists).
 public struct RestorePrompt: Identifiable {
     /// `.sheet(item:)`'s identity — fresh per prompt, so two prompts in a
@@ -691,7 +693,7 @@ public struct RestorePrompt: Identifiable {
     public let live: TableCounts
     public let undo: Bool
     /// The exact bytes `checkRestoreJson` answered for: confirm restores
-    /// *these*, not whatever the path holds by then (the old app held its `text`
+    /// *these*, not whatever the path holds by then (the checked text is held
     /// across the dialog for exactly this reason).
     public let text: String
 

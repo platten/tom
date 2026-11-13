@@ -1,16 +1,14 @@
 import Foundation
 import Observation
 
-// A port of `TomCommandScope` from the old command catalog. What carried over is
-// the part that is not UI-specific: a command declared once, with every key-and-menu
-// reading taking it from the same declaration ("writing them out twice is how a
-// menu ends up lying about the keys it answers"), a claim stack where the last
-// claim answers, idempotent release, and `invoke` that ignores availability.
-// What did not carry over is the old app's plumbing: `PlatformMenuBar` and
-// `CallbackShortcuts` have no equivalent here because Step 4's `.commands`
-// modifier reads this declaration directly, and the whole `_invokeTextIntent`
-// bridge disappears — a native app's text editing reaches real responders
-// without anyone forwarding ⌘X, ⌘C, ⌘V, ⌘A or ⌘Z.
+// One command declaration feeding every door: a command declared once, with
+// every key-and-menu reading taking it from the same declaration ("writing
+// them out twice is how a menu ends up lying about the keys it answers"), a
+// claim stack where the last claim answers, idempotent release, and `invoke`
+// that ignores availability. Nothing here forwards keystrokes: AppKit's
+// `.commands` modifier reads this declaration directly, and a native app's
+// text editing reaches real responders without anyone forwarding ⌘X, ⌘C,
+// ⌘V, ⌘A or ⌘Z.
 
 /// A command the user can reach from the menu bar or the keyboard, in the order
 /// the menus show them.

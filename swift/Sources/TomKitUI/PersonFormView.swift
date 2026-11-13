@@ -1,13 +1,13 @@
 import SwiftUI
 import TomKit
 
-/// The person form — the old person form ported as one sheet with two lives:
-/// no editing id means add (greets its guest with "New person" and an **Add**
-/// button), an id means edit (loads that person on appear, titled "Edit
-/// person", its button "Save"). The field labels, the capitalized cadence
-/// literals and the trim-then-blank-is-nothing cleaning are the old app's.
+/// The person form — one sheet with two lives: no editing id means add
+/// (greets its guest with "New person" and an **Add** button), an id means
+/// edit (loads that person on appear, titled "Edit person", its button
+/// "Save"). The field labels, the capitalized cadence literals and the
+/// trim-then-blank-is-nothing cleaning are long-standing tested prose.
 ///
-/// The name field takes focus on open — live's autofocus, and the reason the
+/// The name field takes focus on open — the reason the
 /// typing tests land where they mean to — with its text selected whole
 /// (Ruling D), so the edit path's typing replaces the stored value instead
 /// of appending to it. Return anywhere in the form fires the save button,
@@ -18,10 +18,10 @@ import TomKit
 /// list of drivable stops the tests name, and no test walks a cadence
 /// (Ruling C's reasoning about pickers applies unchanged).
 ///
-/// The draft carries no anchor: live's form had no anchor control either, and
+/// The draft carries no anchor: the form has no anchor control either, and
 /// on the edit path `AppModel.submitPerson` overwrites whatever the draft
 /// claims with the stored person's anchor anyway. On the add path a nil
-/// anchor is what live's FAB sent, and the core has always accepted it.
+/// anchor is what the core has always accepted.
 @MainActor
 public struct PersonFormView: View {
     private let model: AppModel
@@ -121,9 +121,8 @@ public struct PersonFormView: View {
                     notes = person.notes
                     cadence = person.cadence
                 } catch {
-                    // Live loaded the person *before* opening the dialog; the
-                    // failure there never showed a form. Here the same outcome —
-                    // one sentence, no form — takes two lines instead.
+                    // A person that cannot be read gets no form at all:
+                    // one published sentence, and the sheet closes.
                     model.publish("\(error)")
                     model.personFormPresented = false
                     return
@@ -194,11 +193,11 @@ public struct PersonFormView: View {
     }
     #endif
 
-    /// The old app's `_submit`: the name and notes trim, and an email or team that
-    /// trims to nothing *is* nothing (its `_clean` returned null, which the
-    /// wire stores as null). A throw — an empty name reaching the core —
-    /// lands as one published sentence and leaves the sheet open to fix,
-    /// which is live's `showError` and stay.
+    /// What the save button does: the name and notes trim, and an email or
+    /// team that trims to nothing *is* nothing (cleaned to nil, which the
+    /// wire stores as nil). A throw — an empty name reaching the core —
+    /// lands as one published sentence and leaves the sheet open to fix
+    /// rather than closing silently.
     private func submit() {
         func cleaned(_ text: String) -> String? {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)

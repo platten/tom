@@ -3,39 +3,38 @@ import TomKit
 
 /// Which meeting the editor opens, reduced to what its title needs — the
 /// meeting itself is loaded on appear (`MeetingEditView` reads, then edits;
-/// live's pushed screen was handed the whole `Meeting`, and the store holds
-/// no stale copy worth threading through the sheet).
+/// the store holds no stale copy worth threading through the sheet).
 @MainActor
 struct MeetingEditTarget: Identifiable {
     let id: Int64
     let personName: String
 }
 
-/// The meeting editor — the old meeting editor ported as a sheet over the
-/// detail (Ruling I): titled "1:1 with {name}", a delete in the title row
-/// asking through its own confirm, and the four fields the old app labelled verbatim
-/// — Summary, Duration (minutes), Channel (optional) with its hint, and the
-/// Markdown notes under their "What did you talk about?" header. The date
-/// picker replaces live's pick-date/pick-time buttons with a `DatePicker`
-/// (no drivable channel existed for the button pair — Ruling C's reasoning
-/// about pickers applies, and no test moves the date; the ledger owns this).
+/// The meeting editor, a sheet over the detail (Ruling I): titled "1:1 with
+/// {name}", a delete in the title row asking through its own confirm, and
+/// the four fields labelled verbatim — Summary, Duration (minutes), Channel
+/// (optional) with its hint, and the Markdown notes under their "What did
+/// you talk about?" header. Date and time ride one `DatePicker`; no test
+/// moves the date, and the pick-date/pick-time button pair it replaced had
+/// no drivable channel to aim at (Ruling C's reasoning about pickers
+/// applies).
 ///
 /// Save is the sheet's `defaultAction` ("Save changes") *and* the three
-/// single-line fields carry `onSubmit { save() }` — the Task 11 RED showed a
+/// single-line fields carry `onSubmit { save() }` — a witnessed RED: a
 /// Return typed into this sheet's plain-style summary field never reached
 /// the default button (the sheet stayed open under the walk, while the item
 /// editor's rounded-border field routed the same keystroke fine). The
 /// field-level handler is the reliable half; `defaultAction` keeps the
 /// prominent-button's keyboard meaning and its routing where it works. The
 /// summary field opens focused with its text selected (Ruling D), so a typed
-/// rename replaces. `AppModel.saveMeeting` re-runs live's guards ("A summary
+/// rename replaces. `AppModel.saveMeeting` re-runs the guards ("A summary
 /// is required" / "Duration must be a number") and only a `true` closes the
 /// sheet.
 ///
 /// Delete confirms into the same success-only shape as the archive sheet:
 /// the confirm dismisses, the delete runs, and only on success does the
-/// editor itself close — live popped the editor with `true` after deleting,
-/// and a failed delete left it open under a published sentence.
+/// editor itself close — a failed delete must leave it open under a
+/// published sentence.
 ///
 /// Debug walk: the sheet claims above the detail and parks on its first
 /// declared stop (the toolbar's delete), while *real* focus parks on the
@@ -240,8 +239,8 @@ struct MeetingEditView: View {
     }
     #endif
 
-    /// Live handed the pushed screen the meeting's fields; here the sheet
-    /// reads them on appear. A meeting that cannot be read shows nothing to
+    /// The sheet reads the meeting's fields on appear rather than being
+    /// handed them. A meeting that cannot be read shows nothing to
     /// edit — one published sentence and the sheet closes (the form's
     /// precedent for a failed load).
     private func load() {
@@ -263,7 +262,7 @@ struct MeetingEditView: View {
         confirmPresented = true
     }
 
-    /// Live's `_save`: guards and all, through `saveMeeting`; only a save
+    /// Guards and all, through `saveMeeting`; only a save
     /// that happened closes the sheet.
     private func save() {
         do {
@@ -283,11 +282,10 @@ struct MeetingEditView: View {
     }
 }
 
-/// The delete confirm — the dialog the old meeting editor's `_delete`
-/// asked through, its curly-quoted promise carried verbatim: the meeting
-/// goes, its spawned items stay on the person's list. Same walk protocol as
-/// every sheet here, parked on Cancel; the success-only hook closes the
-/// editor behind it (live popped the editor with `true` after deleting).
+/// The delete confirm — its curly-quoted promise carried verbatim: the
+/// meeting goes, its spawned items stay on the person's list. Same walk
+/// protocol as every sheet here, parked on Cancel; the success-only hook
+/// closes the editor behind it.
 @MainActor
 private struct MeetingDeleteConfirmView: View {
     private let meetingId: Int64
@@ -406,8 +404,8 @@ private struct MeetingDeleteConfirmView: View {
     #endif
 
     /// The archive sheet's order: gone first, then the write — and only a
-    /// delete that happened closes the editor under it, because live's
-    /// error path left the editor open under a `showError`.
+    /// delete that happened closes the editor under it; the error path must
+    /// leave it open under a published sentence.
     private func confirm() {
         dismiss()
         do {

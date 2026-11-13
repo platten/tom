@@ -1,21 +1,21 @@
 import SwiftUI
 import TomKit
 
-/// The due queue — the old app's home screen, whose body the old home screen drew as
-/// a counted heading, an empty sentence, and one card per `DueEntry`: name,
-/// a subtitle of last-met/due (plus the booked event once a feed has their
-/// next 1:1), and a trailing severity. The sentences are the old app's verbatim;
-/// the colors are its red/orange/blue-grey severity ramp, which reads here
+/// The due queue — the screen the window opens on: a counted heading, an
+/// empty sentence, and one card per `DueEntry`: name, a subtitle of
+/// last-met/due (plus the booked event once a feed has their next 1:1), and
+/// a trailing severity. The sentences are long-standing tested prose; the
+/// colors are the red/orange/blue-grey severity ramp, which reads here
 /// as ordinary label tints rather than per-style overrides.
 ///
-/// The two decisions the old app's route made for this screen travel differently
+/// The two decisions this screen's route has always made travel differently
 /// here. Opening a person was a pushed route; the native shell has no route,
 /// so firing a row calls `AppModel.showPerson` — select People and carry the
-/// person id (`selectedPersonId`, which Task 10's PeopleView reads). And the
-/// ⌘R that the old app's `_refreshFeeds` answered is claimed for exactly as long as
-/// this screen is up — the router's last-claim-wins rule hands the command
-/// back to the shell's floor when the screen goes away, exactly as the old app's
-/// `initState`/`dispose` claim/release pair did.
+/// person id (`selectedPersonId`, which `PeopleView` reads). And the ⌘R this
+/// screen has always answered is claimed for exactly as long as this screen
+/// is up — the router's last-claim-wins rule hands the command back to the
+/// shell's floor when the screen goes away, exactly as a claim/release pair
+/// has always worked.
 ///
 /// Focus is the queue's own: the first row takes keyboard focus on appear,
 /// and Return fires the focused row. That is a deliberate contract with the
@@ -25,8 +25,8 @@ import TomKit
 /// is what a keyboard-first macOS queue would offer a user anyway. The
 /// debug walk joins the queue's own focus with the app-wide one (SearchView's
 /// protocol): the stops are the feed-problem card while it is shown — above
-/// the heading, first in focus order, exactly where the old app's card sat — the
-/// undo card while a copy exists beside the database, then
+/// the heading, first in focus order, exactly where the card has always sat
+/// — the undo card while a copy exists beside the database, then
 /// the queue's rows, rebuilt each hop because a settled feed pass moves
 /// people in and out from underneath a walk that had counted the old set,
 /// and a stop's activation is that stop's real action: the card's deep link
@@ -64,16 +64,16 @@ public struct DueView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                // The old app's card sat above the heading and stayed up, quietly,
-                // until a later attempt succeeded — a feed that could not be
-                // fetched is not an error to dismiss.
+                // The card sits above the heading and stays up, quietly, until
+                // a later attempt succeeds — a feed that could not be fetched
+                // is not an error to dismiss.
                 if !model.refresher.problems.isEmpty {
                     problemCard
                 }
                 // The undo card above the heading too, gated on the same
-                // stat the menu greys from — the old app drew it on the home screen
-                // while the copy beside the database existed, and dropped it
-                // the moment that stopped being true.
+                // stat the menu greys from — drawn while the copy beside the
+                // database exists, and dropped the moment that stops being
+                // true.
                 if model.undoBackupPath != nil {
                     undoCard
                 }
@@ -103,8 +103,8 @@ public struct DueView: View {
             .padding()
         }
         .onAppear {
-            // Claimed before the first read, as the old app claimed before reading:
-            // ⌘R has to work the instant the window opens.
+            // Claimed before the first read: ⌘R has to work the instant the
+            // window opens.
             claim = model.router.claim([
                 .refreshFeeds: { await model.refreshFeedsFromHome() }
             ])
@@ -129,9 +129,9 @@ public struct DueView: View {
             #endif
         }
         // A pass writes events, and events decide who counts as already
-        // scheduled — the queue is re-read only once the pass is over, which
-        // is the old app's `_feedsSettled` rule (per-feed spinners toggling would
-        // re-read the whole queue to change nothing on screen).
+        // scheduled — the queue is re-read only once the pass is over (the
+        // settling rule: per-feed spinners toggling would re-read the whole
+        // queue to change nothing on screen).
         .onChange(of: model.refresher.running) { _, running in
             if !running { reload() }
         }
@@ -211,11 +211,11 @@ public struct DueView: View {
         }
     }
 
-    /// The old app's `_dueSubtitle` word for word: the never-met branch, the
-    /// last-met branch, and the booked event appended when a feed has one.
+    /// The subtitle word for word: the never-met branch, the last-met
+    /// branch, and the booked event appended when a feed has one.
     /// `CalendarDay`'s own description is the `YYYY-MM-DD` display form;
-    /// the event's instant is a date, so `ymd` reads its local components as
-    /// The old app's local `DateTime` did.
+    /// the event's instant is a date, so `ymd` reads its local components,
+    /// as it has always displayed them.
     private func subtitle(_ entry: DueEntry) -> String {
         let base = entry.lastMet == nil
             ? "Never met · due \(entry.dueOn)"
@@ -224,12 +224,12 @@ public struct DueView: View {
         return "\(base) · \(event.summary) \(ymd(event.startAt))"
     }
 
-    /// The old app's `_dueTrailing`: booked beats overdue beats due today, in that
+    /// The trailing severity: booked beats overdue beats due today, in that
     /// order, with the color of the answer.
     @ViewBuilder
     private func trailing(_ entry: DueEntry) -> some View {
         if nextEvents[entry.personId] != nil {
-            // The old app's blueGrey — the calm end of the ramp: booked, not wrong.
+            // The calm end of the ramp: booked, not wrong.
             Text("scheduled")
                 .foregroundStyle(.secondary)
         } else if overdueDays(from: entry.dueOn) > 0 {
@@ -241,10 +241,9 @@ public struct DueView: View {
         }
     }
 
-    /// Whole days from the due day to UTC today — the old app's
-    /// `todayUtc().difference(dueOn).inDays`, in the same fixed UTC calendar
-    /// the day values themselves are kept in (the old app's dates traveled as UTC
-    /// midnight microseconds; a `CalendarDay` is that instant minus a time).
+    /// Whole days from the due day to UTC today, in the same fixed UTC
+    /// calendar the day values themselves are kept in (a `CalendarDay` is
+    /// the UTC midnight instant minus a time).
     private func overdueDays(from dueOn: CalendarDay) -> Int {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -279,13 +278,13 @@ public struct DueView: View {
         walkStops.first
     }
 
-    /// The old app's home-screen problem card (the old home screen's `_feedProblems`)
-    /// verbatim: one-feed headline, its "tap to try again" subtitle; plural
-    /// headline naming the count and every label, subtitle one `label:
-    /// message` line each. Red stays red — a feed that could not be fetched
-    /// tints the queue itself, not a banner that times out. The tap is the old app's
-    /// `_openFeeds`: select the feeds screen, choosing no row — the card
-    /// deep-links to the schedule, it does not fetch anything itself. A
+    /// The home-screen problem card verbatim: one-feed headline, its
+    /// "tap to try again" subtitle; plural headline naming the count and
+    /// every label, subtitle one `label: message` line each. Red stays red —
+    /// a feed that could not be fetched tints the queue itself, not a banner
+    /// that times out. The tap selects the feeds screen, choosing no row —
+    /// the card deep-links to the schedule, it does not fetch anything
+    /// itself. A
     /// Button folds its nested Text into one AX element on macOS — the two
     /// sentences live nowhere below it — so the label is named explicitly:
     /// a screen reader reads both lines as spoken, and the flow tests read
@@ -341,12 +340,11 @@ public struct DueView: View {
         return problems.map { "\($0.label): \($0.message)" }.joined(separator: "\n")
     }
 
-    /// The old app's home-screen undo card: the whole card is the button, and its
-    /// press opens the same confirmation the menu's keyless "Undo Last
-    /// Restore" reaches — one flow, two doors, the export toolbar's ruling
-    /// carried here. The old app drew it as a default Card, which is a *neutral*
-    /// fill: this is an offer, not a problem, so it borrows the problem
-    /// card's shape and explicitly not its red. Like that card it is a
+    /// The home-screen undo card: the whole card is the button, and its press
+    /// opens the same confirmation the menu's keyless "Undo Last Restore"
+    /// reaches — one flow, two doors, the export toolbar's ruling carried
+    /// here. It is an offer, not a problem, so it borrows the problem card's
+    /// shape and a neutral fill — explicitly not its red. Like that card it is a
     /// Button, which folds its nested Text into one AX element — the path
     /// lives nowhere below it — so the label names both spoken lines
     /// explicitly, and the flow tests read the card by its identifier and
@@ -434,11 +432,11 @@ public struct DueView: View {
     }
     #endif
 
-    /// The old app's `_refresh` minus the home screen's other sections (people and
-    /// archived ride with PeopleView, Task 10) — the queue, its booked
-    /// events, and the same stat that greys "Undo Last Restore" riding
-    /// along, so the menu stays honest about a copy deleted by hand and the
-    /// undo card is drawn or dropped from that very read.
+    /// Reload — the queue, its booked events, and the same stat that greys
+    /// "Undo Last Restore" riding along, so the menu stays honest about a
+    /// copy deleted by hand and the undo card is drawn or dropped from that
+    /// very read (people and archived ride with `PeopleView`, the sections
+    /// this screen used to carry).
     private func reload() {
         do {
             let due = try model.service.dueReport(today: utcToday())
@@ -452,10 +450,9 @@ public struct DueView: View {
             nextEvents = events
             model.refreshUndoAvailability()
         } catch {
-            // The old app let the read throw into the framework; here the one
-            // sentence the bridge wrote goes where the user reads
-            // sentences — and home's loaders were `showError` sites, so
-            // the screen showing no queue is a problem, not a report.
+            // The one sentence the bridge wrote goes where the user reads
+            // sentences — this read carries the whole screen, so the screen
+            // showing no queue is a problem, not a report.
             model.publishProblem("\(error)")
         }
     }

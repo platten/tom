@@ -10,11 +10,11 @@ struct ItemEditTarget: Identifiable {
     let initialText: String
 }
 
-/// The item text editor — the old person screen's `_editItem` dialog ported as
-/// a sheet: titled "Edit item", one field (identifier `item-edit`) with
-/// The old app's hint, Cancel, and a Save that only closes the sheet when
-/// `renameItem` accepted the text — an empty-after-trim rename publishes
-/// "An item needs text" and stays open to fix, live's snackbar-and-stay.
+/// The item text editor, presented as a sheet: titled "Edit item", one field
+/// (identifier `item-edit`) with its hint, Cancel, and a Save that only
+/// closes the sheet when `renameItem` accepted the text — an empty-after-trim
+/// rename publishes "An item needs text" and stays open to fix rather than
+/// closing silently.
 ///
 /// The field opens focused with its whole text selected (Ruling D): the
 /// pre-filled text is what a rename replaces, and the selection is what
@@ -137,9 +137,8 @@ struct ItemEditView: View {
     }
     #endif
 
-    /// Live's `_editItem` after the dialog: trim-guarded through
-    /// `renameItem` (which publishes its own refusal sentence), close only on
-    /// a save that happened.
+    /// What Save does: trim-guarded through `renameItem` (which publishes its
+    /// own refusal sentence), close only on a save that happened.
     private func save() {
         do {
             if try model.renameItem(id: target.id, text: text) {

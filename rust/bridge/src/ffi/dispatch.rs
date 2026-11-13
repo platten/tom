@@ -35,9 +35,8 @@ use tom_core::domain::{FeedSourceKind, Meeting};
 use tom_core::error::Result;
 use tom_core::service::{ImportReport, MeetingDraft, PersonDraft, Service};
 
-/// One feed's result from `sync_feed` — the wire shape the old generated surface
-/// called `SyncOutcome`; owned here now because it is a wire type, not a
-/// domain or service concept.
+/// One feed's result from `sync_feed`; owned here rather than in core because
+/// it is a wire type, not a domain or service concept.
 #[derive(Debug, Serialize)]
 pub struct SyncOutcome {
     pub feed_id: i64,
@@ -228,9 +227,8 @@ fn wire<T: Serialize>(value: T) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
 }
 
-/// Every method of the old generated surface, one match arm each, in the same
-/// order and grouping the generated surface used. Results serialize straight into the
-/// envelope; `()` becomes JSON `null`.
+/// Every callable method, one match arm each, in the order `Request` declares
+/// them. Results serialize straight into the envelope; `()` becomes JSON `null`.
 fn call(service: &Service, request: Request) -> Result<Value> {
     use Request::*;
     match request {

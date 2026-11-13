@@ -1,10 +1,10 @@
 import Foundation
 
-// The C ABI: four functions, loaded at run time exactly as the old app loaded
-// the same library (the old app's `_bundledBridge`) — no link-time coupling,
-// so nothing in this package had to be built against the Rust headers. The
-// signatures are the ones `rust/bridge/src/ffi/mod.rs` exports; keeping them as
-// named typealiases means the `dlsym` casts read as the C types they mirror.
+// The C ABI: four functions loaded at run time by `dlopen` — no link-time
+// coupling, so nothing in this package had to be built against the Rust
+// headers. The signatures are the ones `rust/bridge/src/ffi/mod.rs` exports;
+// keeping them as named typealiases means the `dlsym` casts read as the C
+// types they mirror.
 
 typealias TomOpenFn = @convention(c) (
     UnsafePointer<CChar>?,

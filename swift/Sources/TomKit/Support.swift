@@ -1,18 +1,15 @@
 import Foundation
 
-// Verbatim ports of the helpers in the old shared helpers and the two summary
-// sentences in the old restore dialog. These are tested prose: the
-// sentences reached the user unchanged for the whole life of the old app,
-// so they cross to Swift unchanged.
+// The user-visible sentences here are tested prose: asserted byte-for-byte,
+// and unchanged across the product's whole history — nothing to "improve".
 
 /// File-backed database at `~/.tom/tom.db`, or in-memory when there is no home
 /// directory.
 ///
-/// The same `HOME` the old app read is what a sandboxed app is given — the
-/// container directory — so inside the sandbox this lands exactly at the path
-/// the README documents (`…/Containers/com.platen.tom/Data/.tom/tom.db`), and
-/// outside it at the plain home directory, where the old app's database
-/// already sits. Deliberately without a test of its own: it would create files
+/// A sandboxed app is given the container directory as its `HOME`, so inside
+/// the sandbox this lands exactly at the path the README documents
+/// (`…/Containers/com.platen.tom/Data/.tom/tom.db`), and outside it at the
+/// plain home directory. Deliberately without a test of its own: it would create files
 /// under the real `~/.tom`, which no test is allowed to touch; the opening
 /// itself (`Bridge.open`) is tested through in-memory handles. The `home:` seam
 /// below exists precisely so tests *can* be file-backed without touching the
@@ -49,9 +46,8 @@ private func openTom(bridge: Bridge, directory: URL) throws -> TomService {
     return try TomService(bridge: bridge, handle: bridge.open(path: database))
 }
 
-/// Today as a calendar day, in UTC — the day `due_report` is asked about,
-/// ported from `todayUtc` (which read the UTC clock's date parts; a `CalendarDay`
-/// says the same thing without pretending to be an instant).
+/// Today as a calendar day, in UTC — the day `due_report` is asked about; a
+/// `CalendarDay` states that without pretending to be an instant.
 public func utcToday() -> CalendarDay {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = TimeZone(identifier: "UTC")!
@@ -62,7 +58,7 @@ public func utcToday() -> CalendarDay {
 }
 
 /// `2026-11-09`, in local time — the year unpadded, month and day padded, as
-/// The old app wrote it.
+/// users have always seen it.
 public func ymd(_ date: Date) -> String {
     let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
     return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
@@ -96,7 +92,8 @@ public func fileStamp(_ date: Date = Date(), timeZone: TimeZone = .current) -> S
 }
 
 /// The name the save panel proposes for an export: `tom-backup-` plus the
-/// local stamp plus `.json` — the plan's shape, not the old app's UTC-day name.
+/// local stamp plus `.json` — deliberately local time, deliberately sortable
+/// as a string.
 public func exportSuggestedName(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
     "tom-backup-\(fileStamp(date, timeZone: timeZone)).json"
 }
@@ -136,10 +133,9 @@ public func restoredLine(what: String, counts: TableCounts, backupPath: String?)
 
 /// The file's own stamp, in local time; nil says the file carried none rather
 /// than inventing a date. Anything unparseable is shown as written, since it is
-/// the file's claim, not ours — `TomTimestamp.parse` is stricter here than
-/// The old app's `DateTime.tryParse` on purpose: a hand-edited backup's odd stamp (a
-/// bare date, an offset) is quoted verbatim rather than shown as a time we
-/// guessed at.
+/// the file's claim, not ours — `TomTimestamp.parse` is deliberately strict
+/// here: a hand-edited backup's odd stamp (a bare date, an offset) is quoted
+/// verbatim rather than shown as a time we guessed at.
 public func backupStamp(_ exportedAt: String?) -> String {
     guard let exportedAt else { return "no timestamp in the file" }
     guard let date = TomTimestamp.parse(exportedAt) else { return exportedAt }

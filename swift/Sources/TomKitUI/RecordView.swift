@@ -10,36 +10,36 @@ struct RecordTarget: Identifiable {
     let personName: String
 }
 
-/// The record screen — the old record screen ported as a sheet over the
-/// person detail, hosted with the editor's `sheet(item:)` grammar: titled
-/// "1:1 with {name}" with *no* delete (the old app's trash button was commented
-/// out), the editor's same `DatePicker` replacing live's pick-date/pick-time
-/// pair (Ruling C's reasoning about pickers applies unchanged — no test
-/// moves the date), and the fields the old app labelled verbatim: Summary,
+/// The record screen, a sheet over the person detail, hosted with the
+/// editor's `sheet(item:)` grammar: titled "1:1 with {name}" with *no*
+/// delete (one was commented out long ago and never came back), the
+/// editor's same `DatePicker` in place of the pick-date/pick-time pair
+/// (Ruling C's reasoning about pickers applies unchanged — no test
+/// moves the date), and the same field labels verbatim: Summary,
 /// Duration (minutes), Channel (optional) with its hint, the Markdown notes
-/// under "What did you talk about?" (the old app's minLines 4 with no ceiling — so
-/// `4...`, where the editor keeps its own `4...10` because the ported editor had
-/// maxLines 10), then the *new* section: "Action items" rows with the old app's
-/// "Who does what by when?" prompt, a minus.circle remove button per row
-/// (tooltip only in the old app — the New id `remove-item-i` stands in), and
-/// "Add another item" growing rows. The old app opened focused on the summary with
-/// one blank row; the blank stays blank until typed into, and
-/// `AppModel.recordMeeting` drops the rows that never got words, as the old app's
-/// `_save` trimmed-then-filtered them before sending.
+/// under "What did you talk about?" (four lines with no ceiling — so
+/// `4...`, where the editor keeps its own `4...10` because it has always
+/// had a ten-line ceiling), then the *new* section: "Action items" rows with
+/// the "Who does what by when?" prompt, a minus.circle remove button per row
+/// (a tooltip alone used to stand for it — the New id `remove-item-i`
+/// stands in), and "Add another item" growing rows. Opening has always
+/// parked focus on the summary with one blank row; the blank stays blank
+/// until typed into, and `AppModel.recordMeeting` drops the rows that never
+/// got words, trimmed-then-filtered as saving has always done before sending.
 ///
 /// Save is the sheet's `defaultAction` ("Save meeting") *and* the three
-/// single-line prose fields carry `onSubmit { save() }` — the Task 11
-/// finding: a Return typed into this shape of field never routes to the
+/// single-line prose fields carry `onSubmit { save() }` — the finding:
+/// a Return typed into this shape of field never routes to the
 /// default button on this OS, so the field-level handler is the reliable
-/// half. The item rows instead carry `onSubmit { addItem() }` — the old app's own
-/// onFieldSubmitted wiring, and the plan's Enter directive; plain fields
-/// have no default action to double-fire.
+/// half. The item rows instead carry `onSubmit { addItem() }` — growing a
+/// row on Enter has always been their wiring; plain fields have no default
+/// action to double-fire.
 ///
-/// Debug walk: real focus parks on the summary on open (the old app's autofocus —
-/// every field starts empty, so the editor's whole-selection plumbing has
-/// nothing to select here), while the *logical* walk parks on its first
-/// declared stop, the date — the two channels stay separate by design, as
-/// MeetingEditView's header tells.
+/// Debug walk: real focus parks on the summary on open (the autofocus on
+/// opening — every field starts empty, so the editor's whole-selection
+/// plumbing has nothing to select here), while the *logical* walk parks on
+/// its first declared stop, the date — the two channels stay separate by
+/// design, as MeetingEditView's header tells.
 @MainActor
 struct RecordView: View {
     private let target: RecordTarget
@@ -51,7 +51,7 @@ struct RecordView: View {
     @State private var durationText = ""
     @State private var channel = ""
     @State private var notes = ""
-    /// The old app's `_itemControllers` started as a single blank controller.
+    /// A single blank row to start, awaiting its words.
     @State private var itemTexts: [String] = [""]
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
@@ -176,8 +176,8 @@ struct RecordView: View {
         .padding()
         .frame(width: 360)
         .onAppear {
-            // Real focus for the typing channels first — the old app's autofocus
-            // lands on the summary, and with every field empty there is
+            // Real focus for the typing channels first — the autofocus on
+            // opening lands on the summary, and with every field empty there is
             // nothing for a whole-selection to do. Then the logical walk
             // parks on the first declared stop, the date, like every sheet
             // here.
@@ -244,7 +244,7 @@ struct RecordView: View {
     private func activateWalked() {
         switch walkedStop {
         // The prose stops only take focus: the fields opened empty, so the
-        // editor's whole-selection step has nothing to select (ledger note).
+        // editor's whole-selection step has nothing to select here.
         case .date: focused = .date
         case .summary: focused = .summary
         case .duration: focused = .duration
@@ -260,23 +260,23 @@ struct RecordView: View {
     }
     #endif
 
-    /// The old app's `_addItem`: one more blank row, awaiting its words.
+    /// One more blank row, awaiting its words.
     private func addItem() {
         itemTexts.append("")
     }
 
-    /// The old app's `_removeItem`, whose button is disabled at a single row — and
-    /// the floor guards here too, because the debug walk bypasses AppKit's
-    /// disabled enforcement (the ruling the remove-row port carries).
+    /// Remove a row; its button is disabled at a single row — and the floor
+    /// guards here too, because the debug walk bypasses AppKit's disabled
+    /// enforcement.
     private func remove(_ index: Int) {
         guard itemTexts.count > 1 else { return }
         itemTexts.remove(at: index)
     }
 
-    /// The old app's `_save` through `AppModel.recordMeeting`: the two guards speak
-    /// through published sentences and leave the sheet open to fix (live's
-    /// snackbars and its stay), a throw lands as one sentence, and only a
-    /// `true` dismisses — the old app popped the whole screen into silence.
+    /// Save through `AppModel.recordMeeting`: the two guards speak through
+    /// published sentences and leave the sheet open to fix, a throw lands as
+    /// one sentence, and only a `true` dismisses — the screen this replaced
+    /// popped even when nothing had been saved.
     private func save() {
         do {
             if try model.recordMeeting(

@@ -1,32 +1,34 @@
 import SwiftUI
 import TomKit
 
-/// The people list — the old home screen's `_PeopleSection` ported: a heading,
+/// The people list: a heading,
 /// its empty sentence, one row per active person (avatar, name, the cadence
-/// line the old app built — `cadenceLabel · n open items` plus the email when there
+/// line — `cadenceLabel · n open items` plus the email when there
 /// is one), and an archived section that only exists while someone is in it,
 /// collapsed to its promise and opened by the toggle to rows with Restore
-/// buttons. The sentences are the old app's verbatim; the avatar is its HSL circle
-/// read as SwiftUI's HSB at the same numbers. Since Task 11 this view is also
-/// the people pane's *container*: with a person selected the pane shows
+/// buttons. The sentences are long-standing tested prose; the avatar is the
+/// old HSL circle read as SwiftUI's HSB at the same numbers. This view is
+/// also the people pane's *container*: with a person selected the pane shows
 /// `PersonDetailView` instead of the list (Ruling A's route), and the list
 /// is what that screen's back button returns to.
 ///
-/// Two departures the ledger owns. Live's active rows carried no key and no
-/// archive trigger — archiving lived on the pushed person screen — so a row
-/// here is identified (`person-*`, New) and carries an archive button that
-/// asks first, through the same confirm sheet live's screen showed. And the
-/// list refreshes on `dataRevision`, not on a shared screen's `_refresh`:
-/// the split view gave the queue its own half, so the one counter the model
-/// bumps after any write is what keeps both halves agreeing.
+/// Two departures from the shape this screen replaces. Its active rows
+/// historically carried no key and no archive trigger — archiving lived on
+/// the person screen one push deeper — so a row here is identified
+/// (`person-*`, New) and carries an archive button that asks first, through
+/// the same confirm sheet that screen showed. And the list refreshes on
+/// `dataRevision`, not on a shared screen's reload: the split view gave the
+/// queue its own half, so the one counter the model bumps after any write is
+/// what keeps both halves agreeing.
 ///
 /// Focus is the queue's contract with one SDK truth bolted on: the stops
 /// follow the body's declaration order (row, its archive button, the toggle,
 /// archived rows and their restores, the add button); a keyboard user walks
 /// them with Tab and Return fires the focused stop — rows open the person
-/// (live's tap), buttons do their button's work. But after a programmatic
+/// (the tap that has always opened them), buttons do their button's work.
+/// But after a programmatic
 /// split navigation this SDK refuses every focus write a detail makes (the
-/// ledger's Task 10 spikes: `@FocusState` writes and `.defaultFocus` alike
+/// spikes that proved it: `@FocusState` writes and `.defaultFocus` alike
 /// read back nil while the rail holds first responder), so this view makes
 /// no focus grab at all — Tab reaches every stop through full keyboard
 /// access regardless, and `@FocusState` mirrors whatever focus really is.
@@ -36,7 +38,7 @@ import TomKit
 /// and fires the walked stop's real action on the activation counter — the
 /// same code the button and the Return handler run.
 ///
-/// One layout rule the Task 10 hierarchy dump forced: an ancestor's
+/// One layout rule the hierarchy dumps forced: an ancestor's
 /// `.accessibilityIdentifier` overrides an inner button's own identifier, so
 /// each row's id'd drill-in button and its archive/restore button are
 /// *siblings* — otherwise `archive-person` and `restore-*` would answer only
@@ -50,7 +52,7 @@ public struct PeopleView: View {
     @State private var openCounts: [Int64: Int] = [:]
     @State private var showArchived = false
     /// Whose archive the sheet is asking about; setting it is what presents
-    /// the sheet, exactly as live's row-of-buttons `_archive` opened it.
+    /// the sheet.
     @State private var archiveTarget: ArchiveTarget?
     @FocusState private var focused: FocusStop?
     #if DEBUG
@@ -79,9 +81,9 @@ public struct PeopleView: View {
     }
 
     public var body: some View {
-        // Ruling A's route: live pushed the person screen from both the queue
-        // and this list, so a selected person takes the whole pane — the list
-        // is what the detail's back button returns to. Both halves vend the
+        // Ruling A's route: both the queue and this list have always pushed
+        // the person screen, so a selected person takes the whole pane — the
+        // list is what the detail's back button returns to. Both halves vend the
         // `people` identifier, so "we are in the people section" answers in
         // either mode.
         if let personId = model.selectedPersonId {
@@ -100,7 +102,7 @@ public struct PeopleView: View {
                     .accessibilityIdentifier(TomIdentifiers.people)
                 #if DEBUG
                 // The debug walk's report line (`TomIdentifiers.focusReport`):
-                // invisible through a clear foreground — the Task 10 walk run
+                // invisible through a clear foreground — the walk run that
                 // proved `.opacity(0)` deletes the element from the AX
                 // hierarchy outright (the report query found no match at
                 // all), while a clear color empties only the drawing and
@@ -264,18 +266,19 @@ public struct PeopleView: View {
     }
     #endif
 
-    /// One active person. Her row opens her through every channel a user has
-    /// — mouse, Return and VoiceOver activation all call `showPerson`, the
-    /// same move the queue's rows make — on the queue's two-node shape: the
-    /// visible row stays plain (no accessibility modifiers, so her name and
-    /// cadence line stay individually readable — an identified button element
-    /// folds every text inside or beneath it into one merged label, witnessed
-    /// across Button-over-the-row and identified-container shapes alike) and
-    /// a colorless Button *behind* it carries the identifier, the focus stop,
-    /// Return and the activation. Her archive button is a *sibling* of the
-    /// row, not its child — an ancestor's identifier would otherwise swallow
-    /// `archive-person` (the Task 10 dump) — but the walk still reaches the
-    /// row first and her button one hop after it.
+    /// One active person. The row opens them through every channel a user
+    /// has — mouse, Return and VoiceOver activation all call `showPerson`,
+    /// the same move the queue's rows make — on the queue's two-node shape:
+    /// the visible row stays plain (no accessibility modifiers, so the name
+    /// and cadence line stay individually readable — an identified button
+    /// element folds every text inside or beneath it into one merged label,
+    /// witnessed across Button-over-the-row and identified-container shapes
+    /// alike) and a colorless Button *behind* it carries the identifier, the
+    /// focus stop, Return and the activation. The archive button is a
+    /// *sibling* of the row, not its child — an ancestor's identifier would
+    /// otherwise swallow `archive-person` (the hierarchy dumps proved it) —
+    /// but the walk still reaches the row first and the button one hop after
+    /// it.
     @ViewBuilder
     private func personRow(_ person: Person) -> some View {
         HStack(spacing: 12) {
@@ -325,7 +328,7 @@ public struct PeopleView: View {
         .padding(.vertical, 4)
     }
 
-    /// The archived section — the old app's only-when-someone-is-in-it shape: the
+    /// The archived section — the only-when-someone-is-in-it shape: the
     /// counted heading, the toggle whose tooltip says which way it goes, and
     /// either the collapsed promise or the rows it hides.
     @ViewBuilder
@@ -358,8 +361,8 @@ public struct PeopleView: View {
         }
     }
 
-    /// One archived person: the grey name the old app drew, its cadence line without
-    /// an email segment (his rows never carried one), and the Restore button
+    /// One archived person: the grey name, its cadence line without
+    /// an email segment (archived rows never carried one), and the Restore button
     /// that is the section's whole purpose. The row is the active row's
     /// two-node shape — plain readable visuals over a colorless drill-in
     /// button — and the same sibling split applies, so `restore-*` answers as
@@ -419,7 +422,7 @@ public struct PeopleView: View {
         .padding(.vertical, 4)
     }
 
-    /// The old app's `CircleAvatar`: the seed wrapped into a hue the way its
+    /// The avatar: the seed wrapped into a hue the way
     /// `((seed % 360) + 360) % 360` does (a negative seed stays in the wheel),
     /// at the same saturation and lightness, carrying the capitalized initial.
     private func avatar(_ person: Person) -> some View {
@@ -431,8 +434,8 @@ public struct PeopleView: View {
             .background(Circle().fill(Color(hue: hue, saturation: 0.5, brightness: 0.55)))
     }
 
-    /// The old app's row subtitle: cadence and open items, with the email segment
-    /// only when the person has one — the same null test the old app ran.
+    /// The row subtitle: cadence and open items, with the email segment
+    /// only when the person has one — the same null test it has always run.
     private func subtitle(_ person: Person) -> String {
         var line = "\(cadenceLabel(person.cadence)) · \(openCounts[person.id] ?? 0) open items"
         if let email = person.email {
@@ -441,8 +444,8 @@ public struct PeopleView: View {
         return line
     }
 
-    /// Everyone, both halves, and everyone's open count — the old app's single
-    /// `_refresh` read the whole list to count everyone; the same read lives
+    /// Everyone, both halves, and everyone's open count — one read of the
+    /// whole list counts everyone, as it always did; the same read lives
     /// here because the archived rows show counts too.
     private func reload() {
         do {
@@ -473,22 +476,22 @@ struct ArchiveTarget: Identifiable {
     }
 }
 
-/// The confirm sheet — the old person screen's `_archive` dialog word for word:
+/// The confirm sheet — word for word the dialog this screen replaces asked:
 /// it names the person, promises the history survives, and only its
-/// `confirm-archive` button acts. It opens with focus on Cancel (the ledger's
-/// sheet rule: a sheet focuses its safe first stop, so the Tab walk starts
+/// `confirm-archive` button acts. It opens with focus on Cancel (the sheet
+/// rule: a sheet focuses its safe first stop, so the Tab walk starts
 /// from a known place and one hop reaches the answer that changes something),
-/// and Escape is Cancel's too — live's dialog dismissed on the barrier for
+/// and Escape is Cancel's too — the old dialog dismissed on the barrier for
 /// the same reason. The list and the detail both present it; `onConfirmed`
-/// is how the detail backs out the way live's pushed screen popped, and the
-/// list leaves it the quiet default.
+/// is how the detail backs out after a successful archive, and the list
+/// leaves it the quiet default.
 @MainActor
 struct ArchiveConfirmView: View {
     let target: ArchiveTarget
     private let model: AppModel
-    /// Runs only after a *successful* archive — live's detail popped behind a
-    /// successful archive and returned without popping when the write threw,
-    /// so a failed archive must not fire the hook.
+    /// Runs only after a *successful* archive — the detail this screen
+    /// replaces popped behind a successful archive and stayed put when the
+    /// write threw, so a failed archive must not fire the hook.
     private var onConfirmed: @MainActor () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -618,11 +621,11 @@ struct ArchiveConfirmView: View {
     }
     #endif
 
-    /// Live's order: the dialog has already gone (its pop was the dismiss),
-    /// and only then does the flag flip — an error lands as one published
-    /// sentence, which is where this app puts live's `showError`, and live's
-    /// detail stayed put on that error, so the presenter's hook (`onConfirmed`
-    /// — the detail's back-out) waits for the success.
+    /// The dialog-first order: the dialog has already gone (dismiss lands
+    /// before the write), and only then does the flag flip — an error lands
+    /// as one published sentence, and the screen this replaced stayed put on
+    /// that error, so the presenter's hook (`onConfirmed` — the detail's
+    /// back-out) waits for the success.
     private func confirm() {
         dismiss()
         do {

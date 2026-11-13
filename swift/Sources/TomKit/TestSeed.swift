@@ -2,9 +2,9 @@ import Foundation
 
 #if DEBUG
 // The launch seed behind `TestHooks.seedJSON`: small JSON that populates a
-// scratch database before a UI test sees its first frame, so ports of the old app
-// tests that seeded through widget callbacks can launch straight into the
-// state those callbacks produced.
+// scratch database before a UI test sees its first frame, so a test launches
+// straight into the state it needs instead of building that state through the
+// UI.
 //
 // Every row lands through the *real* service calls — `createPerson`,
 // `setPersonArchived`, `createMeeting`, `syncFeed` — because the point is
@@ -14,10 +14,9 @@ import Foundation
 // the pure-import path; a seeded feed therefore never touches HTTP.
 //
 // The format is deliberately small and relative: day counts, not fixed dates,
-// so a port stays deterministic on every future run date exactly like the
-// The old suite's `today.subtract(Duration(days: n))`. `TomApp` applies the seed
-// with NSLog-and-continue — a malformed seed is a loud launch log line and a
-// visibly failing UI test, never a crash of the app under test.
+// so a seed stays deterministic on every future run date. `TomApp` applies the
+// seed with NSLog-and-continue — a malformed seed is a loud launch log line
+// and a visibly failing UI test, never a crash of the app under test.
 public enum TestSeed {
     private struct Payload: Decodable {
         var people: [PersonSeed]?
@@ -25,8 +24,7 @@ public enum TestSeed {
         var feeds: [FeedSeed]?
         /// The one app-wide check-interval choice, the minutes as the store
         /// keeps them — an oddball like 90 has to be seedable, because that
-        /// is the shape the picker must show back as itself (Task 14's
-        /// oddball test).
+        /// is the shape the picker must show back as itself.
         var minutes: Int64?
         /// The chosen "never", as a word: `"minutes": null` in a hand-written
         /// seed reads like an accident, not a decision.

@@ -10,9 +10,9 @@ import TomKit
 /// without any row being touched).
 ///
 /// The first beat has no selection — `AppModel`'s doc calls nil the honest
-/// answer — and the detail shows the due queue anyway, because the old app's home
-/// screen was that queue. The window's minimum content size moved here from
-/// the placeholder it replaced.
+/// answer — and the detail shows the due queue anyway: it is the screen that
+/// greets a fresh launch. The window's minimum content size lives here, on
+/// the view that owns the window's content.
 @MainActor
 public struct TomRootView: View {
     @Bindable private var model: AppModel
@@ -37,8 +37,8 @@ public struct TomRootView: View {
                         identifier: TomIdentifiers.sectionSearch)
                 }
             }
-            // The brief asked for a 180-point floor; this SDK's modifier
-            // demands an ideal alongside it, so the rail opens at a normal
+            // The rail keeps its 180-point floor; this SDK's modifier
+            // demands an ideal alongside it, so it opens at a normal
             // macOS sidebar width and may still shrink to 180.
             .navigationSplitViewColumnWidth(min: 180, ideal: 220)
         } detail: {
@@ -50,12 +50,11 @@ public struct TomRootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 560)
-        // The shell's own toolbar holds Export — the old app put it in the home
-        // screen's actions, and the native shell is where a macOS window
-        // puts a command that belongs to the whole database rather than to
-        // whichever screen is up. The button and the menu/⌘E route run the
-        // same function (ruling: one flow, two doors), so the tooltip is
-        // the command's own words, not a new sentence.
+        // The shell's own toolbar holds Export: the command belongs to the
+        // whole database rather than to whichever screen is up, and the shell
+        // is where a macOS window puts such a command. The button and the
+        // menu/⌘E route run the same function (one flow, two doors), so the
+        // tooltip is the command's own words, not a new sentence.
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -67,17 +66,17 @@ public struct TomRootView: View {
                 .accessibilityIdentifier(TomIdentifiers.export)
             }
         }
-        // Reported sentences float over whichever screen is showing, the way
-        // The old app's snack bars did — the shell hosts them because every screen
-        // publishes into the one queue (a feed sync from the feeds screen and
-        // an archive from People are the same kind of fact).
+        // Reported sentences float over whichever screen is showing — the
+        // shell hosts them because every screen publishes into the one queue
+        // (a feed sync from the feeds screen and an archive from People are
+        // the same kind of fact).
         .overlay(alignment: .top) {
             ReportBanners(model: model)
         }
         // The shell hosts the person form — the one sheet ⌘N and any
         // on-screen add button share, because `presentPersonForm` sets the
         // flag the command and the sheet both agree on. The archive-confirm
-        // sheet is PeopleView's own, per the ledger's Task 10 ruling.
+        // sheet is PeopleView's own.
         .sheet(isPresented: $model.personFormPresented) {
             PersonFormView(model: model)
         }
@@ -101,14 +100,13 @@ public struct TomRootView: View {
 
     /// The export flow, called from both doors: the toolbar button here and
     /// the floor claim behind the menu and ⌘E in the app entry point
-    /// (ruling: one function, so the two can never disagree about what
-    /// Export does). The old app waited on a platform channel to show a panel for
-    /// it; the native shell owns its panel outright — `NSSavePanel` run
-    /// modally on the main actor, which is what macOS apps have always done
-    /// with save panels. The panel proposes the stamped name; whatever the
-    /// user chooses wins over it, and the success sentence names the chosen
-    /// path exactly as the old app's did. A cancel is a plain report, not a
-    /// problem: nothing went wrong.
+    /// (one function, so the two can never disagree about what Export
+    /// does). The shell owns its panel outright — `NSSavePanel` run modally
+    /// on the main actor, which is what macOS apps have always done with
+    /// save panels. The panel proposes the stamped name; whatever the user
+    /// chooses wins over it, and the success sentence names the chosen path
+    /// verbatim. A cancel is a plain report, not a problem: nothing went
+    /// wrong.
     public static func runExportBackup(model: AppModel) {
         let json: String
         do {
@@ -123,9 +121,9 @@ public struct TomRootView: View {
         // A launched test may aim the panel at its own scratch directory: the
         // panel service's per-bundle-id directory memory survives across
         // launches and tests, so without this a test would find its panel
-        // looking wherever the last committed save left it (the ledger's
-        // Task 17 ruling; `TestHooks.panelDirectory`'s witness). A release
-        // build has no seam to honour — AppKit's own memory stands.
+        // looking wherever the last committed save left it (the witness
+        // behind `TestHooks.panelDirectory`). A release build has no seam to
+        // honour — AppKit's own memory stands.
         panel.directoryURL = TestHooks.panelDirectory.map { URL(fileURLWithPath: $0) }
         #endif
         guard panel.runModal() == .OK, let url = panel.url else {
@@ -143,13 +141,12 @@ public struct TomRootView: View {
     /// The restore flow, called from the floor claim behind File → Restore
     /// from Backup… / ⌘O. A plain open panel run modally, the sibling of
     /// export's save panel: the same user-selected read-write grant that lets
-    /// the app write where the user pointed is what lets it read there. The old app
-    /// sequenced the file ahead of the question (`_restoreFrom`: read,
-    /// `checkRestoreJson`, `currentCounts`, and the dialog last), so a file
-    /// that is not a backup refuses with Rust's one sentence and shows no
-    /// dialog — Review Focus 1: nothing written anywhere. A dismissed panel
-    /// is a plain report, export's rule for the same reason: nothing went
-    /// wrong, the user changed their mind.
+    /// the app write where the user pointed is what lets it read there. The
+    /// file is sequenced ahead of the question (read, `checkRestoreJson`,
+    /// `currentCounts`, and the dialog last), so a file that is not a backup
+    /// refuses with Rust's one sentence and shows no dialog — nothing written
+    /// anywhere. A dismissed panel is a plain report, export's rule for the
+    /// same reason: nothing went wrong, the user changed their mind.
     public static func runRestoreBackup(model: AppModel) {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
@@ -188,10 +185,10 @@ public struct TomRootView: View {
     }
 
     /// The undo door: the app's own copy beside the database, offered by the
-    /// due card and the "Undo Last Restore" menu. The old app's guard before the
-    /// dialog was one question (`restoreLastBackup`: the card was drawn from
-    /// a stat and the file can be gone by the time it is tapped), so a
-    /// missing copy says so plainly, re-reads availability — the card goes
+    /// due card and the "Undo Last Restore" menu. The guard before the dialog
+    /// is one question — the card is drawn from a stat, and the file can be
+    /// gone by the time it is tapped — so a missing copy says so plainly,
+    /// re-reads availability — the card goes
     /// and the menu greys from the same read — and never opens a dialog.
     /// What *is* there is read and checked exactly as an outside file is:
     /// undo is an ordinary restore, and that is what buys it its own undo.

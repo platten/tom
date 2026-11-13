@@ -2,10 +2,10 @@ import AppKit
 import Foundation
 import Observation
 
-// A direct port of the old refresher. The old wording for why each rule
-// exists are worth keeping — they are the reason the rules are what they are —
+// The wording for why each rule exists is load-bearing — the reason *is*
+// the rule —
 // and every sentence a user can read (`up to date`, `already fetching that one`,
-// `could not record the attempt`) comes over unchanged.
+// `could not record the attempt`) is tested prose, asserted byte for byte.
 
 /// When to ask a feed's source again. One interval governs the whole app, since
 /// a 1:1 tracker's calendar data cannot meaningfully change faster than a
@@ -135,11 +135,11 @@ public struct FeedProblem: Sendable, CustomStringConvertible {
 /// `@unchecked Sendable` records that discipline (the cancellations and the
 /// observer are also `nonisolated(unsafe)` so `deinit`, which is nonisolated,
 /// may tear them down — legal because the last release happens on the main
-/// thread like everything else here). `Timer` replaces the old app's `Timer`
-/// one-for-one, and the `NSWorkspace` wake notification replaces the
-/// `WidgetsBindingObserver`: coming back from an hour asleep is the case the
+/// thread like everything else here). Foundation `Timer`s cannot see the
+/// machine being asleep, which is why an `NSWorkspace` wake notification is
+/// hooked too: coming back from an hour asleep is the case the
 /// interval cannot see, since no timer fires while the app is suspended —
-/// `resumeFromSleep` is what the observer calls, public to tests so the wake
+/// `resumeFromSleep` is what the observer calls, visible to tests so the wake
 /// path can be nudged without putting the machine to sleep. Whether anything
 /// is actually stale is `isFeedDue`'s question, so resuming twice a minute
 /// fetches nothing. A chosen "never" is not a schedule waking up, so it does
@@ -208,8 +208,8 @@ public final class FeedRefresher: @unchecked Sendable {
         // main-actor-isolated and cannot be called from here; under this
         // class's main-thread discipline the last release is a main-thread
         // event anyway, which is what `cancel`'s invalidation wants.
-        // (Nothing to do about the fetcher: the old app closed its HTTP client here;
-        // the app's `URLSession.shared` has no close.)
+        // (Nothing to do about the fetcher: the app's `URLSession.shared`
+        // has no close.)
         periodSchedule?.cancel()
         startupSchedule?.cancel()
         if let wakeObserver {

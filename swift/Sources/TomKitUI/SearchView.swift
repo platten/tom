@@ -1,39 +1,39 @@
 import SwiftUI
 import TomKit
 
-/// The search screen — the old search screen ported: one field over three
+/// The search screen: one field over three
 /// groups, and every hit drills to the person it belongs to. The sentences
-/// are the old app's verbatim ("Type to search everything TOM remembers."; the
-/// no-match line reading the *untrimmed* query as the old app's did; group headers
-/// drawn only over non-empty groups), and the item card keeps the old app's shape
-/// where the title IS the snippet (the old search screen) over the
-/// `_itemLabel` subtitle — the search wording (`open/done/carried · pinned ·
-/// person <id>`), not the person detail's `new`/`carried ×n`, which is a
-/// different old-app site and stays there.
+/// are long-standing tested prose ("Type to search everything TOM
+/// remembers."; the no-match line reading the *untrimmed* query, as it
+/// always has; group headers drawn only over non-empty groups), and the item
+/// card keeps the shape this screen has always had where the title IS the
+/// snippet over the `itemLabel` subtitle — the search wording
+/// (`open/done/carried · pinned · person <id>`), not the person detail's
+/// `new`/`carried ×n`, which belongs to a different screen and stays there.
 ///
 /// The query and its results live on `AppModel` rather than in this view
-/// because the old app's screen stayed mounted under a pushed person route while
-/// the native switch unmounts it: state held by the view would be wiped by
-/// every drill, and the old app's back-out showed the old list. Here the list is
-/// rebuilt from what the model kept.
+/// because the screen this replaces stayed mounted under a pushed person
+/// route while the native switch unmounts it: state held by the view would
+/// be wiped by every drill, and backing out used to show the old list. Here
+/// the list is rebuilt from what the model kept.
 ///
 /// ⌘F is one command with two answers, which is what the router's
 /// last-claim rule is for: while this screen is up, its own claim bumps
-/// `searchFocusTick` — the caret, the old app's `_answerSearch` — and everywhere
-/// else the shell's floor claim selects the section. A tick rather than a
-/// stored handler because a closure kept on the model would focus a *copy*
-/// of this view (the ledger's stored-copy trap), while the view's own
-/// `onChange` writes on the live instance.
+/// `searchFocusTick` — the caret — and everywhere else the shell's floor
+/// claim selects the section. A tick rather than a stored handler because a
+/// closure kept on the model would focus a *copy* of this view (the
+/// stored-copy trap), while the view's own `onChange` writes on the live
+/// instance.
 ///
 /// Focus: the field takes real keyboard focus on appear — a launch-time
 /// grant, the one grant this SDK lands, where every write after a
-/// programmatic split navigation is refused (the Task 10 spike rulings;
+/// programmatic split navigation is refused (the spike rulings;
 /// the flow tests launch into search through `TOM_TEST_SECTION` for
 /// exactly this reason). Rows are PeopleView's shape — an identified,
 /// focusable container and not a `Button` wrapper, because wrapping a row
-/// in a Button swallows its words from the AX `value` channel (the Task 11
-/// finding) — so Return fires a hit, a tap fires it too (the old app's card
-/// `onTap`), and the debug walk can park on one.
+/// in a Button swallows its words from the AX `value` channel (the
+/// finding) — so Return fires a hit, a tap fires it too (the tap the cards
+/// always had), and the debug walk can park on one.
 @MainActor
 public struct SearchView: View {
     @Bindable private var model: AppModel
@@ -67,8 +67,8 @@ public struct SearchView: View {
                 // The screen's own identifier, so "the detail shows search" is
                 // a thing a test can wait for and assert gone — the placeholder
                 // this view replaced carried it, and the live view must keep
-                // carrying it (the shell's swap test reads exactly this). The old app's
-                // search screen carried no screen-level key to inherit, and this
+                // carrying it (the shell's swap test reads exactly this). This
+                // screen historically carried no screen-level key to inherit, and this
                 // screen has no heading to carry the id the way DueView's does;
                 // it rides an invisible leaf instead, the `focus-report`'s shape
                 // — not the content container, because an identifier on a
@@ -130,10 +130,10 @@ public struct SearchView: View {
             .padding()
         }
         .onAppear {
-            // Real focus first — the old app's autofocus, and the launch-time grant
-            // lands while this frame is still the first one. Then the
+            // Real focus first — the autofocus on opening, and the launch-time
+            // grant lands while this frame is still the first one. Then the
             // logical walk parks on the field, and then the screen claims
-            // its own ⌘F, as the old app's `initState` did.
+            // its own ⌘F, as it always has on opening.
             focused = .query
             #if DEBUG
             walkedStop = .query
@@ -155,8 +155,8 @@ public struct SearchView: View {
             #endif
         }
         // Query state on the model, so every write here re-reads: the search
-        // runs on every keystroke, as the old app's `onChanged` did, with no submit
-        // handler on the field — the old app had none either.
+        // runs on every keystroke, as it always has, with no submit handler
+        // on the field — there never was one.
         .onChange(of: model.searchQuery) { _, _ in
             model.runSearch()
         }
@@ -182,7 +182,7 @@ public struct SearchView: View {
         }
     }
 
-    /// The old app's person card: the name, the snippet under it, and the person
+    /// A person hit: the name, the snippet under it, and the person
     /// opening on tap.
     @ViewBuilder
     private func personRow(_ hit: PersonHit) -> some View {
@@ -199,8 +199,8 @@ public struct SearchView: View {
         }
     }
 
-    /// The old app's meeting card: summary, then the snippet and the date stacked
-    /// as its subtitle column had them; the tap opens the meeting's person.
+    /// A meeting hit: summary, then the snippet and the date stacked in one
+    /// subtitle column; the tap opens the meeting's person.
     @ViewBuilder
     private func meetingRow(_ hit: MeetingHit) -> some View {
         hitRow(
@@ -219,8 +219,8 @@ public struct SearchView: View {
         }
     }
 
-    /// The old app's item card, whose title IS the snippet (the old search screen)
-    /// over the label line, and whose tap opens the item's person.
+    /// An item hit, whose title IS the snippet over the label line, and
+    /// whose tap opens the item's person.
     @ViewBuilder
     private func itemRow(_ hit: ItemHit) -> some View {
         hitRow(
@@ -271,8 +271,8 @@ public struct SearchView: View {
         .onTapGesture { fire() }
     }
 
-    /// The old app's `_itemLabel`: the status word, `pinned` when pinned, and the
-    /// `person <id>` tail, joined by the old app's " · ".
+    /// The item label: the status word, `pinned` when pinned, and the
+    /// `person <id>` tail, joined by " · ".
     private func itemLabel(_ item: ActionItem) -> String {
         let status: String
         switch item.status {

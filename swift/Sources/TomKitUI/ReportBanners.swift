@@ -1,19 +1,16 @@
 import SwiftUI
 import TomKit
 
-/// The queue of sentences the app publishes — the old app's snack bars, which
-/// stacked rather than replaced: a feed that failed and a feed that
-/// reported counts in the same pass were two facts, and the old UI showed
-/// both. The old app's bars timed out on their own; these live until dismissed —
-/// Task 15 gave the queue its dismissal, so every banner carries its own
-/// xmark button and a sentence that outlived its moment can be pressed
-/// away without waiting for a timer the user never asked for. That button
-/// is why this stack is hit-testable now (the old "a banner must not steal
-/// a row's click" rule died with the dismissal it was protecting against
-/// having none); a banner is still a report, not a control, except for the
-/// one press that ends it. Problem sentences — a failed fetch, a refused
-/// restore, anything the old UI put in a red snack bar — read red on a
-/// red-touched material; ordinary ones keep the plain material.
+/// The queue of sentences the app publishes, stacked rather than replaced: a
+/// feed that failed and a feed that reported counts in the same pass are two
+/// facts, and both show. These do not time out on their own — every banner
+/// carries its own xmark button, and a sentence that outlived its moment can
+/// be pressed away without waiting for a timer the user never asked for.
+/// That button is why this stack is hit-testable now: not stealing a row's
+/// click was a rule for a banner with nothing to press, and this one has
+/// one; a banner is still a report, not a control, except for the one press
+/// that ends it. Problem sentences — a failed fetch, a refused restore —
+/// read red on a red-touched material; ordinary ones keep the plain material.
 @MainActor
 public struct ReportBanners: View {
     private let model: AppModel

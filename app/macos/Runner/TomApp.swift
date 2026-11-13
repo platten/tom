@@ -4,17 +4,17 @@ import TomKit
 import TomKitUI
 
 /// The native TOM shell. The window holds the real split view (`TomRootView`:
-/// sidebar destinations over a detail, Task 8); the menu bar is `TomCommands`
+/// sidebar destinations over a detail); the menu bar is `TomCommands`
 /// — the seven commands declared once in `TomCommand`, read here and nowhere
 /// rewritten.
 ///
 /// The shell opens its database at launch — the production path
 /// (`openDefaultTom` against the real home), which the debug `TestHooks`
 /// environment seams redirect when an XCUITest launches the app — and hands
-/// it to the one lifetime object (`AppModel`, Task 6) that owns the service,
+/// it to the one lifetime object (`AppModel`) that owns the service,
 /// the router, the feed schedule and the report stack. The shell holds it and
-/// starts the schedule after everything else, which is the old shell's rule
-/// ("start() is called only from main") kept as the thing that keeps launched
+/// starts the schedule after everything else — the rule "start() is called
+/// only from main" is exactly what keeps launched
 /// behavior out of every view test: hooks make both the database redirect and
 /// the schedule skip debug-only, so this call site carries no `#if`.
 @main
@@ -71,11 +71,11 @@ struct TomApp: App {
                 let model = AppModel(bridge: bridge, service: service)
                 #if DEBUG
                 // A launched test may name the rail section the shell opens
-                // with. This is the launch seam the Task 13 ruling needed: a
+                // with. The seam exists because a
                 // section selected *here* is a first-frame value, and the
                 // first-frame focus grant is the one grant this SDK lands
                 // while every write after a programmatic navigation is
-                // refused (the Task 10 spike rulings) — so a search test
+                // refused — so a search test
                 // drives the field's autofocus by launching *into* search
                 // rather than navigating to it. An unknown word is ignored
                 // with a log line rather than honoured: naming no section is
@@ -99,12 +99,10 @@ struct TomApp: App {
                 // its row while any other screen is up; once the search
                 // screen is up its own claim answers ⌘F with the caret
                 // instead — exactly what the last-claim rule makes a swap
-                // rather than a rewrite. The
-                // rest were placeholders until the tasks that own the work
-                // replaced them, each replacing only its own body — and every
-                // one is wired now, the feed pass last: the floor answers ⌘R
-                // with the home screen's own handler, which is what the old app's
-                // floor answered when no screen claimed the command. The claim
+                // rather than a rewrite. Every command is wired here, and
+                // the floor answers ⌘R
+                // with the home screen's own handler when no screen has
+                // claimed the command. The claim
                 // is never released — an application has one for its whole
                 // life, and the router keeps it alive.
                 _ = model.router.claim([
@@ -116,7 +114,7 @@ struct TomApp: App {
                     .calendarFeeds: { model.selection = .feeds },
                     .refreshFeeds: { await model.refreshFeedsFromHome() },
                 ])
-                // Started last, as the old shell started it only after `runApp`.
+                // Started last: everything its first tick can touch is in place.
                 model.startSchedule()
                 return model
             } catch {
@@ -150,7 +148,7 @@ struct TomApp: App {
             #if DEBUG
             // The debug focus walk's two levers (`AppModel`'s router comment
             // tells why menus and not Tab and Return) plus the section jump
-            // Task 12 needed — rail clicks stay inert under automation, so
+            // the queue test needs — rail clicks stay inert under automation, so
             // the queue test moves through a leaf that writes the very
             // `selection` the rail would. Gated on `TestHooks.enabled` as
             // well as `#if DEBUG`, so a debug build launched normally — with
@@ -164,8 +162,9 @@ struct TomApp: App {
                     Button("Go to People") { model?.selection = .people }
                     // The key-window re-grant the harness asks for when the
                     // session denies TOM its key window while still handing it
-                    // the menu bar (the Task 16 forensics: deep in a full suite
-                    // the launched app was frontmost — its menus owned the menu
+                    // the menu bar (forensics from a full-suite failure: deep
+                    // in the run the launched app was frontmost — its menus
+                    // owned the menu
                     // bar in the failure snapshot — yet no window of the
                     // process held keyboard focus, and re-activation from the
                     // runner's side, three offers of it, could not heal that).
@@ -194,11 +193,11 @@ struct TomApp: App {
 
 /// The menu bar read from the one command declaration: every item takes its
 /// title, help text and key from `TomCommand` — "writing them out twice is
-/// how a menu ends up lying about the keys it answers" (the old command catalog),
+/// how a menu ends up lying about the keys it answers",
 /// and here there is no second writing at all: the buttons read the enum, so
 /// a changed label or chord is a changed menu with nothing to keep in step.
 ///
-/// The groups mirror the old command catalog's separators: File makes a record, then
+/// The groups keep the separators as laid out: File makes a record, then
 /// the two halves of the backup pair, then their undo; View says where you
 /// are looking, then how it got there. Undo is the only item the app knows
 /// it cannot honour without trying — greyed exactly while an undo copy
@@ -248,7 +247,7 @@ private struct TomCommands: Commands {
     }
 
     /// Menu actions may not be async, and the router's handlers are — so the
-    /// action starts one, exactly as the plan's wiring prescribes. A nil
+    /// action starts one. A nil
     /// model means the launch never opened its database; the menu item is
     /// present and does nothing, the honest answer for a shell that is
     /// already broken in a way the log says out loud.
