@@ -56,13 +56,11 @@ public struct PeopleView: View {
     @State private var archiveTarget: ArchiveTarget?
     @FocusState private var focused: FocusStop?
     #if DEBUG
-    /// The router claim held while this screen is visible — see `AppModel`'s
-    /// debug router. Release hands the walk to whatever was under this
-    /// screen; a sheet that claimed later owns it until it dismisses.
-    @State private var focusToken: UUID?
     /// Where the debug walk stands — logical, not real focus (the header
     /// tells why), and deliberately *not* the `@FocusState`: its value
-    /// mirrors AppKit's answer, which on this SDK answers nothing.
+    /// mirrors AppKit's answer, which on this SDK answers nothing. The
+    /// screen's claim rides `FocusWalkModifier`; a sheet that claimed later
+    /// owns the walk until it dismisses.
     @State private var walkedStop: FocusStop?
     #endif
 
@@ -117,7 +115,7 @@ public struct PeopleView: View {
                 // values would leave a test reading whichever one AX happens
                 // to answer first.
                 if archiveTarget == nil && !model.personFormPresented {
-                    Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
                 }
@@ -147,42 +145,19 @@ public struct PeopleView: View {
         }
         .onAppear {
             reload()
-            #if DEBUG
-            // The walk starts at the first visible stop — the logical twin
-            // of "the screen takes focus where a user would expect it", kept
-            // as `@State` because no focus write lands here (the header).
-            walkedStop = focusStops.first
-            focusToken = model.claimTestFocus()
-            #endif
-        }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
         }
         .onChange(of: model.dataRevision) { _, _ in
             reload()
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            // The debug walk: only the topmost claimer moves, so a sheet
-            // open on top of this list answers the hop instead of it. In
-            // release the tick never changes and this never runs.
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
+        #if DEBUG
+        // The walk parks on the first visible stop — the logical twin of
+        // "the screen takes focus where a user would expect it" — and only
+        // the topmost claimer answers a hop, so a sheet open on top of this
+        // list owns the walk meanwhile.
+        .focusWalk(model: model, stops: { focusStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testActivateTick) { _, _ in
-            // The walk's fire: the owner runs its walked stop's real action
-            // (the same code the button and Return handler run).
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
         .sheet(item: $archiveTarget) { target in
             ArchiveConfirmView(target: target, model: model)
         }
@@ -193,7 +168,8 @@ public struct PeopleView: View {
     /// and only while each exists: the toggle (and with it the archived
     /// rows and restores) is in the walk exactly while someone is archived
     /// and open respectively — a hop must never land on a control the body
-    /// did not draw.
+    /// did not draw. The add button is always last, so this list is never
+    /// empty and the walk always has somewhere to stand.
     private var focusStops: [FocusStop] {
         var stops: [FocusStop] = []
         for person in active {
@@ -213,16 +189,6 @@ public struct PeopleView: View {
         return stops
     }
 
-    /// One hop: the stop after the walked one, wrapping — the same list a
-    /// Tab user walks, kept here as an ordered list because the debug walk
-    /// needs the order and Tab cannot give it on this machine.
-    private func advanceWalk() {
-        let stops = focusStops
-        guard !stops.isEmpty else { return }
-        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
-
     /// The stop's report name — the very identifier its on-screen element
     /// carries, because that is the string `TomAppSession.focus` walks
     /// toward. The archive button's identifier is shared across rows (the
@@ -238,11 +204,11 @@ public struct PeopleView: View {
         }
     }
 
-    /// Fires the walked stop — each case the same call its button's action
+    /// Fires a stop — each case the same call its button's action
     /// and its `onKeyPress` handler make; the walk replaces *how the stop
     /// gets focus*, never *what the stop does*.
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: FocusStop) {
+        switch stop {
         case .person(let id):
             model.showPerson(id: id)
         case .archive(let id):
@@ -260,8 +226,6 @@ public struct PeopleView: View {
             }
         case .add:
             model.presentPersonForm()
-        case nil:
-            break
         }
     }
     #endif
@@ -497,16 +461,15 @@ struct ArchiveConfirmView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedStop: FocusedStop?
     #if DEBUG
-    /// The router claim this sheet makes *above* the list that presented it:
-    /// the sheet appears later, so its claim is on top, the walk descends
-    /// into it, and dismissing releases the walk back to the list.
-    @State private var focusToken: UUID?
     /// The sheet's own logical walk position — the list's header tells why
     /// this is plain `@State` and not the `@FocusState`. Sheets appear in
     /// their own layer, so their focus writes do land (the form proves it),
     /// yet the *walk* still rides the logical pointer for one consistent
     /// protocol: the list and its sheet report the same way and advance
-    /// the same way, whichever is the topmost owner.
+    /// the same way, whichever is the topmost owner. `FocusWalkModifier`
+    /// makes this sheet's claim *above* the list that presented it — the
+    /// sheet appears later, so its claim is on top, the walk descends into
+    /// it, and dismissing releases the walk back to the list.
     @State private var walkedStop: FocusedStop?
     #endif
 
@@ -532,7 +495,7 @@ struct ArchiveConfirmView: View {
             // (`TomIdentifiers.focusReport`, whose comment tells why clear
             // and not opacity), and it replaces the list's because the list
             // hides its own while a sheet it presented is open.
-            Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
@@ -559,43 +522,20 @@ struct ArchiveConfirmView: View {
         .frame(width: 320)
         .onAppear {
             focusedStop = .cancel
-            #if DEBUG
-            // The walk parks on the sheet's first declared stop — the logical
-            // twin of the real Cancel focus the line above asks AppKit for.
-            walkedStop = .cancel
-            focusToken = model.claimTestFocus()
-            #endif
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        // The walk parks on the sheet's first declared stop — the logical
+        // twin of the real Cancel focus the line above asks AppKit for.
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     #if DEBUG
-    /// One hop between the sheet's two buttons, in the order the body
-    /// declares them — the same wrap the list's walk uses, at two stops.
-    private func advanceWalk() {
-        let stops: [FocusedStop] = [.cancel, .confirm]
-        let index = walkedStop.flatMap { stops.firstIndex(of: $0) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
+    /// The walk's two buttons, in the order the body declares them — the
+    /// same wrap the list's walk uses, at two stops.
+    private static let walkStops: [FocusedStop] = [.cancel, .confirm]
 
     /// The report name of each stop. Confirm answers as its own identifier
     /// (`confirm-archive`, what a test walks toward); Cancel has no AX
@@ -609,14 +549,13 @@ struct ArchiveConfirmView: View {
         }
     }
 
-    /// Fires the walked stop — Cancel dismisses (its button's call), Confirm
+    /// Fires a stop — Cancel dismisses (its button's call), Confirm
     /// runs the sheet's own `confirm`, the same call its button and its
     /// Return handler make.
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: FocusedStop) {
+        switch stop {
         case .cancel: dismiss()
         case .confirm: confirm()
-        case nil: break
         }
     }
     #endif

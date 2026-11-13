@@ -42,7 +42,9 @@ public struct DueView: View {
     @State private var claim: TomClaim?
     @FocusState private var focusedStop: DueStop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick
+    /// answers — lives in `FocusWalkModifier`, whose park reads the queue
+    /// after this screen's `onAppear` reload has filled it.
     @State private var walkedStop: DueStop?
     #endif
 
@@ -93,7 +95,7 @@ public struct DueView: View {
                 // report yields while either is open — SearchView's gate,
                 // and only one visible report at a time.
                 if !model.personFormPresented, model.restorePrompt == nil {
-                    Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
                 }
@@ -110,23 +112,12 @@ public struct DueView: View {
             ])
             reload()
             focusedStop = firstStop()
-            #if DEBUG
-            // The walk parks where the caret parked — the problem card when
-            // one is shown, else the queue's own first row, or nowhere
-            // honestly when there is neither.
-            walkedStop = firstStop()
-            focusToken = model.claimTestFocus()
-            #endif
         }
         .onDisappear {
             // First, and unconditionally — the router must not be left
             // holding handlers bound to a view that has gone.
             claim?.release()
             claim = nil
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
         }
         // A pass writes events, and events decide who counts as already
         // scheduled — the queue is re-read only once the pass is over (the
@@ -141,20 +132,16 @@ public struct DueView: View {
         .onChange(of: model.dataRevision) { _, _ in
             reload()
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
+        #if DEBUG
+        // The walk parks where the caret parked — the problem card when
+        // one is shown, else the queue's own first row, or nowhere
+        // honestly when there is neither — through `FocusWalkModifier`,
+        // whose park runs after this `onAppear`'s reload, as the old
+        // in-`onAppear` park did.
+        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     /// One person owed a 1:1, drilled into through every channel a user has
@@ -261,7 +248,12 @@ public struct DueView: View {
     /// while problems are shown, the undo card while a copy exists — each
     /// card before the queue, the body's order top to bottom — then the
     /// queue's rows. Shared by the appear caret and (debug) the walk, so
-    /// both name the same first stop.
+    /// both name the same first stop — and rebuilt on every access, because
+    /// a settled feed pass moves people in and out (and the card itself in
+    /// and out) from underneath a walk that had counted the old set. An
+    /// empty queue with no problems and no undo copy is walked honestly as
+    /// nothing: there is no next of none, and the report says so rather
+    /// than a modulo answering a crash.
     private var walkStops: [DueStop] {
         var stops: [DueStop] = []
         if !model.refresher.problems.isEmpty {
@@ -383,31 +375,14 @@ public struct DueView: View {
     }
 
     #if DEBUG
-    /// The stops the walk visits: the problem card while it is shown, the
-    /// undo card while a copy exists, then the queue's rows in body order —
-    /// rebuilt each hop, because a settled
-    /// feed pass moves people in and out (and the card itself in and out)
-    /// from underneath a walk that had counted the old set. An empty queue
-    /// with no problems is walked honestly as nothing: there is no next of
-    /// none, and the report says so rather than a modulo answering a crash.
-    private func advanceWalk() {
-        let stops = walkStops
-        guard !stops.isEmpty else {
-            walkedStop = nil
-            return
-        }
-        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
-
     /// The stop's real action: the card's deep link to the feeds screen, a
     /// row's Return handler — each re-checked against what is on screen now,
     /// so a walk racing a heal (the card vanishing) or a reload (the person
     /// leaving the queue) finds nothing and does nothing (FeedsView's
     /// precedent). Activation calls the action directly, so the guard is the
     /// only thing standing between a stale walked stop and a real navigation.
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: DueStop) {
+        switch stop {
         case .problemCard:
             guard !model.refresher.problems.isEmpty else { return }
             model.selection = .feeds
@@ -417,7 +392,6 @@ public struct DueView: View {
         case .row(let id):
             guard entries.contains(where: { $0.personId == id }) else { return }
             model.showPerson(id: id)
-        case nil: break
         }
     }
 

@@ -34,12 +34,6 @@ import XCTest
 
 @MainActor
 final class PersonFlowTests: XCTestCase {
-    /// Serializes a seed document, as in `DueListTests`.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The UTC calendar the seed's day arithmetic uses — anchors are UTC day
     /// counts (`TestSeed`'s seam), so the test's arithmetic must not drift
     /// into the machine's zone.

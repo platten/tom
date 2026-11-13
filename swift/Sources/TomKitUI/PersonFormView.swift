@@ -38,7 +38,8 @@ public struct PersonFormView: View {
     @State private var notesSelection: TextSelection?
     @FocusState private var focused: Stop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick answers —
+    /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
@@ -62,7 +63,7 @@ public struct PersonFormView: View {
             // Nothing ever stacks above this sheet — the shell hosts it over
             // the whole pane — so its report is simply on while it is open,
             // and the panes underneath gate theirs on `personFormPresented`.
-            Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
@@ -107,11 +108,10 @@ public struct PersonFormView: View {
         .padding()
         .frame(width: 320)
         .onAppear {
+            // Real focus and the edit-path load; the walk's park on the name
+            // and its claim follow at the chain's foot, through
+            // `FocusWalkModifier`.
             focused = .name
-            #if DEBUG
-            walkedStop = .name
-            focusToken = model.claimTestFocus()
-            #endif
             if let id = model.personFormPersonId {
                 do {
                     let person = try model.service.getPerson(id: id)
@@ -132,34 +132,17 @@ public struct PersonFormView: View {
             // the add path there is nothing to select and `.whole` is nil.
             nameSelection = .whole(name)
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     #if DEBUG
-    private func advanceWalk() {
-        let stops: [Stop] = [.name, .email, .team, .notes, .cancel, .save]
-        let index = walkedStop.flatMap { stops.firstIndex(of: $0) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
+    /// The six stops, in body order — the four fields and the bottom row's
+    /// two buttons; the list is static and never empty.
+    private static let walkStops: [Stop] = [.name, .email, .team, .notes, .cancel, .save]
 
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
@@ -172,8 +155,8 @@ public struct PersonFormView: View {
         }
     }
 
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: Stop) {
+        switch stop {
         case .name:
             focused = .name
             nameSelection = .whole(name)
@@ -188,7 +171,6 @@ public struct PersonFormView: View {
             notesSelection = .whole(notes)
         case .cancel: dismiss()
         case .save: submit()
-        case nil: break
         }
     }
     #endif

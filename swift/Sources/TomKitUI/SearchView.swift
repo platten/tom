@@ -43,7 +43,8 @@ public struct SearchView: View {
     /// to ⌘F, on the DueView claim pattern.
     @State private var claim: TomClaim?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick answers —
+    /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
@@ -92,7 +93,7 @@ public struct SearchView: View {
                 // PeopleView's gate shape, without its archive sheet, which
                 // this screen does not own. One visible report at a time.
                 if !model.personFormPresented {
-                    Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
                 }
@@ -130,15 +131,12 @@ public struct SearchView: View {
             .padding()
         }
         .onAppear {
-            // Real focus first — the autofocus on opening, and the launch-time
-            // grant lands while this frame is still the first one. Then the
-            // logical walk parks on the field, and then the screen claims
-            // its own ⌘F, as it always has on opening.
+            // Real focus — the autofocus on opening, and the launch-time
+            // grant lands while this frame is still the first one — and the
+            // screen's own ⌘F claim, as it always has on opening; the walk's
+            // park on the field and its claim follow beside them, through
+            // `FocusWalkModifier` further down this chain.
             focused = .query
-            #if DEBUG
-            walkedStop = .query
-            focusToken = model.claimTestFocus()
-            #endif
             claim = model.router.claim([
                 .search: { model.requestSearchFocus() }
             ])
@@ -149,10 +147,6 @@ public struct SearchView: View {
             // floor claim answers ⌘F again from here on.
             claim?.release()
             claim = nil
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
         }
         // Query state on the model, so every write here re-reads: the search
         // runs on every keystroke, as it always has, with no submit handler
@@ -166,20 +160,11 @@ public struct SearchView: View {
         .onChange(of: model.searchFocusTick) { _, _ in
             focused = .query
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     /// A person hit: the name, the snippet under it, and the person
@@ -288,17 +273,18 @@ public struct SearchView: View {
 
     #if DEBUG
     /// The stops the walk visits: the field, then every rendered hit in
-    /// group order — rebuilt each hop, as RecordView rebuilds its item rows,
-    /// because a new query replaces the whole list underneath the walk.
-    private func advanceWalk() {
+    /// group order — rebuilt at every body evaluation, as RecordView rebuilds
+    /// its item rows, because a new query replaces the whole list underneath
+    /// a walk that remembered a count would be walking a lie. The field is
+    /// always first, so this list is never empty.
+    private var walkStops: [Stop] {
         var stops: [Stop] = [.query]
         if let results = model.searchResults {
             for hit in results.people { stops.append(.personHit(hit.person.id)) }
             for hit in results.meetings { stops.append(.meetingHit(hit.meeting.id)) }
             for hit in results.items { stops.append(.itemHit(hit.item.id)) }
         }
-        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
+        return stops
     }
 
     private func stopIdentifier(_ stop: Stop) -> String {
@@ -315,8 +301,8 @@ public struct SearchView: View {
     /// was drawn from — a walk racing a fresh query finds nothing and does
     /// nothing rather than firing a stale id (PeopleView's archive-lookup
     /// precedent).
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: Stop) {
+        switch stop {
         case .query: focused = .query
         case .personHit(let id): model.showPerson(id: id)
         case .meetingHit(let id):
@@ -329,7 +315,6 @@ public struct SearchView: View {
                 $0.item.id == id
             }) else { return }
             model.showPerson(id: hit.item.personId)
-        case nil: break
         }
     }
     #endif

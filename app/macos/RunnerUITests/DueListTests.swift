@@ -16,13 +16,6 @@ import XCTest
 
 @MainActor
 final class DueListTests: XCTestCase {
-    /// Serializes a seed document — the JSON literals carry no CRLF, and the
-    /// ICS payload must keep its real line endings (the wire parses `\r\n`).
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The UTC calendar day `days` back, formatted as the app formats a
     /// `CalendarDay` (`YYYY-MM-DD`) — the string the seed's day arithmetic
     /// will make the due date display as.

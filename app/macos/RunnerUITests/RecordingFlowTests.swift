@@ -22,12 +22,6 @@ import XCTest
 
 @MainActor
 final class RecordingFlowTests: XCTestCase {
-    /// Serializes a seed document, as in `EditFlowTests`.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The whole ported flow: due row → record sheet → two typed items and
     /// notes → save → complete one item → back out → the queue reads nobody
     /// due.

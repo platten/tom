@@ -23,12 +23,6 @@ import XCTest
 
 @MainActor
 final class EditFlowTests: XCTestCase {
-    /// Serializes a seed document, as in `PersonFlowTests`.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The whole ported flow: rename → reopen → meeting edit → meeting delete,
     /// with the old app's "its items stay" asserted at both crossings.
     func testRenameReopenMeetingEditAndMeetingDelete() throws {

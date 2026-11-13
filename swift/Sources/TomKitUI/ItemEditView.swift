@@ -35,7 +35,8 @@ struct ItemEditView: View {
     @State private var selection: TextSelection?
     @FocusState private var focused: Stop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick answers —
+    /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
@@ -54,7 +55,7 @@ struct ItemEditView: View {
             Text("Edit item")
                 .font(.headline)
             #if DEBUG
-            Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
@@ -83,39 +84,16 @@ struct ItemEditView: View {
         .onAppear {
             focused = .field
             selection = .whole(text)
-            #if DEBUG
-            walkedStop = .field
-            focusToken = model.claimTestFocus()
-            #endif
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     #if DEBUG
-    private func advanceWalk() {
-        let stops: [Stop] = [.field, .cancel, .save]
-        let index = walkedStop.flatMap { stops.firstIndex(of: $0) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
+    private static let walkStops: [Stop] = [.field, .cancel, .save]
 
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
@@ -125,14 +103,16 @@ struct ItemEditView: View {
         }
     }
 
-    private func activateWalked() {
-        switch walkedStop {
+    /// The stop's real action: the field takes the caret with its whole text
+    /// selected again (the opening's work, re-done on a re-visit), Cancel
+    /// dismisses, Save saves — the same calls the buttons and Return make.
+    private func activate(_ stop: Stop) {
+        switch stop {
         case .field:
             focused = .field
             selection = .whole(text)
         case .cancel: dismiss()
         case .save: save()
-        case nil: break
         }
     }
     #endif

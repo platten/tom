@@ -58,7 +58,8 @@ struct MeetingEditView: View {
     @State private var confirmPresented = false
     @FocusState private var focused: Stop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park above the detail,
+    /// release, tick answers — lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
@@ -99,7 +100,7 @@ struct MeetingEditView: View {
             // the confirm's speaks — two reports on screen would leave a
             // walk-reading test polling whichever match lands first.
             if !confirmPresented {
-                Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
             }
@@ -151,36 +152,19 @@ struct MeetingEditView: View {
         .padding()
         .frame(width: 360)
         .onAppear {
-            // Real focus for the typing channels first (the granted focus
-            // selects, Ruling D), then the logical walk parks on the first
-            // declared stop like every sheet here.
+            // Real focus for the typing channels (the granted focus
+            // selects, Ruling D) and the read; the walk's park on the first
+            // declared stop — the toolbar's delete — and its claim above the
+            // detail follow beside them, through `FocusWalkModifier` on this
+            // chain, like every sheet here.
             focused = .summary
-            #if DEBUG
-            walkedStop = .delete
-            focusToken = model.claimTestFocus()
-            #endif
             load()
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
         .sheet(isPresented: $confirmPresented) {
             MeetingDeleteConfirmView(
                 meetingId: target.id,
@@ -194,11 +178,9 @@ struct MeetingEditView: View {
     }
 
     #if DEBUG
-    private func advanceWalk() {
-        let stops: [Stop] = [.delete, .date, .summary, .duration, .channel, .notes, .cancel, .save]
-        let index = walkedStop.flatMap { stops.firstIndex(of: $0) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
+    /// The eight stops, in body order — delete, date, the four fields, the
+    /// bottom row's two buttons; static and never empty.
+    private static let walkStops: [Stop] = [.delete, .date, .summary, .duration, .channel, .notes, .cancel, .save]
 
     /// The date stop reports as "date" — the New sibling of the sheets'
     /// "cancel" convention: no identifier lives on a `DatePicker`, and no
@@ -216,8 +198,8 @@ struct MeetingEditView: View {
         }
     }
 
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: Stop) {
+        switch stop {
         case .delete: askDelete()
         case .date: focused = .date
         case .summary:
@@ -234,7 +216,6 @@ struct MeetingEditView: View {
             notesSelection = .whole(notes)
         case .cancel: dismiss()
         case .save: save()
-        case nil: break
         }
     }
     #endif
@@ -297,7 +278,8 @@ private struct MeetingDeleteConfirmView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedStop: FocusedStop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park above the editor,
+    /// release, tick answers — lives in `FocusWalkModifier`.
     @State private var walkedStop: FocusedStop?
     #endif
 
@@ -326,7 +308,7 @@ private struct MeetingDeleteConfirmView: View {
             Text("“\(meetingSummary)” goes away. Action items it spawned stay on \(personName)’s list.")
                 .foregroundStyle(.secondary)
             #if DEBUG
-            Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
@@ -353,39 +335,20 @@ private struct MeetingDeleteConfirmView: View {
         .frame(width: 320)
         .onAppear {
             focusedStop = .cancel
-            #if DEBUG
-            walkedStop = .cancel
-            focusToken = model.claimTestFocus()
-            #endif
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        // The walk parks on the sheet's first declared stop — the logical
+        // twin of the real Cancel focus the line above asks AppKit for.
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     #if DEBUG
-    private func advanceWalk() {
-        let stops: [FocusedStop] = [.cancel, .confirm]
-        let index = walkedStop.flatMap { stops.firstIndex(of: $0) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
+    /// The two stops, static and never empty — the archive sheet's walk at
+    /// the same two stops.
+    private static let walkStops: [FocusedStop] = [.cancel, .confirm]
 
     private func stopIdentifier(_ stop: FocusedStop) -> String {
         switch stop {
@@ -394,11 +357,10 @@ private struct MeetingDeleteConfirmView: View {
         }
     }
 
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: FocusedStop) {
+        switch stop {
         case .cancel: dismiss()
         case .confirm: confirm()
-        case nil: break
         }
     }
     #endif

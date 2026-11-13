@@ -541,3 +541,25 @@ enum TomAppSession {
         app.typeKey(String(character), modifierFlags: flags)
     }
 }
+
+/// Serializes a seed document for `launch`'s `seed:` — every flow test that
+/// seeds carried its own private copy of exactly this function; this is the
+/// one place it lives now. The payload goes through `JSONSerialization`
+/// rather than a written-out JSON string because the JSON literals carry no
+/// CRLF, and the ICS payload must keep its real line endings (the wire
+/// parses `\r\n`).
+func seed(_ payload: [String: Any]) throws -> String {
+    let data = try JSONSerialization.data(withJSONObject: payload)
+    return String(decoding: data, as: UTF8.self)
+}
+
+/// A canned-answer document for the app's launch hook — `{"paths": …}`,
+/// the shape TomKit's `TestFeedServer` parses: an entry naming a status
+/// always fails with it, an entry naming a body (and optionally an ETag)
+/// is the conditional pair, and an entry adding `"failFirst"` answers
+/// that many requests with the status before it starts honouring the
+/// body — the heal shape. The three flow files that built one wrote
+/// byte-identical bodies; this carries the fullest of their sentences.
+func feedSpec(_ paths: [String: [String: Any]]) throws -> String {
+    try seed(["paths": paths])
+}

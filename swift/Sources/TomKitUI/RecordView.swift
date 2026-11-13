@@ -59,7 +59,8 @@ struct RecordView: View {
     @State private var notesSelection: TextSelection?
     @FocusState private var focused: Stop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick answers —
+    /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
@@ -85,7 +86,7 @@ struct RecordView: View {
             // over the pane and has no confirm of its own beneath this — so
             // its report is simply on while it is open, and the detail's
             // gate gained `recordTarget == nil` for exactly that.
-            Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
@@ -176,44 +177,27 @@ struct RecordView: View {
         .padding()
         .frame(width: 360)
         .onAppear {
-            // Real focus for the typing channels first — the autofocus on
-            // opening lands on the summary, and with every field empty there is
-            // nothing for a whole-selection to do. Then the logical walk
-            // parks on the first declared stop, the date, like every sheet
+            // Real focus for the typing channels — the autofocus on opening
+            // lands on the summary, and with every field empty there is
+            // nothing for a whole-selection to do; the walk's park on its
+            // first declared stop, the date, and its claim follow beside it,
+            // through `FocusWalkModifier` on this chain, like every sheet
             // here.
             focused = .summary
-            #if DEBUG
-            walkedStop = .date
-            focusToken = model.claimTestFocus()
-            #endif
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     #if DEBUG
-    /// The stops the walk visits, rebuilt each hop because the item rows
-    /// appear and vanish underneath it — a stopped count would be a lie the
-    /// day Enter grows a row.
-    private func advanceWalk() {
+    /// The stops the walk visits, rebuilt at every body evaluation because
+    /// the item rows appear and vanish underneath it — a stopped count would
+    /// be a lie the day Enter grows a row. The date always leads, so this
+    /// list is never empty.
+    private var walkStops: [Stop] {
         var stops: [Stop] = [.date, .summary, .duration, .channel, .notes]
         for index in itemTexts.indices {
             stops.append(.item(index))
@@ -222,8 +206,7 @@ struct RecordView: View {
         stops.append(.addItem)
         stops.append(.cancel)
         stops.append(.save)
-        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
+        return stops
     }
 
     private func stopIdentifier(_ stop: Stop) -> String {
@@ -241,8 +224,8 @@ struct RecordView: View {
         }
     }
 
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: Stop) {
+        switch stop {
         // The prose stops only take focus: the fields opened empty, so the
         // editor's whole-selection step has nothing to select here.
         case .date: focused = .date
@@ -255,7 +238,6 @@ struct RecordView: View {
         case .addItem: addItem()
         case .cancel: dismiss()
         case .save: save()
-        case nil: break
         }
     }
     #endif

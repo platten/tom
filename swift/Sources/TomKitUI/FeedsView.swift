@@ -62,7 +62,8 @@ public struct FeedsView: View {
     @State private var claim: TomClaim?
     @FocusState private var focused: Stop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick answers —
+    /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
@@ -138,7 +139,7 @@ public struct FeedsView: View {
                 // hosts it), so the report yields while that sheet is open —
                 // SearchView's gate, and only one visible report at a time.
                 if !model.personFormPresented {
-                    Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
                 }
@@ -206,15 +207,12 @@ public struct FeedsView: View {
         .onAppear {
             // Real focus first — this screen has always handed its first
             // field the caret, and the launch-time grant lands while this
-            // frame is still the first one. Then the walk parks on the label,
-            // the screen claims its two commands before the first read
-            // (DueView's rule: the keys work the instant the window opens),
-            // and then it reads.
+            // frame is still the first one. The screen claims its two
+            // commands before the first read (DueView's rule: the keys work
+            // the instant the window opens), and then it reads; the walk's
+            // park on the label and its claim follow beside that, through
+            // `FocusWalkModifier` on this chain.
             focused = .label
-            #if DEBUG
-            walkedStop = .label
-            focusToken = model.claimTestFocus()
-            #endif
             claim = model.router.claim([
                 .calendarFeeds: { model.requestFeedsFocus() },
                 .refreshFeeds: { await model.refreshFeedsFromFeeds() }
@@ -227,10 +225,6 @@ public struct FeedsView: View {
             // floor answers both commands again from here on.
             claim?.release()
             claim = nil
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
         }
         // The caret: production behavior — ⌘⇧F while this screen is up puts
         // the caret on the label, whoever pressed it (the screen's own claim
@@ -245,20 +239,11 @@ public struct FeedsView: View {
         .onChange(of: model.refresher.running) { _, running in
             if !running { reload() }
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     /// One synced feed: the label and the identity it is filed under, both
@@ -465,10 +450,12 @@ public struct FeedsView: View {
 
     #if DEBUG
     /// The stops the walk visits: the form's controls in body order, the
-    /// interval, then every URL feed's fetch — rebuilt each hop, because a
-    /// successful sync adds a fetchable row underneath a walk that had
-    /// counted the old set.
-    private func advanceWalk() {
+    /// interval, then every URL feed's fetch — derived from the rows the
+    /// body just drew, because a successful sync adds a fetchable row
+    /// underneath a walk that had counted the old set, and
+    /// `FocusWalkModifier` hops on this latest list. It begins with the six
+    /// form stops and is therefore never empty.
+    private var walkStops: [Stop] {
         var stops: [Stop] = [.label, .kind, .source, .ics, .sync, .interval]
         if feeds.contains(where: { $0.sourceKind == .url }) {
             stops.append(.refreshAll)
@@ -476,8 +463,7 @@ public struct FeedsView: View {
         for feed in feeds where feed.sourceKind == .url {
             stops.append(.refresh(feed.id))
         }
-        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
+        return stops
     }
 
     private func stopIdentifier(_ stop: Stop) -> String {
@@ -499,8 +485,8 @@ public struct FeedsView: View {
     /// out of the rows the screen actually drew, so a walk racing a reload
     /// finds nothing and does nothing rather than fetching a stale id
     /// (SearchView's precedent).
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: Stop) {
+        switch stop {
         case .label: focused = .label
         case .kind: focused = .kind
         case .source: focused = .source
@@ -511,7 +497,6 @@ public struct FeedsView: View {
         case .refresh(let id):
             guard let feed = feeds.first(where: { $0.id == id }) else { return }
             refresh(feed)
-        case nil: break
         }
     }
     #endif

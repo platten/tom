@@ -30,12 +30,6 @@ import XCTest
 
 @MainActor
 final class ExportFlowTests: XCTestCase {
-    /// Serializes a seed document, as in the other flow tests.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The database the old app's export test seeded: one person, one meeting with
     /// one open item, and the "never" interval so no feed pass stirs while
     /// the panel is being driven.

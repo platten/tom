@@ -32,22 +32,6 @@ private struct FeedRequest: Equatable {
 
 @MainActor
 final class FeedProblemsFlowTests: XCTestCase {
-    /// Serializes a seed document, as in `RecordingFlowTests`.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// A canned-answer document for the app's launch hook — `{"paths": …}`,
-    /// the shape TomKit's `TestFeedServer` parses: an entry naming a status
-    /// always fails with it, an entry naming a body (and optionally an ETag)
-    /// is the conditional pair, and an entry adding `"failFirst"` answers
-    /// that many requests with the status before it starts honouring the
-    /// body — the heal shape.
-    private func feedSpec(_ paths: [String: [String: Any]]) throws -> String {
-        try seed(["paths": paths])
-    }
-
     /// The server's own record — one JSON line per request, appended inside
     /// the scratch directory. A missing key and an absent header are the
     /// same answer (the server writes `ifNoneMatch` only when present).

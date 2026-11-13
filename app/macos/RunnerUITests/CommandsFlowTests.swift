@@ -42,18 +42,6 @@ import XCTest
 
 @MainActor
 final class CommandsFlowTests: XCTestCase {
-    /// Serializes a seed document, as in the other flow tests.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    /// A canned-answer document for the app's launch hook — `{"paths": …}`,
-    /// the shape TomKit's `TestFeedServer` parses.
-    private func feedSpec(_ paths: [String: [String: Any]]) throws -> String {
-        try seed(["paths": paths])
-    }
-
     /// Waits until the record names at least `count` requests, then answers
     /// with how many it finally read — a shortfall fails showing the record
     /// rather than throwing.

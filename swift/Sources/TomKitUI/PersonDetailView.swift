@@ -46,7 +46,8 @@ public struct PersonDetailView: View {
     @State private var recordTarget: RecordTarget?
     @FocusState private var focused: FocusStop?
     #if DEBUG
-    @State private var focusToken: UUID?
+    /// Where the walk stands; the claim itself — park, release, tick answers —
+    /// lives in `FocusWalkModifier`.
     @State private var walkedStop: FocusStop?
     #endif
 
@@ -82,7 +83,7 @@ public struct PersonDetailView: View {
                     if archiveTarget == nil && itemEditTarget == nil
                         && meetingEditTarget == nil && recordTarget == nil
                         && !model.personFormPresented {
-                        Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+                        Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                             .foregroundStyle(.clear)
                             .accessibilityIdentifier(TomIdentifiers.focusReport)
                     }
@@ -119,42 +120,25 @@ public struct PersonDetailView: View {
         }
         .onAppear {
             reload()
-            #if DEBUG
-            walkedStop = focusStops.first
-            focusToken = model.claimTestFocus()
-            #endif
-        }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
         }
         .onChange(of: model.dataRevision) { _, _ in
             reload()
         }
         .onChange(of: personId) { _, _ in
             // The container hands a new id without rebuilding the view when
-            // it can; reload and re-park like a fresh appear.
+            // it can; reload and re-park like a fresh appear — the re-park
+            // stays the view's own write because the modifier's claim rides
+            // the view's lifetime, not this parameter.
             reload()
             #if DEBUG
             walkedStop = focusStops.first
             #endif
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
+        #if DEBUG
+        .focusWalk(model: model, stops: { focusStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
         // A successful archive pops back to the list — the hook fires on
         // that success only, so a cancelled ask leaves the detail exactly
         // as it was.
@@ -177,7 +161,8 @@ public struct PersonDetailView: View {
     #if DEBUG
     /// The stops the walk visits, each only while the body drew it: archive
     /// while unarchived, Restore while archived, per-item and per-row stops
-    /// while those rows exist.
+    /// while those rows exist. Back, record and edit always lead the list,
+    /// so it is never empty and the walk always has somewhere to stand.
     private var focusStops: [FocusStop] {
         var stops: [FocusStop] = [.back, .record, .edit]
         if person?.isArchived == false {
@@ -201,15 +186,6 @@ public struct PersonDetailView: View {
         return stops
     }
 
-    /// One hop: the stop after the walked one, wrapping — PeopleView's rule
-    /// verbatim, including a vanished stop wrapping to the first.
-    private func advanceWalk() {
-        let stops = focusStops
-        guard !stops.isEmpty else { return }
-        let index = walkedStop.flatMap { stop in stops.firstIndex(of: stop) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
-
     /// Each stop's report name — the very identifier its element carries,
     /// which is the string `TomAppSession.focus` walks toward.
     private func stopIdentifier(_ stop: FocusStop) -> String {
@@ -228,11 +204,11 @@ public struct PersonDetailView: View {
         }
     }
 
-    /// Fires the walked stop through the same private methods the buttons and
+    /// Fires a stop through the same private methods the buttons and
     /// Return handlers call — the walk replaces how a stop gets focus, never
     /// what it does.
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: FocusStop) {
+        switch stop {
         case .back: back()
         case .record: presentRecord()
         case .edit: editPerson()
@@ -244,7 +220,6 @@ public struct PersonDetailView: View {
         case .itemEdit(let id): editItem(id)
         case .meeting(let id): openMeeting(id)
         case .reopen(let id): reopen(id)
-        case nil: break
         }
     }
     #endif

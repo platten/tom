@@ -24,12 +24,6 @@ import XCTest
 
 @MainActor
 final class SearchFlowTests: XCTestCase {
-    /// Serializes a seed document, as in `RecordingFlowTests`.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The fixture all three cases launch on: one word — "revenue" — that
     /// lives in a person's notes, a meeting's notes, and an item's text, so
     /// one query answers all three kinds. (people_fts indexes name and notes

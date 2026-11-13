@@ -77,12 +77,6 @@ import XCTest
 
 @MainActor
 final class RestoreFlowTests: XCTestCase {
-    /// Serializes a seed document, as in the other flow tests.
-    private func seed(_ payload: [String: Any]) throws -> String {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        return String(decoding: data, as: UTF8.self)
-    }
-
     /// The database the old app's export test seeded — the restoring *file*'s origin:
     /// one person, one meeting, one open item, and `never` so no feed pass
     /// stirs while a panel is being driven.

@@ -24,11 +24,11 @@ struct RestoreConfirmView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focusedStop: FocusedStop?
     #if DEBUG
-    /// The walk protocol exactly as the archive sheet's (`ArchiveConfirmView`
-    /// tells why plain `@State` and not `@FocusState` carries the walk): the
-    /// sheet claims above its presenter, answers the topmost owner's hop,
-    /// and hands back when dismissed.
-    @State private var focusToken: UUID?
+    /// Where the walk stands, exactly as the archive sheet's
+    /// (`ArchiveConfirmView` tells why plain `@State` and not `@FocusState`
+    /// carries the walk); the claim itself — the sheet claiming above its
+    /// presenter, releasing when dismissed, the tick answers for the topmost
+    /// owner — lives in `FocusWalkModifier`.
     @State private var walkedStop: FocusedStop?
     #endif
 
@@ -94,7 +94,7 @@ struct RestoreConfirmView: View {
             #if DEBUG
             // The sheet's report line while it owns the walk — same shape and
             // same clear-foreground invisibility as its presenter's.
-            Text("FOCUS \(walkedStop.map { stopIdentifier($0) } ?? "none")")
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
@@ -123,31 +123,14 @@ struct RestoreConfirmView: View {
         .frame(width: 380)
         .onAppear {
             focusedStop = .cancel
-            #if DEBUG
-            walkedStop = .cancel
-            focusToken = model.claimTestFocus()
-            #endif
         }
-        .onDisappear {
-            #if DEBUG
-            if let focusToken { model.releaseTestFocus(focusToken) }
-            focusToken = nil
-            #endif
+        #if DEBUG
+        // The walk parks on the sheet's first declared stop — the logical
+        // twin of the real Cancel focus the line above asks AppKit for.
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
         }
-        .onChange(of: model.testFocusTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                advanceWalk()
-            }
-            #endif
-        }
-        .onChange(of: model.testActivateTick) { _, _ in
-            #if DEBUG
-            if let focusToken, model.isTestFocusOwner(focusToken) {
-                activateWalked()
-            }
-            #endif
-        }
+        #endif
     }
 
     /// One table row: the label, and the two counts the user is comparing —
@@ -163,13 +146,9 @@ struct RestoreConfirmView: View {
     }
 
     #if DEBUG
-    /// One hop between the sheet's two buttons, in the order the body
-    /// declares them — the archive sheet's walk at the same two stops.
-    private func advanceWalk() {
-        let stops: [FocusedStop] = [.cancel, .confirm]
-        let index = walkedStop.flatMap { stops.firstIndex(of: $0) } ?? -1
-        walkedStop = stops[(index + 1) % stops.count]
-    }
+    /// The two stops, in the order the body declares them — the archive
+    /// sheet's walk at the same two stops — static and never empty.
+    private static let walkStops: [FocusedStop] = [.cancel, .confirm]
 
     /// The report name of each stop — confirm answers as its own identifier
     /// (`restore-confirm`, what a test walks toward), Cancel under the word a
@@ -184,11 +163,10 @@ struct RestoreConfirmView: View {
     /// Fires the walked stop — Cancel's button publishes its own sentence,
     /// Confirm runs the sheet's own `confirm`, the same calls its button and
     /// its Return handler make.
-    private func activateWalked() {
-        switch walkedStop {
+    private func activate(_ stop: FocusedStop) {
+        switch stop {
         case .cancel: cancel()
         case .confirm: confirm()
-        case nil: break
         }
     }
     #endif
