@@ -228,7 +228,17 @@ DEVELOPER_DIR=… xcodebuild -project app/macos/Runner.xcodeproj -scheme Runner 
 ```
 
 A fresh clone needs nothing before the first `cargo build`: the committed
-sources are the whole bridge — no codegen step, no generated glue.
+sources are the whole bridge — no codegen step, no generated glue. When it is
+the *machine* that is new rather than the clone, `./tool/setup-macos.sh`
+audits every prerequisite the commands here and under *Signing &
+notarization* assume — full Xcode with its license accepted, a macOS 26-SDK
+toolchain, Rust at edition 2024's floor, the keychain's signing material —
+and prints a readiness verdict per entry point. It installs only what needs
+no password (rustup when cargo is missing); the sudo steps, the App Store
+Xcode and the Developer ID it prints as exact commands without running them,
+and `./tool/sign-macos.sh status` stays the authority on the identity path.
+`--check` audits without installing; `--verify` finishes the audit by running
+`./tool/dev.sh`.
 
 The XCUITest flow suite is deliberately *not* in `dev.sh`: it launches the
 built app for roughly thirty-five minutes, needs the screen unlocked
@@ -361,4 +371,7 @@ sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch
 
 (or, without touching the system, prefix build commands with
 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` — but `xcodebuild`
-still refuses to build until the license is accepted).
+still refuses to build until the license is accepted). That paragraph is this
+machine's history; `./tool/setup-macos.sh` is the live version of the same
+question on any machine — which of those steps a Mac still owes, which
+toolchains it has, and what each entry point can therefore do today.

@@ -13,6 +13,11 @@ TOM: a local-first 1:1 meeting recorder (people, cadences, meetings, action item
 All commands from the repo root unless noted. Rust is edition 2024 on stable.
 
 ```sh
+./tool/setup-macos.sh                     # when the machine — not the clone — is new:
+                                          # audits Xcode/license/toolchains/signing state,
+                                          # installs rustup if cargo is missing, prints
+                                          # (never runs) the sudo and Developer-ID steps;
+                                          # --check audits only, --verify ends with dev.sh
 ./tool/dev.sh                             # the whole loop, in the one order that works:
                                           # cargo test, debug dylib, swift test,
                                           # xcodebuild Debug build
