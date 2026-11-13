@@ -19,8 +19,7 @@ pub struct ImportReport {
 }
 
 const EVENT_COLS: &str = "id, feed_id, uid, person_id, summary, attendees, start_at, end_at";
-
-type EventRaw = (i64, i64, String, Option<i64>, String, String, String, Option<String>);
+const FEED_COLS: &str = "id, label, source_kind, source, etag, last_sync_at, last_checked_at";
 
 fn attendees_to_db(attendees: &[String]) -> String {
     attendees
@@ -35,35 +34,27 @@ fn attendees_from_db(s: &str) -> Vec<String> {
     s.split('\n').filter(|a| !a.is_empty()).map(str::to_string).collect()
 }
 
-fn build_event(r: EventRaw) -> Result<CalendarEvent> {
+/// One row of `EVENT_COLS` read into a `CalendarEvent`, by column name. The
+/// column order lives only in the SQL now.
+fn row_to_event(r: &rusqlite::Row) -> Result<CalendarEvent> {
     Ok(CalendarEvent {
-        id: r.0,
-        feed_id: r.1,
-        uid: r.2,
-        person_id: r.3,
-        summary: r.4,
-        attendees: attendees_from_db(&r.5),
-        start_at: parse_dt(&r.6)?,
-        end_at: r.7.as_deref().map(parse_dt).transpose()?,
+        id: r.get("id")?,
+        feed_id: r.get("feed_id")?,
+        uid: r.get("uid")?,
+        person_id: r.get("person_id")?,
+        summary: r.get("summary")?,
+        attendees: attendees_from_db(&r.get::<_, String>("attendees")?),
+        start_at: parse_dt(&r.get::<_, String>("start_at")?)?,
+        end_at: r.get::<_, Option<String>>("end_at")?.as_deref().map(parse_dt).transpose()?,
     })
 }
 
 fn fetch_events(conn: &Connection, sql: &str, ps: &[&dyn rusqlite::ToSql]) -> Result<Vec<CalendarEvent>> {
     let mut stmt = conn.prepare(sql)?;
-    let raws = stmt.query_map(rusqlite::params_from_iter(ps.iter()), |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, Option<i64>>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, Option<String>>(7)?,
-        ))
-    })?;
-    // query_map yields one Result per row; unwrap those before building.
-    raws.map(|raw| raw.map_err(TomError::from).and_then(build_event)).collect()
+    let rows = stmt.query_and_then(rusqlite::params_from_iter(ps.iter()), row_to_event)?;
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 /// Idempotent per (source_kind, source): re-upserting updates the label only.
@@ -132,66 +123,45 @@ pub fn restore_event(conn: &Connection, event: &CalendarEvent) -> Result<()> {
     Ok(())
 }
 
-pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
-    let raw: (String, String, String, Option<String>, Option<String>, Option<String>) = conn
-        .query_row(
-            "SELECT label, source_kind, source, etag, last_sync_at, last_checked_at
-             FROM calendar_feeds WHERE id = ?1",
-            params![id],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
-            },
-        )
-        .map_err(|_| TomError::NotFound { entity: "calendar feed", id })?;
+/// One row of `FEED_COLS` read into a `CalendarFeed`, by column name — one
+/// mapper for both `get_feed` and `list_feeds`, where two hand-rolled
+/// inline decodes used to agree only by habit. A value that fails to parse
+/// now surfaces as itself from either door: `get_feed` used to report every
+/// trouble, parse failures included, as "not found".
+fn row_to_feed(r: &rusqlite::Row) -> Result<CalendarFeed> {
     Ok(CalendarFeed {
-        id,
-        label: raw.0,
-        source_kind: FeedSourceKind::from_str(&raw.1)?,
-        source: raw.2,
-        etag: raw.3,
-        last_sync_at: raw.4.as_deref().map(parse_dt).transpose()?,
-        last_checked_at: raw.5.as_deref().map(parse_dt).transpose()?,
+        id: r.get("id")?,
+        label: r.get("label")?,
+        source_kind: FeedSourceKind::from_str(&r.get::<_, String>("source_kind")?)?,
+        source: r.get("source")?,
+        etag: r.get("etag")?,
+        last_sync_at: r.get::<_, Option<String>>("last_sync_at")?.as_deref().map(parse_dt).transpose()?,
+        last_checked_at: r.get::<_, Option<String>>("last_checked_at")?.as_deref().map(parse_dt).transpose()?,
     })
+}
+
+pub fn get_feed(conn: &Connection, id: i64) -> Result<CalendarFeed> {
+    let sql = format!("SELECT {FEED_COLS} FROM calendar_feeds WHERE id = ?1");
+    // Only the absent row is "not found" — that sentence is unchanged; every
+    // other trouble reports what actually went wrong.
+    conn.query_row_and_then(&sql, params![id], row_to_feed)
+        .map_err(|e| match e {
+            TomError::Db(rusqlite::Error::QueryReturnedNoRows) => {
+                TomError::NotFound { entity: "calendar feed", id }
+            }
+            other => other,
+        })
 }
 
 /// Every configured feed, by label — so the UI can show what is synced
 /// without the caller remembering feed ids.
 pub fn list_feeds(conn: &Connection) -> Result<Vec<CalendarFeed>> {
-    let mut stmt = conn.prepare(
-        "SELECT id, label, source_kind, source, etag, last_sync_at, last_checked_at
-         FROM calendar_feeds ORDER BY label COLLATE NOCASE ASC",
-    )?;
-    let rows = stmt.query_map([], |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, Option<String>>(5)?,
-            r.get::<_, Option<String>>(6)?,
-        ))
-    })?;
-    rows.map(|r| {
-        let (id, label, kind, source, etag, synced_at, checked_at) = r.map_err(TomError::from)?;
-        Ok(CalendarFeed {
-            id,
-            label,
-            source_kind: FeedSourceKind::from_str(&kind)?,
-            source,
-            etag,
-            last_sync_at: synced_at.as_deref().map(parse_dt).transpose()?,
-            last_checked_at: checked_at.as_deref().map(parse_dt).transpose()?,
-        })
-    })
-    .collect()
+    let sql = format!("SELECT {FEED_COLS} FROM calendar_feeds ORDER BY label COLLATE NOCASE ASC");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_and_then([], row_to_feed)?;
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 pub fn set_feed_etag(conn: &Connection, id: i64, etag: Option<&str>) -> Result<()> {

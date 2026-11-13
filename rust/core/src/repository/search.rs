@@ -70,8 +70,9 @@ fn qualify(cols: &str, alias: &str) -> String {
         .join(", ")
 }
 
-/// `-1` lets FTS5 pick the column with the most matches for the snippet.
-const SNIPPET: &str = "snippet(%FTS%, -1, '<mark>', '</mark>', '…', 12)";
+/// `-1` lets FTS5 pick the column with the most matches for the snippet; the
+/// alias is what the row closures read it by, named like every other column.
+const SNIPPET: &str = "snippet(%FTS%, -1, '<mark>', '</mark>', '…', 12) AS snippet";
 
 fn snippet_of(fts: &str) -> String {
     SNIPPET.replace("%FTS%", fts)
@@ -87,27 +88,14 @@ fn search_people(conn: &Connection, m: &str, limit: i64) -> Result<Vec<PersonHit
         snippet_of("people_fts"),
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![m, limit], |r| {
-        let raw = (
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Option<String>>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, Option<String>>(5)?,
-            r.get::<_, i64>(6)?,
-            r.get::<_, String>(7)?,
-            r.get::<_, i64>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, String>(10)?,
-        );
-        Ok((raw, r.get::<_, String>(11)?))
+    // The qualified columns report bare names, so the plain repository mapper
+    // reads a search row exactly like a `fetch_all` one.
+    let rows = stmt.query_and_then(params![m, limit], |r| {
+        Ok(PersonHit { person: people::row_to_person(r)?, snippet: r.get::<_, String>("snippet")? })
     })?;
-    rows.map(|row| {
-        row.map_err(TomError::from)
-            .and_then(|(raw, snippet)| people::build(raw).map(|person| PersonHit { person, snippet }))
-    })
-    .collect()
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 fn search_meetings(conn: &Connection, m: &str, limit: i64) -> Result<Vec<MeetingHit>> {
@@ -120,25 +108,12 @@ fn search_meetings(conn: &Connection, m: &str, limit: i64) -> Result<Vec<Meeting
         snippet_of("meetings_fts"),
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![m, limit], |r| {
-        let raw = (
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, Option<i64>>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, String>(7)?,
-            r.get::<_, String>(8)?,
-        );
-        Ok((raw, r.get::<_, String>(9)?))
+    let rows = stmt.query_and_then(params![m, limit], |r| {
+        Ok(MeetingHit { meeting: meetings::row_to_meeting(r)?, snippet: r.get::<_, String>("snippet")? })
     })?;
-    rows.map(|row| {
-        row.map_err(TomError::from)
-            .and_then(|(raw, snippet)| meetings::build(raw).map(|meeting| MeetingHit { meeting, snippet }))
-    })
-    .collect()
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 fn search_items(conn: &Connection, m: &str, limit: i64) -> Result<Vec<ItemHit>> {
@@ -151,27 +126,12 @@ fn search_items(conn: &Connection, m: &str, limit: i64) -> Result<Vec<ItemHit>> 
         snippet_of("action_items_fts"),
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![m, limit], |r| {
-        let raw = (
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, Option<i64>>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, Option<i64>>(5)?,
-            r.get::<_, i64>(6)?,
-            r.get::<_, i64>(7)?,
-            r.get::<_, Option<String>>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, String>(10)?,
-        );
-        Ok((raw, r.get::<_, String>(11)?))
+    let rows = stmt.query_and_then(params![m, limit], |r| {
+        Ok(ItemHit { item: items::row_to_item(r)?, snippet: r.get::<_, String>("snippet")? })
     })?;
-    rows.map(|row| {
-        row.map_err(TomError::from)
-            .and_then(|(raw, snippet)| items::build(raw).map(|item| ItemHit { item, snippet }))
-    })
-    .collect()
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 /// Search all three indexes with one user query; `limit` caps each section.

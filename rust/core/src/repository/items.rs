@@ -10,43 +10,32 @@ use crate::repository::{people, required_text};
 pub(crate) const COLS: &str = "id, person_id, source_meeting_id, text, status, carried_from_id, carry_count, \
                     pinned, done_at, created_at, updated_at";
 
-pub(crate) type Raw = (i64, i64, Option<i64>, String, String, Option<i64>, i64, i64, Option<String>, String, String);
-
-pub(crate) fn build(r: Raw) -> Result<ActionItem> {
+/// One row of `COLS` read into an `ActionItem`, by column name — shared with
+/// `search.rs`'s joined query, since qualified selects report bare column
+/// names. `pinned` rides rusqlite's INTEGER→bool mapping, which is the same
+/// 0/1 that `i64::from` writes on the way in.
+pub(crate) fn row_to_item(r: &rusqlite::Row) -> Result<ActionItem> {
     Ok(ActionItem {
-        id: r.0,
-        person_id: r.1,
-        source_meeting_id: r.2,
-        text: r.3,
-        status: ItemStatus::from_str(&r.4)?,
-        carried_from_id: r.5,
-        carry_count: r.6,
-        pinned: r.7 != 0,
-        done_at: r.8.as_deref().map(parse_dt).transpose()?,
-        created_at: parse_dt(&r.9)?,
-        updated_at: parse_dt(&r.10)?,
+        id: r.get("id")?,
+        person_id: r.get("person_id")?,
+        source_meeting_id: r.get("source_meeting_id")?,
+        text: r.get("text")?,
+        status: ItemStatus::from_str(&r.get::<_, String>("status")?)?,
+        carried_from_id: r.get("carried_from_id")?,
+        carry_count: r.get("carry_count")?,
+        pinned: r.get("pinned")?,
+        done_at: r.get::<_, Option<String>>("done_at")?.as_deref().map(parse_dt).transpose()?,
+        created_at: parse_dt(&r.get::<_, String>("created_at")?)?,
+        updated_at: parse_dt(&r.get::<_, String>("updated_at")?)?,
     })
 }
 
 fn fetch_all(conn: &Connection, sql: &str, ps: &[&dyn rusqlite::ToSql]) -> Result<Vec<ActionItem>> {
     let mut stmt = conn.prepare(sql)?;
-    let raws = stmt.query_map(rusqlite::params_from_iter(ps.iter()), |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, Option<i64>>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, Option<i64>>(5)?,
-            r.get::<_, i64>(6)?,
-            r.get::<_, i64>(7)?,
-            r.get::<_, Option<String>>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, String>(10)?,
-        ))
-    })?;
-    // query_map yields one Result per row; unwrap those before building.
-    raws.map(|raw| raw.map_err(TomError::from).and_then(build)).collect()
+    let rows = stmt.query_and_then(rusqlite::params_from_iter(ps.iter()), row_to_item)?;
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 pub fn create(

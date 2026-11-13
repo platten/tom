@@ -27,43 +27,36 @@ pub struct PersonDraft {
 pub(crate) const COLS: &str = "id, name, email, team, cadence, cadence_anchor, color_seed, notes, \
                     is_archived, created_at, updated_at";
 
-pub(crate) type Raw = (i64, String, Option<String>, Option<String>, String, Option<String>, i64, String, i64, String, String);
-
-pub(crate) fn build(r: Raw) -> Result<Person> {
+/// One row of `COLS` read into a `Person`, by column name. Qualified selects
+/// report bare column names, so `search.rs`'s joined query shares this
+/// mapper; the column order now lives only in the SQL, and a transposed
+/// `String` and `Option<String>` can no longer compile into the wrong field.
+pub(crate) fn row_to_person(r: &rusqlite::Row) -> Result<Person> {
     Ok(Person {
-        id: r.0,
-        name: r.1,
-        email: r.2,
-        team: r.3,
-        cadence: Cadence::from_str(&r.4)?,
-        cadence_anchor: r.5.as_deref().map(parse_date).transpose()?,
-        color_seed: r.6,
-        notes: r.7,
-        is_archived: r.8 != 0,
-        created_at: parse_dt(&r.9)?,
-        updated_at: parse_dt(&r.10)?,
+        id: r.get("id")?,
+        name: r.get("name")?,
+        email: r.get("email")?,
+        team: r.get("team")?,
+        cadence: Cadence::from_str(&r.get::<_, String>("cadence")?)?,
+        cadence_anchor: r
+            .get::<_, Option<String>>("cadence_anchor")?
+            .as_deref()
+            .map(parse_date)
+            .transpose()?,
+        color_seed: r.get("color_seed")?,
+        notes: r.get("notes")?,
+        is_archived: r.get("is_archived")?,
+        created_at: parse_dt(&r.get::<_, String>("created_at")?)?,
+        updated_at: parse_dt(&r.get::<_, String>("updated_at")?)?,
     })
 }
 
 fn fetch_all(conn: &Connection, sql: &str, limit_params: &[&dyn rusqlite::ToSql]) -> Result<Vec<Person>> {
     let mut stmt = conn.prepare(sql)?;
-    let raws = stmt.query_map(rusqlite::params_from_iter(limit_params.iter()), |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Option<String>>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, Option<String>>(5)?,
-            r.get::<_, i64>(6)?,
-            r.get::<_, String>(7)?,
-            r.get::<_, i64>(8)?,
-            r.get::<_, String>(9)?,
-            r.get::<_, String>(10)?,
-        ))
-    })?;
-    // query_map yields one Result per row; unwrap those before building.
-    raws.map(|raw| raw.map_err(TomError::from).and_then(build)).collect()
+    let rows = stmt.query_and_then(rusqlite::params_from_iter(limit_params.iter()), row_to_person)?;
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 fn select_sql(where_clause: &str) -> String {

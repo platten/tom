@@ -26,39 +26,29 @@ pub struct MeetingDraft {
 pub(crate) const COLS: &str = "id, person_id, occurred_at, duration_min, channel, summary, notes_md, \
                     created_at, updated_at";
 
-pub(crate) type Raw = (i64, i64, String, Option<i64>, Option<String>, String, String, String, String);
-
-pub(crate) fn build(r: Raw) -> Result<Meeting> {
+/// One row of `COLS` read into a `Meeting`, by column name — the same mapper
+/// `search.rs`'s joined query uses, since qualified selects report bare
+/// column names. The column order lives only in the SQL now.
+pub(crate) fn row_to_meeting(r: &rusqlite::Row) -> Result<Meeting> {
     Ok(Meeting {
-        id: r.0,
-        person_id: r.1,
-        occurred_at: parse_dt(&r.2)?,
-        duration_min: r.3,
-        channel: r.4,
-        summary: r.5,
-        notes_md: r.6,
-        created_at: parse_dt(&r.7)?,
-        updated_at: parse_dt(&r.8)?,
+        id: r.get("id")?,
+        person_id: r.get("person_id")?,
+        occurred_at: parse_dt(&r.get::<_, String>("occurred_at")?)?,
+        duration_min: r.get("duration_min")?,
+        channel: r.get("channel")?,
+        summary: r.get("summary")?,
+        notes_md: r.get("notes_md")?,
+        created_at: parse_dt(&r.get::<_, String>("created_at")?)?,
+        updated_at: parse_dt(&r.get::<_, String>("updated_at")?)?,
     })
 }
 
 fn fetch_all(conn: &Connection, sql: &str, ps: &[&dyn rusqlite::ToSql]) -> Result<Vec<Meeting>> {
     let mut stmt = conn.prepare(sql)?;
-    let raws = stmt.query_map(rusqlite::params_from_iter(ps.iter()), |r| {
-        Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, i64>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, Option<i64>>(3)?,
-            r.get::<_, Option<String>>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, String>(7)?,
-            r.get::<_, String>(8)?,
-        ))
-    })?;
-    // query_map yields one Result per row; unwrap those before building.
-    raws.map(|raw| raw.map_err(TomError::from).and_then(build)).collect()
+    let rows = stmt.query_and_then(rusqlite::params_from_iter(ps.iter()), row_to_meeting)?;
+    // query_and_then folds stepping errors into the mapper's own through
+    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
+    rows.collect()
 }
 
 fn validate(duration_min: Option<i64>, person_id: i64, summary: &str, conn: &Connection) -> Result<String> {
