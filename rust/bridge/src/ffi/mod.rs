@@ -31,8 +31,6 @@ use tom_core::service::Service;
 
 pub mod dispatch;
 
-use dispatch::err_json;
-
 /// Success, per the header. Any other value is failure.
 const TOM_OK: c_int = 0;
 const TOM_ERR: c_int = 1;
@@ -139,15 +137,9 @@ pub unsafe extern "C" fn tom_call(
     out_json: *mut *mut c_char,
 ) -> c_int {
     let outcome = if handle == 0 {
-        dispatch::Outcome {
-            ok: false,
-            json: err_json("tom_call on a closed or null handle"),
-        }
+        dispatch::Outcome::err("tom_call on a closed or null handle")
     } else if request_json.is_null() {
-        dispatch::Outcome {
-            ok: false,
-            json: err_json("request_json must not be null"),
-        }
+        dispatch::Outcome::err("request_json must not be null")
     } else {
         // SAFETY: `handle` names a live `Box<Service>` and `request_json` a
         // valid C string, per the contract above.
@@ -157,17 +149,11 @@ pub unsafe extern "C" fn tom_call(
             let c_str = unsafe { CStr::from_ptr(request_json) };
             match c_str.to_str() {
                 Ok(request) => dispatch::dispatch(service, request),
-                Err(e) => dispatch::Outcome {
-                    ok: false,
-                    json: err_json(&format!("request is not valid UTF-8: {e}")),
-                },
+                Err(e) => dispatch::Outcome::err(&format!("request is not valid UTF-8: {e}")),
             }
         })) {
             Ok(outcome) => outcome,
-            Err(payload) => dispatch::Outcome {
-                ok: false,
-                json: err_json(&panic_message(payload.as_ref())),
-            },
+            Err(payload) => dispatch::Outcome::err(&panic_message(payload.as_ref())),
         }
     };
     // SAFETY: caller gave a writable slot (or null — write_string checks).

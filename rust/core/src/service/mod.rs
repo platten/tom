@@ -583,6 +583,33 @@ mod tests {
         }
     }
 
+    /// A meeting draft shaped the way `draft` shapes a person: everything
+    /// most tests never look at is blank, so each writes just the fields it
+    /// asserts on and lets a `..` arm take the rest from here.
+    fn meeting(person_id: i64, summary: &str) -> MeetingDraft {
+        MeetingDraft {
+            person_id,
+            occurred_at: Utc::now(),
+            duration_min: None,
+            channel: None,
+            summary: summary.into(),
+            notes_md: String::new(),
+            new_action_items: vec![],
+        }
+    }
+
+    /// The VCALENDAR envelope around whatever lines a test wants: the parser
+    /// reads CRLF text inside a calendar, and every feed test otherwise
+    /// spelled the same shell again with a different payload inside. The
+    /// malformed-feed test is deliberately the caller that skips this helper
+    /// — no envelope is exactly what makes that feed malformed.
+    fn vcalendar(event_lines: &[&str]) -> String {
+        let mut lines = vec!["BEGIN:VCALENDAR"];
+        lines.extend_from_slice(event_lines);
+        lines.push("END:VCALENDAR");
+        lines.join("\r\n")
+    }
+
     // --- next_due_date (pure) ---------------------------------------------
 
     #[test]
@@ -660,13 +687,9 @@ mod tests {
         let svc = Service::open_in_memory().unwrap();
         let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
         svc.create_meeting(&MeetingDraft {
-            person_id: p.id,
             occurred_at: Utc::now() - Duration::days(10),
             duration_min: Some(30),
-            channel: None,
-            summary: "check-in".into(),
-            notes_md: String::new(),
-            new_action_items: vec![],
+            ..meeting(p.id, "check-in")
         })
         .unwrap();
 
@@ -696,17 +719,14 @@ mod tests {
         let ada = svc.create_person(&d).unwrap();
 
         let feed = |summary: &str| {
-            [
-                "BEGIN:VCALENDAR",
+            vcalendar(&[
                 "BEGIN:VEVENT",
                 "UID:e1@feed",
                 &format!("SUMMARY:{summary}"),
                 "DTSTART:20270601T140000Z",
                 "ATTENDEE:mailto:ada@example.com",
                 "END:VEVENT",
-                "END:VCALENDAR",
-            ]
-            .join("\r\n")
+            ])
         };
 
         let (feed_id, report) = svc
@@ -754,16 +774,13 @@ mod tests {
         let svc = Service::open_in_memory().unwrap();
         assert!(svc.list_feeds().unwrap().is_empty());
 
-        let ics = [
-            "BEGIN:VCALENDAR",
+        let ics = vcalendar(&[
             "BEGIN:VEVENT",
             "UID:e1@feed",
             "SUMMARY:1:1 Ada",
             "DTSTART:20270601T140000Z",
             "END:VEVENT",
-            "END:VCALENDAR",
-        ]
-        .join("\r\n");
+        ]);
         svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, None)
             .unwrap();
         svc.sync_feed("Home", FeedSourceKind::File, "home.ics", &ics, None).unwrap();
@@ -788,16 +805,13 @@ mod tests {
     fn an_attempt_is_recorded_whatever_the_answer_was() {
         use chrono::TimeZone;
         let svc = Service::open_in_memory().unwrap();
-        let ics = [
-            "BEGIN:VCALENDAR",
+        let ics = vcalendar(&[
             "BEGIN:VEVENT",
             "UID:e1@check",
             "SUMMARY:1:1 Ada",
             "DTSTART:20270601T140000Z",
             "END:VEVENT",
-            "END:VCALENDAR",
-        ]
-        .join("\r\n");
+        ]);
         let (feed_id, _) = svc
             .sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, None)
             .unwrap();
@@ -839,13 +853,10 @@ mod tests {
         let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
         let m = svc
             .create_meeting(&MeetingDraft {
-                person_id: p.id,
-                occurred_at: Utc::now(),
-                duration_min: None,
                 channel: Some("meet".into()),
-                summary: "first".into(),
                 notes_md: "notes".into(),
                 new_action_items: vec!["ship M2".into(), "   ".into()], // blank skipped
+                ..meeting(p.id, "first")
             })
             .unwrap();
         assert_eq!(svc.open_item_count(p.id).unwrap(), 1);
@@ -921,13 +932,10 @@ mod tests {
         let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
         let m = svc
             .create_meeting(&MeetingDraft {
-                person_id: p.id,
-                occurred_at: Utc::now(),
-                duration_min: None,
                 channel: Some("meet".into()),
-                summary: "kickoff".into(),
                 notes_md: "notes".into(),
                 new_action_items: vec!["ship it".into()],
+                ..meeting(p.id, "kickoff")
             })
             .unwrap();
 
@@ -986,13 +994,9 @@ mod tests {
         d.notes = "loves coffee chats".into();
         let ada = svc.create_person(&d).unwrap();
         svc.create_meeting(&MeetingDraft {
-            person_id: ada.id,
-            occurred_at: Utc::now(),
-            duration_min: None,
-            channel: None,
-            summary: "Quarterly review".into(),
             notes_md: "ship the deck by friday".into(),
             new_action_items: vec!["send deck to bob".into()],
+            ..meeting(ada.id, "Quarterly review")
         })
         .unwrap();
 
@@ -1019,16 +1023,7 @@ mod tests {
     fn search_excludes_archived_people_but_keeps_history() {
         let svc = Service::open_in_memory().unwrap();
         let zoe = svc.create_person(&draft("Zoe", Cadence::None)).unwrap();
-        svc.create_meeting(&MeetingDraft {
-            person_id: zoe.id,
-            occurred_at: Utc::now(),
-            duration_min: None,
-            channel: None,
-            summary: "zoe wrap-up".into(),
-            notes_md: String::new(),
-            new_action_items: vec![],
-        })
-        .unwrap();
+        svc.create_meeting(&meeting(zoe.id, "zoe wrap-up")).unwrap();
         svc.set_person_archived(zoe.id, true).unwrap();
 
         let r = svc.search("zoe", 10).unwrap();
@@ -1041,13 +1036,8 @@ mod tests {
         let svc = Service::open_in_memory().unwrap();
         let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
         svc.create_meeting(&MeetingDraft {
-            person_id: p.id,
-            occurred_at: Utc::now(),
-            duration_min: None,
-            channel: None,
-            summary: "deploy party".into(),
             notes_md: "deploy: v2!!".into(),
-            new_action_items: vec![],
+            ..meeting(p.id, "deploy party")
         })
         .unwrap();
 
@@ -1079,30 +1069,24 @@ mod tests {
         svc.set_person_archived(old.id, true).unwrap();
 
         svc.create_meeting(&MeetingDraft {
-            person_id: ada.id,
             occurred_at: Utc::now() - Duration::days(2),
             duration_min: Some(30),
-            channel: None,
-            summary: "sync".into(),
-            notes_md: String::new(),
             new_action_items: vec!["ship it".into(), "document it".into()],
+            ..meeting(ada.id, "sync")
         })
         .unwrap();
         let open = svc.list_open_items_for_person(ada.id).unwrap();
         assert_eq!(open.len(), 2);
         svc.complete_item(open[0].id).unwrap();
 
-        let ics = [
-            "BEGIN:VCALENDAR",
+        let ics = vcalendar(&[
             "BEGIN:VEVENT",
             "UID:e1@export",
             "SUMMARY:1:1 Ada",
             "DTSTART:20270601T140000Z",
             "ATTENDEE:mailto:ada@example.com",
             "END:VEVENT",
-            "END:VCALENDAR",
-        ]
-        .join("\r\n");
+        ]);
         svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, Some("etag-1"))
             .unwrap();
         // Ask it as well, so the export below is writing about a feed that has

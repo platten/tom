@@ -193,6 +193,16 @@ pub struct Outcome {
     pub json: String,
 }
 
+impl Outcome {
+    /// A refusal: `ok: false` carrying the `err` envelope for that sentence.
+    /// Every refusal on the FFI surface is built here — dispatch's own, and
+    /// the four `tom_call` builds from before the request ever reaches
+    /// dispatch — so the envelope's shape is spoken in one place.
+    pub(crate) fn err(message: &str) -> Self {
+        Self { ok: false, json: err_json(message) }
+    }
+}
+
 /// Parse `request_json` and run it. Never fails at the envelope level: a
 /// malformed request, an unknown method, or a service error all come back as
 /// an `err` envelope carrying the one-sentence message.
@@ -205,17 +215,14 @@ pub fn dispatch(service: &Service, request_json: &str) -> Outcome {
             ok: true,
             json: json!({ "ok": value }).to_string(),
         },
-        Err(message) => Outcome {
-            ok: false,
-            json: err_json(&message),
-        },
+        Err(message) => Outcome::err(&message),
     }
 }
 
 /// The `{"err": …}` envelope. Serialization escapes the message, so a quote
 /// or newline inside an error sentence cannot break the envelope itself —
 /// which is also why a panic message goes through here.
-pub(crate) fn err_json(message: &str) -> String {
+fn err_json(message: &str) -> String {
     json!({ "err": message }).to_string()
 }
 
