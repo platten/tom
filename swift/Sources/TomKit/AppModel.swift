@@ -455,17 +455,46 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
+    /// The form parse both meeting saves share, in the long-standing order
+    /// — summary before duration, the order the refusals appeared. A refusal
+    /// publishes its one sentence and answers nil, because the caller must
+    /// write nothing and bump nothing so its sheet stays open on the words.
+    /// What comes back is what the store gets: the summary trimmed, the
+    /// duration as minutes or genuinely nil — empty means *no* duration,
+    /// not zero — and a channel blanked to nil once it trimmed away.
+    private func parseMeetingForm(
+        summary: String,
+        durationText: String,
+        channel: String?
+    ) -> (summary: String, durationMin: Int64?, channel: String?)? {
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSummary.isEmpty else {
+            publish("A summary is required")
+            return nil
+        }
+        let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var durationMin: Int64?
+        if !trimmedDuration.isEmpty {
+            guard let parsed = Int64(trimmedDuration) else {
+                publish("Duration must be a number")
+                return nil
+            }
+            durationMin = parsed
+        }
+        let trimmedChannel = channel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (trimmedSummary, durationMin, (trimmedChannel?.isEmpty ?? true) ? nil : trimmedChannel)
+    }
+
     /// The meeting edit's save, guards first and in the long-standing order
-    /// (summary before duration, because that is the order the refusals
-    /// appeared): an empty summary refuses, and a duration that is neither
-    /// empty nor a whole number refuses — empty meaning genuinely *no*
-    /// duration. The accepted path rebuilds the whole row, because
+    /// — the shared `parseMeetingForm` speaks the refusals now: an empty
+    /// summary first, a duration that is neither empty nor a whole number
+    /// second. The accepted path rebuilds the whole row, because
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
     /// instant) and the stored `updated_at` ride through from
     /// `getMeeting` — the store stamps that one itself — while the form's
-    /// fields land as sent: summary trimmed, notes *raw* (passed
-    /// untrimmed), a blanked channel stored as nil. Success says nothing;
-    /// the sheet just goes away.
+    /// fields land as sent: summary trimmed by the shared parse, notes
+    /// *raw* (passed untrimmed), a blanked channel stored as nil. Success
+    /// says nothing; the sheet just goes away.
     @discardableResult
     public func saveMeeting(
         id: Int64,
@@ -475,30 +504,18 @@ public final class AppModel: @unchecked Sendable {
         notes: String,
         occurredAt: Date
     ) throws -> Bool {
-        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedSummary.isEmpty else {
-            publish("A summary is required")
+        guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
-        let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var durationMin: Int64?
-        if !trimmedDuration.isEmpty {
-            guard let parsed = Int64(trimmedDuration) else {
-                publish("Duration must be a number")
-                return false
-            }
-            durationMin = parsed
-        }
-        let trimmedChannel = channel?.trimmingCharacters(in: .whitespacesAndNewlines)
         let stored = try service.getMeeting(id: id)
         _ = try service.updateMeeting(
             Meeting(
                 id: stored.id,
                 personId: stored.personId,
                 occurredAt: occurredAt,
-                durationMin: durationMin,
-                channel: (trimmedChannel?.isEmpty ?? true) ? nil : trimmedChannel,
-                summary: trimmedSummary,
+                durationMin: form.durationMin,
+                channel: form.channel,
+                summary: form.summary,
                 notesMd: notes,
                 createdAt: stored.createdAt,
                 updatedAt: stored.updatedAt
@@ -509,14 +526,15 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// The record screen's save: the same two guards in the same order —
-    /// summary before duration, the order the refusals appeared — then
-    /// `createMeeting` with the form's freshly typed item texts. Item rows
-    /// trim and blanks drop before sending (the core also skips blanks, so
-    /// the words that survive are the same either way — the unit
-    /// test names them). Notes ride *raw*, as `saveMeeting`'s do; a blanked
-    /// channel is nil. A refusal writes nothing and bumps nothing, so the
-    /// sheet can stay open on the words; success says nothing, because the
-    /// sheet just goes away.
+    /// literally the same parse as `saveMeeting`'s now, `parseMeetingForm`
+    /// speaking both refusals — and then `createMeeting` with the form's
+    /// freshly typed item texts. Item rows trim and blanks drop before
+    /// sending (the core also skips blanks, so the words that survive are
+    /// the same either way — the unit test names them). Notes ride *raw*, as
+    /// `saveMeeting`'s do; a blanked channel goes nil inside the shared
+    /// parse. A refusal writes nothing and bumps nothing, so the sheet can
+    /// stay open on the words; success says nothing, because the sheet just
+    /// goes away.
     @discardableResult
     public func recordMeeting(
         personId: Int64,
@@ -527,21 +545,9 @@ public final class AppModel: @unchecked Sendable {
         occurredAt: Date,
         itemTexts: [String]
     ) throws -> Bool {
-        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedSummary.isEmpty else {
-            publish("A summary is required")
+        guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
-        let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var durationMin: Int64?
-        if !trimmedDuration.isEmpty {
-            guard let parsed = Int64(trimmedDuration) else {
-                publish("Duration must be a number")
-                return false
-            }
-            durationMin = parsed
-        }
-        let trimmedChannel = channel?.trimmingCharacters(in: .whitespacesAndNewlines)
         let items = itemTexts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -549,9 +555,9 @@ public final class AppModel: @unchecked Sendable {
             draft: MeetingDraft(
                 personId: personId,
                 occurredAt: occurredAt,
-                durationMin: durationMin,
-                channel: (trimmedChannel?.isEmpty ?? true) ? nil : trimmedChannel,
-                summary: trimmedSummary,
+                durationMin: form.durationMin,
+                channel: form.channel,
+                summary: form.summary,
                 notesMd: notes,
                 newActionItems: items
             )
@@ -566,6 +572,14 @@ public final class AppModel: @unchecked Sendable {
     public func deleteMeeting(id: Int64) throws {
         try service.deleteMeeting(id: id)
         dataRevision += 1
+    }
+
+    /// The one sentence a batch of attempts tells: their lines with the
+    /// separator the banners have always read. Both refresh results join
+    /// through here — what differs between them was never the joining but
+    /// what an empty pass is worth.
+    private static func joined(_ attempts: [FeedAttempt]) -> String {
+        attempts.map(\.line).joined(separator: " · ")
     }
 
     /// The home-screen ⌘R handler, sentence for sentence as it has always
@@ -595,14 +609,14 @@ public final class AppModel: @unchecked Sendable {
         let attempts = await refresher.refreshPass()
         let failed = attempts.filter(\.failed)
         if !failed.isEmpty {
-            publishProblem(failed.map(\.line).joined(separator: " · "))
+            publishProblem(Self.joined(failed))
             return
         }
         guard !attempts.isEmpty else {
             publishProblem("Nothing was fetched — see the card on this screen")
             return
         }
-        publish(attempts.map(\.line).joined(separator: " · "))
+        publish(Self.joined(attempts))
     }
 
     /// The feeds screen's shared refresh body, which
@@ -615,13 +629,13 @@ public final class AppModel: @unchecked Sendable {
         let attempts = await refresher.refreshPass(force: true)
         let failed = attempts.filter(\.failed)
         if !failed.isEmpty {
-            publishProblem(failed.map(\.line).joined(separator: " · "))
+            publishProblem(Self.joined(failed))
             return
         }
         // Quiet on purpose: forced means the list was the due-set's floor,
         // so nobody pressed into an emptiness the card would explain.
         guard !attempts.isEmpty else { return }
-        publish(attempts.map(\.line).joined(separator: " · "))
+        publish(Self.joined(attempts))
     }
 
     /// The feeds-screen ⌘R handler: no schedule guard — the buttons on this
