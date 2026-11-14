@@ -132,6 +132,100 @@ struct CardButtonStyle: ButtonStyle {
     }
 }
 
+/// The body every editing sheet shares: its title as a plain `Text` above a
+/// grouped form (a visible sentence the tests find by value — never a
+/// navigation title, which would vend no value), then the form itself. The
+/// sheet's own Cancel and Save are the caller's, placed in the sheet's
+/// standard action positions with `.toolbar` so they look and key like every
+/// other macOS sheet. `hidden` carries the debug leaves (the walk's report,
+/// a dialog's identifier leaf) as an overlay behind the title, so their
+/// clear text takes no room in the layout and is never a form row.
+struct FormSheet<Content: View, Hidden: View>: View {
+    let title: String
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var hidden: () -> Hidden
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(alignment: .topLeading) {
+                    hidden()
+                        .fixedSize()
+                        .allowsHitTesting(false)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+            Form {
+                content()
+            }
+            .formStyle(.grouped)
+        }
+        .frame(minWidth: 460, idealWidth: 460, maxWidth: 640)
+    }
+}
+
+/// The body the three confirmations share — archive a person, delete a
+/// meeting, replace the database: an alert's shape, because that is what
+/// each of them is. A large symbol, the question as its title, the
+/// consequence beneath it in secondary text, then whatever detail the
+/// question needs (the restore's counts table). Each line stays its own
+/// `Text`, so the question and its promise are read by value as before. The
+/// buttons are the caller's: Cancel in `.cancellationAction`, and the one
+/// that changes something in `.destructiveAction` with `role: .destructive`
+/// — never `.confirmationAction`, because on macOS that slot makes its
+/// button the window's default and Return presses it. Witnessed in this
+/// redesign: with the archive button there, a bare Return on the open sheet
+/// archived the person. Return must never answer a destructive question.
+struct ConfirmSheet<Content: View, Hidden: View>: View {
+    let systemImage: String
+    var tint: Color = .orange
+    let title: String
+    let message: String
+    @ViewBuilder var content: () -> Content
+    @ViewBuilder var hidden: () -> Hidden
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            Image(systemName: systemImage)
+                .font(.system(size: 34))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(tint)
+                .frame(width: 44)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.headline)
+                    .background(alignment: .topLeading) {
+                        hidden()
+                            .fixedSize()
+                            .allowsHitTesting(false)
+                    }
+                Text(message)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
+}
+
+extension ConfirmSheet where Content == EmptyView {
+    init(
+        systemImage: String, tint: Color = .orange, title: String, message: String,
+        @ViewBuilder hidden: @escaping () -> Hidden
+    ) {
+        self.init(
+            systemImage: systemImage, tint: tint, title: title, message: message,
+            content: { EmptyView() }, hidden: hidden
+        )
+    }
+}
+
 /// Where someone stands in the due queue, as a word with a matching symbol:
 /// booked (calm), overdue (red), due today (orange). The word is the `Text`
 /// the tests read; the symbol is decoration beside it.

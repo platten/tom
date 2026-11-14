@@ -75,25 +75,41 @@ struct MeetingEditView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("1:1 with \(target.personName)")
-                    .font(.headline)
-                Spacer()
-                Button {
-                    askDelete()
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("Delete meeting")
-                .accessibilityIdentifier(TomIdentifiers.delete)
-                .focused($focused, equals: .delete)
-                .onKeyPress(.return) {
-                    askDelete()
-                    return .handled
-                }
+        FormSheet(title: "1:1 with \(target.personName)") {
+            Section {
+                DatePicker(
+                    "When", selection: $when, displayedComponents: [.date, .hourAndMinute]
+                )
+                .focused($focused, equals: .date)
+                TextField("Summary", text: $summary, selection: $summarySelection)
+                    .accessibilityIdentifier(TomIdentifiers.summary)
+                    .focused($focused, equals: .summary)
+                    .onSubmit { save() }
+                TextField("Duration (minutes)", text: $durationText, selection: $durationSelection)
+                    .accessibilityIdentifier(TomIdentifiers.duration)
+                    .focused($focused, equals: .duration)
+                    .onSubmit { save() }
+                TextField(
+                    "Channel (optional)",
+                    text: $channel,
+                    selection: $channelSelection,
+                    prompt: Text("e.g. video call, office kitchen")
+                )
+                .accessibilityIdentifier(TomIdentifiers.channel)
+                .focused($focused, equals: .channel)
+                .onSubmit { save() }
             }
+            Section("What did you talk about?") {
+                TextField(
+                    "Markdown notes", text: $notes, selection: $notesSelection,
+                    prompt: Text("Markdown notes"), axis: .vertical
+                )
+                .labelsHidden()
+                .lineLimit(4...10)
+                .accessibilityIdentifier(TomIdentifiers.meetingNotes)
+                .focused($focused, equals: .notes)
+            }
+        } hidden: {
             #if DEBUG
             // The one-visible-report rule reaches one level deeper than the
             // panes: while *this* sheet's confirm is up, its report hides and
@@ -105,52 +121,40 @@ struct MeetingEditView: View {
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
             }
             #endif
-            DatePicker("", selection: $when, displayedComponents: [.date, .hourAndMinute])
-                .labelsHidden()
-                .focused($focused, equals: .date)
-            TextField("Summary", text: $summary, selection: $summarySelection)
-                .accessibilityIdentifier(TomIdentifiers.summary)
-                .focused($focused, equals: .summary)
-                .onSubmit { save() }
-            TextField("Duration (minutes)", text: $durationText, selection: $durationSelection)
-                .accessibilityIdentifier(TomIdentifiers.duration)
-                .focused($focused, equals: .duration)
-                .onSubmit { save() }
-            TextField(
-                "Channel (optional)",
-                text: $channel,
-                selection: $channelSelection,
-                prompt: Text("e.g. video call, office kitchen")
-            )
-            .accessibilityIdentifier(TomIdentifiers.channel)
-            .focused($focused, equals: .channel)
-            .onSubmit { save() }
-            Text("What did you talk about?")
-                .font(.title3)
-            TextField("Markdown notes", text: $notes, selection: $notesSelection, axis: .vertical)
-                .lineLimit(4...10)
-                .accessibilityIdentifier(TomIdentifiers.meetingNotes)
-                .focused($focused, equals: .notes)
-            HStack {
-                Spacer()
+        }
+        .toolbar {
+            // Delete sits apart from Cancel and Save, in the sheet's
+            // destructive slot, and asks through its own confirm.
+            ToolbarItem(placement: .destructiveAction) {
+                Button(role: .destructive) {
+                    askDelete()
+                } label: {
+                    Label("Delete meeting", systemImage: "trash")
+                }
+                .help("Delete meeting")
+                .accessibilityIdentifier(TomIdentifiers.delete)
+                .focused($focused, equals: .delete)
+                .onKeyPress(.return) {
+                    askDelete()
+                    return .handled
+                }
+            }
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focused, equals: .cancel)
-                Button {
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save changes") {
                     save()
-                } label: {
-                    Label("Save changes", systemImage: "checkmark")
                 }
-                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(TomIdentifiers.meetingSave)
                 .focused($focused, equals: .save)
             }
         }
-        .padding()
-        .frame(width: 360)
         .onAppear {
             // Real focus for the typing channels (the granted focus
             // selects, Ruling D) and the read; the walk's park on the first
@@ -302,27 +306,30 @@ private struct MeetingDeleteConfirmView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Delete this 1:1?")
-                .font(.headline)
-            Text("“\(meetingSummary)” goes away. Action items it spawned stay on \(personName)’s list.")
-                .foregroundStyle(.secondary)
+        ConfirmSheet(
+            systemImage: "trash.circle.fill",
+            tint: .red,
+            title: "Delete this 1:1?",
+            message: "“\(meetingSummary)” goes away. Action items it spawned stay on \(personName)’s list."
+        ) {
             #if DEBUG
             Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
-            HStack {
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focusedStop, equals: .cancel)
-                Spacer()
-                Button("Delete") {
+            }
+            ToolbarItem(placement: .destructiveAction) {
+                Button("Delete", role: .destructive) {
                     confirm()
                 }
-                .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier(TomIdentifiers.confirmDelete)
                 .focused($focusedStop, equals: .confirm)
                 .onKeyPress(.return) {
@@ -331,8 +338,6 @@ private struct MeetingDeleteConfirmView: View {
                 }
             }
         }
-        .padding()
-        .frame(width: 320)
         .onAppear {
             focusedStop = .cancel
         }

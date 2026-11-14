@@ -51,36 +51,46 @@ struct ItemEditView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Edit item")
-                .font(.headline)
+        FormSheet(title: "Edit item") {
+            Section {
+                // `onSubmit` as well as the default action: inside a grouped
+                // form the field is no longer the rounded-border style whose
+                // Return routed to the default button, and the meeting
+                // editor's witness says a plain-style field's Return never
+                // does — the field-level handler is the reliable half.
+                TextField(
+                    "Item", text: $text, selection: $selection,
+                    prompt: Text("Who does what by when?")
+                )
+                .labelsHidden()
+                .accessibilityIdentifier(TomIdentifiers.itemEdit)
+                .focused($focused, equals: .field)
+                .onSubmit { save() }
+            }
+        } hidden: {
             #if DEBUG
             Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
-            TextField("Who does what by when?", text: $text, selection: $selection)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier(TomIdentifiers.itemEdit)
-                .focused($focused, equals: .field)
-            HStack {
-                Spacer()
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focused, equals: .cancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
                     save()
                 }
-                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(TomIdentifiers.itemEditSave)
                 .focused($focused, equals: .save)
             }
         }
-        .padding()
-        .frame(width: 320)
         .onAppear {
             focused = .field
             selection = .whole(text)

@@ -164,6 +164,21 @@ final class PersonFlowTests: XCTestCase {
             "the archive sheet never promised what archiving keeps"
         )
 
+        // A bare Return must not answer a destructive question. The
+        // redesign once put Archive in the sheet's confirmation slot, which
+        // makes it the window's default button, and a Return archived the
+        // person unasked — so Return is typed here at the open sheet and the
+        // sheet must still be standing, Alice still active, afterwards.
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Archive Alice?").waitForExistence(timeout: 2),
+            "a bare Return closed the archive sheet — the destructive button is the default"
+        )
+        XCTAssertFalse(
+            TomAppSession.textElementContaining(app, "Archived (1)").exists,
+            "a bare Return archived Alice without anyone confirming"
+        )
+
         // Confirm, and she leaves the active rows — silently, as live's
         // confirm did; the vanishing row and the new count are the report.
         // The sheet owns the walk now; it opened parked on Cancel, and

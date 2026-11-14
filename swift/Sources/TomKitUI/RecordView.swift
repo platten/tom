@@ -78,9 +78,85 @@ struct RecordView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("1:1 with \(target.personName)")
-                .font(.headline)
+        FormSheet(title: "1:1 with \(target.personName)") {
+            Section {
+                DatePicker(
+                    "When", selection: $when, displayedComponents: [.date, .hourAndMinute]
+                )
+                .focused($focused, equals: .date)
+                TextField("Summary", text: $summary, selection: $summarySelection)
+                    .accessibilityIdentifier(TomIdentifiers.summary)
+                    .focused($focused, equals: .summary)
+                    .onSubmit { save() }
+                TextField("Duration (minutes)", text: $durationText, selection: $durationSelection)
+                    .accessibilityIdentifier(TomIdentifiers.duration)
+                    .focused($focused, equals: .duration)
+                    .onSubmit { save() }
+                TextField(
+                    "Channel (optional)",
+                    text: $channel,
+                    selection: $channelSelection,
+                    prompt: Text("e.g. video call, office kitchen")
+                )
+                .accessibilityIdentifier(TomIdentifiers.channel)
+                .focused($focused, equals: .channel)
+                .onSubmit { save() }
+            }
+            Section("What did you talk about?") {
+                TextField(
+                    "Markdown notes", text: $notes, selection: $notesSelection,
+                    prompt: Text("Markdown notes"), axis: .vertical
+                )
+                .labelsHidden()
+                .lineLimit(4...)
+                .accessibilityIdentifier(TomIdentifiers.meetingNotes)
+                .focused($focused, equals: .notes)
+            }
+            Section("Action items") {
+                ForEach(itemTexts.indices, id: \.self) { index in
+                    HStack {
+                        TextField(
+                            "Who does what by when?",
+                            text: $itemTexts[index],
+                            prompt: Text("Who does what by when?")
+                        )
+                        .labelsHidden()
+                        .accessibilityIdentifier(TomIdentifiers.item(index: index))
+                        .focused($focused, equals: .item(index))
+                        .onSubmit { addItem() }
+                        Button {
+                            remove(index)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .symbolRenderingMode(.hierarchical)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove item")
+                        .accessibilityLabel("Remove item")
+                        .accessibilityIdentifier(TomIdentifiers.removeItem(index: index))
+                        .disabled(itemTexts.count == 1)
+                        .focused($focused, equals: .remove(index))
+                        .onKeyPress(.return) {
+                            remove(index)
+                            return .handled
+                        }
+                    }
+                }
+                Button {
+                    addItem()
+                } label: {
+                    Label("Add another item", systemImage: "plus.circle.fill")
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier(TomIdentifiers.addItem)
+                .focused($focused, equals: .addItem)
+                .onKeyPress(.return) {
+                    addItem()
+                    return .handled
+                }
+            }
+        } hidden: {
             #if DEBUG
             // Nothing ever stacks above this sheet — the detail hosts it
             // over the pane and has no confirm of its own beneath this — so
@@ -90,92 +166,24 @@ struct RecordView: View {
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
-            DatePicker("", selection: $when, displayedComponents: [.date, .hourAndMinute])
-                .labelsHidden()
-                .focused($focused, equals: .date)
-            TextField("Summary", text: $summary, selection: $summarySelection)
-                .accessibilityIdentifier(TomIdentifiers.summary)
-                .focused($focused, equals: .summary)
-                .onSubmit { save() }
-            TextField("Duration (minutes)", text: $durationText, selection: $durationSelection)
-                .accessibilityIdentifier(TomIdentifiers.duration)
-                .focused($focused, equals: .duration)
-                .onSubmit { save() }
-            TextField(
-                "Channel (optional)",
-                text: $channel,
-                selection: $channelSelection,
-                prompt: Text("e.g. video call, office kitchen")
-            )
-            .accessibilityIdentifier(TomIdentifiers.channel)
-            .focused($focused, equals: .channel)
-            .onSubmit { save() }
-            Text("What did you talk about?")
-                .font(.title3)
-            TextField("Markdown notes", text: $notes, selection: $notesSelection, axis: .vertical)
-                .lineLimit(4...)
-                .accessibilityIdentifier(TomIdentifiers.meetingNotes)
-                .focused($focused, equals: .notes)
-            Text("Action items")
-                .font(.title3)
-            ForEach(itemTexts.indices, id: \.self) { index in
-                HStack {
-                    TextField(
-                        "Who does what by when?",
-                        text: $itemTexts[index],
-                        prompt: Text("Who does what by when?")
-                    )
-                    .labelsHidden()
-                    .accessibilityIdentifier(TomIdentifiers.item(index: index))
-                    .focused($focused, equals: .item(index))
-                    .onSubmit { addItem() }
-                    Button {
-                        remove(index)
-                    } label: {
-                        Image(systemName: "minus.circle")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Remove item")
-                    .accessibilityIdentifier(TomIdentifiers.removeItem(index: index))
-                    .disabled(itemTexts.count == 1)
-                    .focused($focused, equals: .remove(index))
-                    .onKeyPress(.return) {
-                        remove(index)
-                        return .handled
-                    }
-                }
-            }
-            Button {
-                addItem()
-            } label: {
-                Label("Add another item", systemImage: "plus")
-            }
-            .accessibilityIdentifier(TomIdentifiers.addItem)
-            .focused($focused, equals: .addItem)
-            .onKeyPress(.return) {
-                addItem()
-                return .handled
-            }
-            HStack {
-                Spacer()
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focused, equals: .cancel)
-                Button {
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save meeting") {
                     save()
-                } label: {
-                    Label("Save meeting", systemImage: "checkmark")
                 }
-                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(TomIdentifiers.meetingSave)
                 .focused($focused, equals: .save)
             }
         }
-        .padding()
-        .frame(width: 360)
         .onAppear {
             // Real focus for the typing channels — the autofocus on opening
             // lands on the summary, and with every field empty there is

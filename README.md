@@ -115,6 +115,15 @@ person's name), so nothing that needs to find the main window may look for
 it by title: the UI harness and the debug Take Key Window leaf find it by
 its scene id, `tom-main`.
 
+Every editing sheet is a grouped form under its title (`FormSheet`), Cancel
+and Save in the sheet's standard action slots so Escape and Return behave as
+on any macOS sheet. The three confirmations — archive a person, delete a
+meeting, replace the database — are alert-shaped (`ConfirmSheet`), and their
+destructive button sits in the *destructive* slot, never the confirmation
+one: on macOS the confirmation slot makes its button the window's default,
+and a bare Return once archived a person that way. `PersonFlowTests` types
+that Return at the open archive sheet and requires nothing to happen.
+
 The shell also exports the whole database as one pretty-printed JSON document
 (`Service::export_json` — archived people and done items included), through a
 real `NSSavePanel` it runs itself with a `suggestedName` (`TomRootView.runExportBackup`);

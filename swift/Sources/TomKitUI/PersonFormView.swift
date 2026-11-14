@@ -56,9 +56,34 @@ public struct PersonFormView: View {
     private var editing: Bool { model.personFormPersonId != nil }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(editing ? "Edit person" : "New person")
-                .font(.headline)
+        FormSheet(title: editing ? "Edit person" : "New person") {
+            Section {
+                TextField("Name", text: $name, selection: $nameSelection)
+                    .focused($focused, equals: .name)
+                    .accessibilityIdentifier(TomIdentifiers.personName)
+                    .onSubmit { submit() }
+                TextField("Email (optional)", text: $email, selection: $emailSelection)
+                    .focused($focused, equals: .email)
+                    .accessibilityIdentifier(TomIdentifiers.personEmail)
+                    .onSubmit { submit() }
+                TextField("Team (optional)", text: $team, selection: $teamSelection)
+                    .focused($focused, equals: .team)
+                    .accessibilityIdentifier(TomIdentifiers.personTeam)
+                    .onSubmit { submit() }
+            }
+            Section {
+                Picker("Cadence", selection: $cadence) {
+                    Text("No cadence").tag(Cadence.none)
+                    Text("Weekly").tag(Cadence.weekly)
+                    Text("Biweekly").tag(Cadence.biweekly)
+                    Text("Monthly").tag(Cadence.monthly)
+                }
+                TextField("Notes (optional)", text: $notes, selection: $notesSelection, axis: .vertical)
+                    .lineLimit(1...3)
+                    .focused($focused, equals: .notes)
+                    .accessibilityIdentifier(TomIdentifiers.personNotes)
+            }
+        } hidden: {
             #if DEBUG
             // Nothing ever stacks above this sheet — the shell hosts it over
             // the whole pane — so its report is simply on while it is open,
@@ -67,36 +92,16 @@ public struct PersonFormView: View {
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
-            TextField("Name", text: $name, selection: $nameSelection)
-                .focused($focused, equals: .name)
-                .accessibilityIdentifier(TomIdentifiers.personName)
-                .onSubmit { submit() }
-            TextField("Email (optional)", text: $email, selection: $emailSelection)
-                .focused($focused, equals: .email)
-                .accessibilityIdentifier(TomIdentifiers.personEmail)
-                .onSubmit { submit() }
-            TextField("Team (optional)", text: $team, selection: $teamSelection)
-                .focused($focused, equals: .team)
-                .accessibilityIdentifier(TomIdentifiers.personTeam)
-                .onSubmit { submit() }
-            Picker("Cadence", selection: $cadence) {
-                Text("No cadence").tag(Cadence.none)
-                Text("Weekly").tag(Cadence.weekly)
-                Text("Biweekly").tag(Cadence.biweekly)
-                Text("Monthly").tag(Cadence.monthly)
-            }
-            .labelsHidden()
-            TextField("Notes (optional)", text: $notes, selection: $notesSelection, axis: .vertical)
-                .lineLimit(1...3)
-                .focused($focused, equals: .notes)
-                .accessibilityIdentifier(TomIdentifiers.personNotes)
-            HStack {
-                Spacer()
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focused, equals: .cancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
                 Button(editing ? "Save" : "Add") {
                     submit()
                 }
@@ -105,8 +110,6 @@ public struct PersonFormView: View {
                 .focused($focused, equals: .save)
             }
         }
-        .padding()
-        .frame(width: 320)
         .onAppear {
             // Real focus and the edit-path load; the walk's park on the name
             // and its claim follow at the chain's foot, through

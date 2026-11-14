@@ -42,45 +42,43 @@ struct RestoreConfirmView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(prompt.undo ? "Undo the last restore?" : "Restore this backup?")
-                .font(.headline)
-            // This line wants the calm tint — neither an
-            // error nor a warning; the ordinary secondary label is this
-            // app's idiom for that (the due screen's severity comment).
-            Text(prompt.undo
+        // The stamp line is the alert's calm message — neither an error nor
+        // a warning; the ordinary secondary label is this app's idiom for
+        // that (the due screen's severity comment).
+        ConfirmSheet(
+            systemImage: prompt.undo
+                ? "arrow.uturn.backward.circle.fill"
+                : "externaldrive.fill.badge.exclamationmark",
+            title: prompt.undo ? "Undo the last restore?" : "Restore this backup?",
+            message: prompt.undo
                 ? "Saved \(backupStamp(prompt.preview.exportedAt)), just before that restore."
-                : "Taken \(backupStamp(prompt.preview.exportedAt)).")
-                .foregroundStyle(.secondary)
-            // The dialog's own identifier, on an invisible leaf of its own —
-            // the focus-report shape, because ids worn by content containers
-            // hide their children on this machine, and
-            // this dialog's whole point is that tests read its cells. The
-            // leaf carries its id word as text so it is never empty enough
-            // for AX to prune, and no sentence any test asserts-on contains
-            // it.
-            Text("restore-dialog")
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.restoreDialog)
+                : "Taken \(backupStamp(prompt.preview.exportedAt))."
+        ) {
             // The two columns the user is comparing, in table order under a
-            // bold header, the number columns right-aligned.
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+            // bold header, the number columns right-aligned, on one card.
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
                     Text("")
-                        .fontWeight(.bold)
+                        .fontWeight(.semibold)
                     Text("Backup")
-                        .fontWeight(.bold)
+                        .fontWeight(.semibold)
                         .gridColumnAlignment(.trailing)
                     Text("This database")
-                        .fontWeight(.bold)
+                        .fontWeight(.semibold)
                         .gridColumnAlignment(.trailing)
                 }
+                Divider()
+                    .gridCellUnsizedAxes(.horizontal)
                 countRow("people", prompt.preview.counts.people, prompt.live.people)
                 countRow("meetings", prompt.preview.counts.meetings, prompt.live.meetings)
                 countRow("action items", prompt.preview.counts.actionItems, prompt.live.actionItems)
                 countRow("calendar feeds", prompt.preview.counts.calendarFeeds, prompt.live.calendarFeeds)
                 countRow("calendar events", prompt.preview.counts.calendarEvents, prompt.live.calendarEvents)
             }
+            .monospacedDigit()
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.fill.quaternary, in: tomCardShape)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Restoring replaces every row. A person, meeting, item or feed the file does not mention is deleted.")
                 // True in both modes, because the copy is written by every
@@ -91,24 +89,41 @@ struct RestoreConfirmView: View {
                 Text("Export your own copy if you want one that will not be replaced.")
                     .foregroundStyle(.secondary)
             }
-            #if DEBUG
-            // The sheet's report line while it owns the walk — same shape and
-            // same clear-foreground invisibility as its presenter's.
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
-            #endif
-            HStack {
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+        } hidden: {
+            // The dialog's own identifier, on an invisible leaf of its own —
+            // the focus-report shape, because ids worn by content containers
+            // hide their children on this machine, and this dialog's whole
+            // point is that tests read its cells. The leaf carries its id
+            // word as text so it is never empty enough for AX to prune, and
+            // no sentence any test asserts-on contains it.
+            VStack {
+                Text("restore-dialog")
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.restoreDialog)
+                #if DEBUG
+                // The sheet's report line while it owns the walk — same
+                // shape and same clear-foreground invisibility as its
+                // presenter's.
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+                #endif
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     cancel()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focusedStop, equals: .cancel)
-                Spacer()
-                Button("Replace everything") {
+            }
+            ToolbarItem(placement: .destructiveAction) {
+                Button("Replace everything", role: .destructive) {
                     confirm()
                 }
-                .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier(TomIdentifiers.restoreConfirm)
                 .focused($focusedStop, equals: .confirm)
                 .onKeyPress(.return) {
@@ -117,10 +132,6 @@ struct RestoreConfirmView: View {
                 }
             }
         }
-        .padding()
-        // The dialog's content has always been 380 wide; the archive sheet's
-        // idiom of a fixed frame applies here at that width.
-        .frame(width: 380)
         .onAppear {
             focusedStop = .cancel
         }

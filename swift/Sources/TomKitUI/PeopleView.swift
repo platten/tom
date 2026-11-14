@@ -485,11 +485,11 @@ struct ArchiveConfirmView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Archive \(target.name)?")
-                .font(.headline)
-            Text("They leave the due queue and the people list, but every meeting, item and note stays — and stays searchable.")
-                .foregroundStyle(.secondary)
+        ConfirmSheet(
+            systemImage: "archivebox.circle.fill",
+            title: "Archive \(target.name)?",
+            message: "They leave the due queue and the people list, but every meeting, item and note stays — and stays searchable."
+        ) {
             #if DEBUG
             // The sheet's report line while it owns the walk — same shape
             // and same clear-foreground invisibility as the list's
@@ -500,17 +500,19 @@ struct ArchiveConfirmView: View {
                 .foregroundStyle(.clear)
                 .accessibilityIdentifier(TomIdentifiers.focusReport)
             #endif
-            HStack {
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
                 .focused($focusedStop, equals: .cancel)
-                Spacer()
-                Button("Archive") {
+            }
+            ToolbarItem(placement: .destructiveAction) {
+                Button("Archive", role: .destructive) {
                     confirm()
                 }
-                .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier(TomIdentifiers.confirmArchive)
                 .focused($focusedStop, equals: .confirm)
                 .onKeyPress(.return) {
@@ -519,8 +521,6 @@ struct ArchiveConfirmView: View {
                 }
             }
         }
-        .padding()
-        .frame(width: 320)
         .onAppear {
             focusedStop = .cancel
         }
