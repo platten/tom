@@ -54,10 +54,11 @@ final class SearchFlowTests: XCTestCase {
         )
         defer { app.terminate() }
 
-        // The field is the screen's first stop and holds real focus at the
-        // first frame — the old app's autofocus ported as the onAppear grant.
-        try TomAppSession.wait(app, identifier: "query")
-        try TomAppSession.enter(app, "revenue", identifier: "query")
+        // The toolbar search field holds real focus at the first frame of a
+        // launch into search — the old app's autofocus ported as the shell's
+        // appear grant.
+        try TomAppSession.wait(app, identifier: "search")
+        try TomAppSession.enterSearch(app, "revenue")
 
         // Three groups, each header only because its group is non-empty.
         XCTAssertTrue(
@@ -132,8 +133,8 @@ final class SearchFlowTests: XCTestCase {
         )
         defer { app.terminate() }
 
-        try TomAppSession.wait(app, identifier: "query")
-        try TomAppSession.enter(app, "zzz-miss", identifier: "query")
+        try TomAppSession.wait(app, identifier: "search")
+        try TomAppSession.enterSearch(app, "zzz-miss")
         XCTAssertTrue(
             TomAppSession.textElement(app, "No matches for \"zzz-miss\".")
                 .waitForExistence(timeout: 10),
@@ -154,8 +155,8 @@ final class SearchFlowTests: XCTestCase {
         )
         defer { app.terminate() }
 
-        try TomAppSession.wait(app, identifier: "query")
-        try TomAppSession.enter(app, "revenue", identifier: "query")
+        try TomAppSession.wait(app, identifier: "search")
+        try TomAppSession.enterSearch(app, "revenue")
         XCTAssertTrue(
             TomAppSession.textElement(app, "Meetings").waitForExistence(timeout: 10),
             "the first search never drew its results"
@@ -164,7 +165,7 @@ final class SearchFlowTests: XCTestCase {
         // Search is already open; the command now runs SearchView's own
         // claim — a refocus request, not a re-navigation.
         try TomAppSession.menu(app, "View", "Search…")
-        XCTAssertEqual(TomAppSession.text(app, identifier: "query"), "revenue")
+        XCTAssertEqual(TomAppSession.searchText(app), "revenue")
         XCTAssertTrue(
             TomAppSession.textElement(app, "Meetings").exists,
             "the leaf click moved the section or dropped the results"
@@ -172,7 +173,7 @@ final class SearchFlowTests: XCTestCase {
 
         // And the caret is where it was: typing appends, and the whole
         // string now reads "revenue deck".
-        try TomAppSession.enter(app, " deck", identifier: "query")
-        XCTAssertEqual(TomAppSession.text(app, identifier: "query"), "revenue deck")
+        try TomAppSession.enterSearch(app, " deck")
+        XCTAssertEqual(TomAppSession.searchText(app), "revenue deck")
     }
 }

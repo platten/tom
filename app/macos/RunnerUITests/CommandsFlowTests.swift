@@ -542,16 +542,16 @@ final class CommandsFlowTests: XCTestCase {
         )
         defer { app.terminate() }
         try TomAppSession.wait(app, identifier: "search")
-        try TomAppSession.enter(app, "hello", identifier: "query")
+        try TomAppSession.enterSearch(app, "hello")
 
         try TomAppSession.chord(app, "F")
         XCTAssertEqual(
-            TomAppSession.text(app, identifier: "query"), "hello",
+            TomAppSession.searchText(app), "hello",
             "the second ⌘F moved the screen off search or cleared the query"
         )
-        try TomAppSession.enter(app, " world", identifier: "query")
+        try TomAppSession.enterSearch(app, " world")
         XCTAssertEqual(
-            TomAppSession.text(app, identifier: "query"), "hello world",
+            TomAppSession.searchText(app), "hello world",
             "the second ⌘F never took the caret"
         )
         XCTAssertTrue(

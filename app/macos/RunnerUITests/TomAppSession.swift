@@ -260,6 +260,37 @@ enum TomAppSession {
         focused.typeText(text)
     }
 
+    /// The window toolbar's search field. A `.searchable` field vends no
+    /// accessibility identifier — the Batch 0 spike found exactly one
+    /// `searchFields` element, unidentified, its placeholder the prompt — so
+    /// it is found by type rather than by the `query` word it carried when
+    /// it lived on the search screen.
+    static func searchField(_ app: XCUIApplication) -> XCUIElement {
+        app.searchFields.firstMatch
+    }
+
+    /// `enter` for the toolbar search field: waits for the field to hold
+    /// keyboard focus (the caret a launch into search, or ⌘F, hands it) and
+    /// types there.
+    @MainActor
+    static func enterSearch(_ app: XCUIApplication, _ text: String) throws {
+        app.activate()
+        let focused = app.searchFields.matching(
+            NSPredicate(format: "hasKeyboardFocus == 1")
+        ).firstMatch
+        guard focused.waitForExistence(timeout: timeout) else {
+            throw SessionFailure.missingElement
+        }
+        focused.typeText(text)
+    }
+
+    /// The search field's current text, or nil when there is no field.
+    static func searchText(_ app: XCUIApplication) -> String? {
+        let field = searchField(app)
+        guard field.exists else { return nil }
+        return field.value as? String
+    }
+
     /// The element's current text, or nil when it is not there (or holds no
     /// string) — callers decide whether absence is a failure. The existence
     /// guard is load-bearing, not politeness: reading `.value` on an element

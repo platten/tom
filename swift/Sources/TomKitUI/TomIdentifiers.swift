@@ -24,7 +24,6 @@ internal enum TomIdentifiers {
     static let sectionDue = "section-due"
     static let sectionPeople = "section-people"
     static let sectionFeeds = "section-feeds"
-    static let sectionSearch = "section-search"
 
     // People, and the person form. `add-person` is New — the floating add
     // button was unkeyed; it is the people list's last Tab stop and ⌘N's

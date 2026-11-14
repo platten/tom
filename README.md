@@ -58,8 +58,10 @@ complete/carry/pin/edit-text, recently-done with reopen, recent meetings
 that open an editor to update or delete them, the person's next matched
 calendar event), the record-a-1:1 screen (the meeting plus its new action
 items, blank item lines dropped), and the meeting/item editors; full-text
-search with `<mark>` highlights rendered (not shown raw), people section
-first; and a calendar-feeds screen that lists the feeds and what is upcoming,
+search from the window toolbar's search field, on every screen, with
+`<mark>` highlights rendered (not shown raw), people section first — typing
+into the field shows the results in the detail, a destination with no
+sidebar row of its own; and a calendar-feeds screen that lists the feeds and what is upcoming,
 with an Add Feed sheet (`TomKitUI/AddFeedView.swift`, the toolbar `+`) that
 syncs pasted ICS text (re-syncs update events in place by UID). One person form
 (`TomKitUI/PersonFormView.swift`) serves both add and edit — the edit draft
@@ -222,9 +224,11 @@ launch — the floor under every screen, never released, because an application
 has one for its whole life — and screens claim the commands they can answer
 better than the screen underneath, last claim wins, a screen's `dispose`
 equivalent hands the command back. That is what makes ⌘F one command with one
-effect however often it is pressed — on the search screen it moves the caret
-into its own field instead of pushing a second search screen on top of the
-first — and the same for ⌘R once the feeds screen is open, while ⌘⇧F there
+effect however often it is pressed — from anywhere it shows the results and
+puts the caret in the toolbar's search field, and on the results it only
+moves the caret, never a second results screen pushed on the first (the
+toolbar field, unlike a detail's own fields, takes a focus write after a
+programmatic navigation, so ⌘F reaches it from every screen) — and the same for ⌘R once the feeds screen is open, while ⌘⇧F there
 opens the Add Feed sheet, or puts the caret back on its label when the sheet
 is already up. The
 destination commands deep-link by selecting their sidebar row, the same move a

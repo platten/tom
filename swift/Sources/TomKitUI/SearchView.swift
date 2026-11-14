@@ -1,8 +1,9 @@
 import SwiftUI
 import TomKit
 
-/// The search screen: one field over three
-/// groups, and every hit drills to the person it belongs to. The sentences
+/// The search results: three groups under the window toolbar's search field
+/// (`TomRootView` owns the field), and every hit drills to the person it
+/// belongs to. The sentences
 /// are long-standing tested prose ("Type to search everything TOM
 /// remembers."; the no-match line reading the *untrimmed* query, as it
 /// always has; group headers drawn only over non-empty groups), and the item
@@ -18,18 +19,14 @@ import TomKit
 /// the list is rebuilt from what the model kept.
 ///
 /// ⌘F is one command with two answers, which is what the router's
-/// last-claim rule is for: while this screen is up, its own claim bumps
-/// `searchFocusTick` — the caret — and everywhere else the shell's floor
-/// claim selects the section. A tick rather than a stored handler because a
-/// closure kept on the model would focus a *copy* of this view (the
-/// stored-copy trap), while the view's own `onChange` writes on the live
-/// instance.
+/// last-claim rule is for: while this screen is up, its own claim only
+/// bumps `searchFocusTick` — the caret, which the shell's toolbar field
+/// takes — and everywhere else the shell's floor claim also selects this
+/// screen. A tick rather than a stored handler because a closure kept on the
+/// model would focus a *copy* of a view (the stored-copy trap), while the
+/// shell's own `onChange` writes on the live instance.
 ///
-/// Focus: the field takes real keyboard focus on appear — a launch-time
-/// grant, the one grant this SDK lands, where every write after a
-/// programmatic split navigation is refused (the spike rulings;
-/// the flow tests launch into search through `TOM_TEST_SECTION` for
-/// exactly this reason). Rows are PeopleView's shape — an identified,
+/// Rows are PeopleView's shape — an identified,
 /// focusable container and not a `Button` wrapper, because wrapping a row
 /// in a Button swallows its words from the AX `value` channel (the
 /// finding) — so Return fires a hit, a tap fires it too (the tap the cards
@@ -48,7 +45,9 @@ public struct SearchView: View {
     @State private var walkedStop: Stop?
     #endif
 
-    /// The walk's stops in body order: the field, then every hit rendered.
+    /// The walk's stops: the toolbar field (named `query`, the word the
+    /// field's own identifier carried when it lived on this screen), then
+    /// every hit rendered.
     /// Rebuilt each hop, because a new query replaces the whole list
     /// underneath a walk that remembered a count would be walking a lie.
     private enum Stop: Hashable {
@@ -65,39 +64,6 @@ public struct SearchView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                // The screen's own identifier, so "the detail shows search" is
-                // a thing a test can wait for and assert gone — the placeholder
-                // this view replaced carried it, and the live view must keep
-                // carrying it (the shell's swap test reads exactly this). This
-                // screen historically carried no screen-level key to inherit, and this
-                // screen has no heading to carry the id the way DueView's does;
-                // it rides an invisible leaf instead, the `focus-report`'s shape
-                // — not the content container, because an identifier on a
-                // container hides everything inside it from the tests'
-                // identifier lookup on this SDK (the field went unfound in all
-                // three flow tests the day one was hung there).
-                Text("search")
-                    .foregroundStyle(.clear)
-                    .accessibilityIdentifier(TomIdentifiers.search)
-                TextField(
-                    "Search people, meetings, items",
-                    text: $model.searchQuery,
-                    prompt: Text("Search people, meetings, items")
-                )
-                .labelsHidden()
-                .accessibilityIdentifier(TomIdentifiers.query)
-                .focused($focused, equals: .query)
-                #if DEBUG
-                // The person form's sheet stacks above this screen (the shell
-                // hosts it), so the report yields while that sheet is open —
-                // PeopleView's gate shape, without its archive sheet, which
-                // this screen does not own. One visible report at a time.
-                if !model.personFormPresented {
-                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                        .foregroundStyle(.clear)
-                        .accessibilityIdentifier(TomIdentifiers.focusReport)
-                }
-                #endif
                 if let results = model.searchResults {
                     if results.people.isEmpty && results.meetings.isEmpty
                         && results.items.isEmpty
@@ -130,14 +96,43 @@ public struct SearchView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        // The invisible leaves ride over the page rather than in it, so
+        // they take no line of the layout.
+        .overlay(alignment: .topLeading) {
+            VStack(alignment: .leading, spacing: 0) {
+                // The screen's own identifier, so "the detail shows search" is
+                // a thing a test can wait for and assert gone — the placeholder
+                // this view replaced carried it, and the live view must keep
+                // carrying it (the shell's swap test reads exactly this). This
+                // screen historically carried no screen-level key to inherit, and this
+                // screen has no heading to carry the id the way DueView's does;
+                // it rides an invisible leaf instead, the `focus-report`'s shape
+                // — not the content container, because an identifier on a
+                // container hides everything inside it from the tests'
+                // identifier lookup on this SDK (the field went unfound in all
+                // three flow tests the day one was hung there).
+                Text("search")
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.search)
+                #if DEBUG
+                // The person form's sheet stacks above this screen (the shell
+                // hosts it), so the report yields while that sheet is open —
+                // PeopleView's gate shape, without its archive sheet, which
+                // this screen does not own. One visible report at a time.
+                if !model.personFormPresented {
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                        .foregroundStyle(.clear)
+                        .accessibilityIdentifier(TomIdentifiers.focusReport)
+                }
+                #endif
+            }
+            .allowsHitTesting(false)
+        }
         .navigationTitle("Search")
         .onAppear {
-            // Real focus — the autofocus on opening, and the launch-time
-            // grant lands while this frame is still the first one — and the
-            // screen's own ⌘F claim, as it always has on opening; the walk's
-            // park on the field and its claim follow beside them, through
-            // `FocusWalkModifier` further down this chain.
-            focused = .query
+            // The screen's own ⌘F claim, as it always has on opening; the
+            // walk's park on the field stop and its claim follow beside it,
+            // through `FocusWalkModifier` further down this chain.
             claim = model.router.claim([
                 .search: { model.requestSearchFocus() }
             ])
@@ -148,18 +143,6 @@ public struct SearchView: View {
             // floor claim answers ⌘F again from here on.
             claim?.release()
             claim = nil
-        }
-        // Query state on the model, so every write here re-reads: the search
-        // runs on every keystroke, as it always has, with no submit handler
-        // on the field — there never was one.
-        .onChange(of: model.searchQuery) { _, _ in
-            model.runSearch()
-        }
-        // The caret: production behavior, not a debug channel — ⌘F while
-        // this screen is up takes the field, whoever pressed it (the screen's
-        // own claim, or anything else that bumps the tick).
-        .onChange(of: model.searchFocusTick) { _, _ in
-            focused = .query
         }
         #if DEBUG
         .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
@@ -304,7 +287,7 @@ public struct SearchView: View {
     /// precedent).
     private func activate(_ stop: Stop) {
         switch stop {
-        case .query: focused = .query
+        case .query: model.requestSearchFocus()
         case .personHit(let id): model.showPerson(id: id)
         case .meetingHit(let id):
             guard let hit = model.searchResults?.meetings.first(where: {

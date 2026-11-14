@@ -110,7 +110,10 @@ struct TomApp: App {
                     .exportBackup: { TomRootView.runExportBackup(model: model) },
                     .restoreBackup: { TomRootView.runRestoreBackup(model: model) },
                     .undoRestore: { TomRootView.runUndoRestore(model: model) },
-                    .search: { model.selection = .search },
+                    .search: {
+                        model.selection = .search
+                        model.requestSearchFocus()
+                    },
                     .calendarFeeds: { model.selection = .feeds },
                     .refreshFeeds: { await model.refreshFeedsFromHome() },
                 ])

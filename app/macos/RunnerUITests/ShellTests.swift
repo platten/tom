@@ -40,15 +40,22 @@ final class ShellTests: XCTestCase {
         defer { app.terminate() }
 
         // The queue is what the shell shows at its first beat — the old app's home
-        // screen was the queue — and the sidebar carries four rows, each
-        // titled and identified.
+        // screen was the queue — and the sidebar carries three rows, each
+        // titled and identified; search is the toolbar's field, not a row.
         try TomAppSession.wait(app, identifier: "due")
         for (row, title) in [("section-due", "Due"), ("section-people", "People"), ("section-feeds", "Feeds")] {
             let element = TomAppSession.element(app, identifier: row)
             XCTAssertTrue(element.waitForExistence(timeout: 10), "no sidebar row \"\(row)\"")
             XCTAssertEqual(element.value as? String, title, "sidebar row \"\(row)\" must read \"\(title)\"")
         }
-        try TomAppSession.wait(app, identifier: "section-search")
+        XCTAssertFalse(
+            TomAppSession.element(app, identifier: "section-search").exists,
+            "search kept a sidebar row beside its toolbar field"
+        )
+        XCTAssertTrue(
+            TomAppSession.searchField(app).waitForExistence(timeout: 10),
+            "the window toolbar carries no search field"
+        )
         // The detail holds the queue, not People: the swap has to be a swap.
         XCTAssertFalse(TomAppSession.element(app, identifier: "people").exists)
 
@@ -58,6 +65,10 @@ final class ShellTests: XCTestCase {
         try TomAppSession.menu(app, "View", "Search…")
         try TomAppSession.wait(app, identifier: "search")
         XCTAssertFalse(TomAppSession.element(app, identifier: "due").exists)
+        // And the command hands the toolbar field the caret even after a
+        // navigation — the grant a detail's own field never got here.
+        try TomAppSession.enterSearch(app, "zzz")
+        XCTAssertEqual(TomAppSession.searchText(app), "zzz")
 
         // And again for "Calendar Feeds…" (⌘⇧F): a second deep link moves the
         // detail off the first one's screen.

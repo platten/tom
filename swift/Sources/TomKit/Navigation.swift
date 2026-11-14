@@ -1,8 +1,9 @@
 import Foundation
 
-/// The app's sections, in the order the sidebar shows them: what is due
-/// today, the people behind those, the calendars they came from, and text
-/// search across everything. This is what `AppModel.selection` holds —
+/// The app's destinations: what is due today, the people behind those, the
+/// calendars they came from — the sidebar's three rows, in its order — and
+/// the search results, which have no row: the window toolbar's search field
+/// selects them by being typed into, and ⌘F by being pressed. This is what `AppModel.selection` holds —
 /// the value a screen checks to know whether it is on screen, and the
 /// destination a command deep-links into (a feed-problem card selects
 /// `.feeds`; the commands select where their screens live).

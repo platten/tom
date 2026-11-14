@@ -3,8 +3,8 @@ import SwiftUI
 import TomKit
 
 /// The shell: a sidebar of destinations over a detail that shows the selected
-/// one, per the spec's Navigation section — Due / People / Feeds, Search below
-/// the divider. Selection lives in `AppModel.selection`, not in a navigation
+/// one — Due / People / Feeds — and a search field in the window toolbar,
+/// always there. Selection lives in `AppModel.selection`, not in a navigation
 /// stack: a row click *selects*, and the commands deep-link by setting the
 /// same property (which is why `View → Calendar Feeds…` moves this detail
 /// without any row being touched).
@@ -16,6 +16,11 @@ import TomKit
 @MainActor
 public struct TomRootView: View {
     @Bindable private var model: AppModel
+    /// The toolbar search field's focus. Written on appear when the launch
+    /// opens on search, and on every `searchFocusTick` — ⌘F from anywhere.
+    /// Unlike a detail's fields, the toolbar field takes these writes after
+    /// a programmatic navigation too (the Batch 0 spike witnessed both).
+    @FocusState private var searchFocused: Bool
 
     public init(model: AppModel) {
         self._model = Bindable(model)
@@ -32,10 +37,6 @@ public struct TomRootView: View {
                     row(.feeds, title: "Feeds", icon: "cloud",
                         identifier: TomIdentifiers.sectionFeeds)
                 }
-                Section {
-                    row(.search, title: "Search", icon: "magnifyingglass",
-                        identifier: TomIdentifiers.sectionSearch)
-                }
             }
             // The rail keeps its 180-point floor; this SDK's modifier
             // demands an ideal alongside it, so it opens at a normal
@@ -50,6 +51,35 @@ public struct TomRootView: View {
             }
         }
         .frame(minWidth: 720, minHeight: 560)
+        // Search is the window's, not a screen's: the field sits in the
+        // toolbar on every screen, and typing into it shows the results in
+        // the detail (`TomSection.search`, a destination with no sidebar row
+        // of its own). Clearing the field leaves the results screen on its
+        // "Type to search…" line rather than jumping away mid-retype; a
+        // sidebar row is the way out. The query lives on the model, so the
+        // search runs here, on every keystroke, whichever screen is up.
+        .searchable(
+            text: $model.searchQuery,
+            placement: .toolbar,
+            prompt: Text("Search people, meetings, items")
+        )
+        .searchFocused($searchFocused)
+        .onChange(of: model.searchQuery) { _, query in
+            model.runSearch()
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               model.selection != .search
+            {
+                model.selection = .search
+            }
+        }
+        .onChange(of: model.searchFocusTick) { _, _ in
+            searchFocused = true
+        }
+        .onAppear {
+            if model.selection == .search {
+                searchFocused = true
+            }
+        }
         // The shell's own toolbar holds Export: the command belongs to the
         // whole database rather than to whichever screen is up, and the shell
         // is where a macOS window puts such a command. The button and the
