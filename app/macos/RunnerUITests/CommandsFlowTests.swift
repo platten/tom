@@ -561,8 +561,9 @@ final class CommandsFlowTests: XCTestCase {
     }
 
     /// The same beat for ⌘⇧F on the feeds screen: the feeds claim answers it
-    /// while the screen is already up, keeping the half-typed label and
-    /// taking the caret.
+    /// while the screen is already up by opening the Add Feed sheet with the
+    /// caret on its label, and a second ⌘⇧F while that sheet is open keeps
+    /// the half-typed label and takes the caret back.
     func testSecondFeedsChordKeepsTheLabelAndTakesTheCaret() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "commands-feeds"),
@@ -571,6 +572,8 @@ final class CommandsFlowTests: XCTestCase {
         )
         defer { app.terminate() }
         try TomAppSession.wait(app, identifier: "feeds")
+        try TomAppSession.chord(app, "⇧F")
+        try TomAppSession.wait(app, identifier: "feed-label")
         try TomAppSession.enter(app, "Work", identifier: "feed-label")
 
         try TomAppSession.chord(app, "⇧F")

@@ -139,6 +139,24 @@ final class FeedsFlowTests: XCTestCase {
         )
     }
 
+    /// Opens the Settings window through the app menu's own leaf — the
+    /// interval moved there from the feeds screen in the Liquid Glass
+    /// redesign — and waits for its picker. The Batch 0 spike witnessed the
+    /// leaf and ⌘, both opening it, and its popup answering the press below.
+    private func openSettings(_ app: XCUIApplication) throws {
+        try TomAppSession.menu(app, "TOM", "Settings…")
+        try TomAppSession.wait(app, identifier: "feed-interval")
+    }
+
+    /// Opens the Add Feed sheet: the walk's first stop on the feeds screen is
+    /// the toolbar's `+`, and firing it presents the sheet, whose label takes
+    /// real focus on its first frame.
+    private func openAddFeed(_ app: XCUIApplication) throws {
+        try TomAppSession.focus(app, identifier: "add-feed", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "feed-label")
+    }
+
     /// The picker operation the ledger ruled: press the popup itself through
     /// accessibility to open it, then click the item by title while the menu
     /// is open — the same press channel that clicks menu-bar leaves (typed
@@ -168,8 +186,9 @@ final class FeedsFlowTests: XCTestCase {
         defer { app.terminate() }
         try TomAppSession.wait(app, identifier: "feeds")
 
-        // The label holds real focus from the launch grant — the old app's ⌘⇧F
-        // landing on it, ported as the screen's appear grant.
+        // The add sheet's label holds real focus from the sheet's first
+        // frame — the old app's ⌘⇧F landing on it.
+        try openAddFeed(app)
         try TomAppSession.enter(app, "Work", identifier: "feed-label")
         // Source and ICS ride the sheet-proven multi-field shape: fire the
         // walk stop (the owner writes real focus), then type into the field
@@ -207,7 +226,14 @@ final class FeedsFlowTests: XCTestCase {
         )
 
         // Re-paste the same UID with the moved summary — the success path
-        // cleared the ICS field, exactly like the old app's `_ics.clear()`.
+        // closed the sheet and cleared the ICS field, exactly like the old
+        // app's `_ics.clear()`, while the label and source stayed as the
+        // screen's draft: reopening the sheet needs only the new ICS.
+        try openAddFeed(app)
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "feed-source"), "https://x/work.ics",
+            "the reopened sheet lost the feed's source"
+        )
         try TomAppSession.focus(app, identifier: "feed-ics", maxHops: 24)
         try TomAppSession.activate(app)
         try TomAppSession.enter(
@@ -260,6 +286,7 @@ final class FeedsFlowTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "feeds")
 
         // Untouched answers 60 — the core's default row.
+        try openSettings(app)
         try waitInterval(app, containing: "Every hour")
 
         try chooseInterval(app, "Every 6 hours")
@@ -271,6 +298,7 @@ final class FeedsFlowTests: XCTestCase {
         // the second launch must not re-apply anything.)
         app = TomAppSession.launch(dbDirectory: directory, section: "feeds")
         try TomAppSession.wait(app, identifier: "feeds")
+        try openSettings(app)
         try waitInterval(app, containing: "Every 6 hours")
 
         // "Never" is a written choice — and the control shows it, the old app's
@@ -290,6 +318,7 @@ final class FeedsFlowTests: XCTestCase {
         )
         defer { app.terminate() }
         try TomAppSession.wait(app, identifier: "feeds")
+        try openSettings(app)
         try waitInterval(app, containing: "Every 90 minutes")
 
         // Open the list: the ordinary rows are there alongside the oddball —
@@ -309,6 +338,7 @@ final class FeedsFlowTests: XCTestCase {
 
         app = TomAppSession.launch(dbDirectory: directory, section: "feeds")
         try TomAppSession.wait(app, identifier: "feeds")
+        try openSettings(app)
         try waitInterval(app, containing: "Every 90 minutes")
     }
 

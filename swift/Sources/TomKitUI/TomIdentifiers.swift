@@ -59,7 +59,10 @@ internal enum TomIdentifiers {
     static let duration = "duration"
     static let channel = "channel"
 
-    // Calendar feeds.
+    // Calendar feeds. `add-feed` is New — the add form used to be drawn
+    // inline on the feeds screen; the toolbar `+` that opens its sheet is the
+    // walk's first stop there.
+    static let addFeed = "add-feed"
     static let feeds = "feeds"
     static let feedIcs = "feed-ics"
     static let feedInterval = "feed-interval"

@@ -59,8 +59,9 @@ that open an editor to update or delete them, the person's next matched
 calendar event), the record-a-1:1 screen (the meeting plus its new action
 items, blank item lines dropped), and the meeting/item editors; full-text
 search with `<mark>` highlights rendered (not shown raw), people section
-first; and a calendar-feeds screen that syncs pasted ICS text (re-syncs
-update events in place by UID) and lists what is upcoming. One person form
+first; and a calendar-feeds screen that lists the feeds and what is upcoming,
+with an Add Feed sheet (`TomKitUI/AddFeedView.swift`, the toolbar `+`) that
+syncs pasted ICS text (re-syncs update events in place by UID). One person form
 (`TomKitUI/PersonFormView.swift`) serves both add and edit — the edit draft
 carries the cadence anchor through, because `update_person` overwrites that
 column. People can be archived (with confirmation) from their screen; the
@@ -88,8 +89,9 @@ a persistent card on home naming the feed ("{n} feeds did not refresh ·
 {labels}" when several fail) — not a transient banner somebody already
 missed — and clear themselves when a later attempt succeeds; a pass where
 every fetch failed adds "Nothing was fetched — see the card on this screen"
-to the home report. How often that happens is chosen on the feeds screen: one
-app-wide interval — 15 minutes to a day, or never — rather than a per-feed
+to the home report. How often that happens is chosen in the Settings window
+(⌘,, `TomKitUI/SettingsView.swift`), because it is the app's one preference
+rather than a property of any screen: one app-wide interval — 15 minutes to a day, or never — rather than a per-feed
 one, since a feed checked more often than the others is not a thing a 1:1
 calendar needs. It lives in a `settings` key/value table (migration
 `0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
@@ -188,6 +190,9 @@ and last of those are the system's own, and there is no Help menu: a Help menu
 is a search field over the app's help book, and there is no help book. File
 holds SwiftUI's own Close — "New Window" is replaced with nothing, because one
 window is the app — and the four commands above; View holds its three.
+The TOM menu's Settings… (⌘,) is SwiftUI's own too, present because the app
+declares a `Settings` scene; it is not a `TomCommand`, since nothing on any
+screen answers it differently.
 
 The Edit menu is where the native app gains most from the switch: it is the
 real responder chain's — Undo, Redo, Cut, Copy, Paste and Select All answered
@@ -204,7 +209,9 @@ better than the screen underneath, last claim wins, a screen's `dispose`
 equivalent hands the command back. That is what makes ⌘F one command with one
 effect however often it is pressed — on the search screen it moves the caret
 into its own field instead of pushing a second search screen on top of the
-first — and the same for ⌘⇧F and ⌘R once the feeds screen is open. The
+first — and the same for ⌘R once the feeds screen is open, while ⌘⇧F there
+opens the Add Feed sheet, or puts the caret back on its label when the sheet
+is already up. The
 destination commands deep-link by selecting their sidebar row, the same move a
 row click makes, because the selection is the model's, not a route pushed on
 top of it. SwiftUI items are static and resolve *at invoke* against the claim

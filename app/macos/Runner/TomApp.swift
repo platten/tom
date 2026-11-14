@@ -193,6 +193,14 @@ struct TomApp: App {
             }
             #endif
         }
+        // The app's preferences — today the one feed-check interval — in the
+        // standard Settings window: the app menu's "Settings…" and ⌘, open
+        // it, and SwiftUI owns both.
+        Settings {
+            if let model {
+                SettingsView(model: model)
+            }
+        }
     }
 }
 
