@@ -33,8 +33,9 @@ hand-written JSON-over-C `ffi/` surface.
   `startSchedule()` is called only from that launch, never from a view, a rule
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
-  launched behavior). `Navigation.swift` holds `TomSection` — the four sidebar
-  destinations: Due, People, Feeds, Search.
+  launched behavior). `Navigation.swift` holds `TomSection` — the
+  destinations: Due, People and Feeds (the sidebar's rows) and the search
+  results (no row; the toolbar's search field selects them).
 - `app/macos/` — the Xcode project. `Runner/TomApp.swift` is the whole shell:
   it opens the database through the production path (`openDefaultTom`), hands
   it to the one `AppModel`, claims the shell's floor commands (the router's
@@ -127,7 +128,16 @@ one place TOM draws Liquid Glass of its own (sidebar, toolbar and sheets get
 theirs from the system): capsules in one shared `GlassEffectContainer`,
 problems tinted red and led by a warning symbol so the difference is never
 colour alone. Content — rows, cards, notices — stays solid, from one shared
-vocabulary in `TomKitUI/TomStyle.swift`.
+vocabulary in `TomKitUI/TomStyle.swift`: notice cards, status labels
+(symbol plus words, red for overdue and orange for due today, never colour
+alone), section headings, the sheet bodies, and the person monogram whose
+hue is the stored `color_seed`, so a person wears the same colour on the due
+queue and in the people list (the queue's wire entry carries no seed; the
+screen borrows it from the people read it already makes). Motion — banners
+sliding in, people entering and leaving the queue and the list — is gated
+on the Reduce Motion setting, and turns off with it. Light and dark were
+both checked by screenshot; Increase Contrast and Reduce Transparency were
+not, and rely on the system materials adapting.
 
 Each screen's navigation title is the window's title ("Due", "Feeds", a
 person's name), so nothing that needs to find the main window may look for
@@ -231,8 +241,8 @@ toolbar field, unlike a detail's own fields, takes a focus write after a
 programmatic navigation, so ⌘F reaches it from every screen) — and the same for ⌘R once the feeds screen is open, while ⌘⇧F there
 opens the Add Feed sheet, or puts the caret back on its label when the sheet
 is already up. The
-destination commands deep-link by selecting their sidebar row, the same move a
-row click makes, because the selection is the model's, not a route pushed on
+destination commands deep-link by selecting their destination, the same move a
+sidebar row click makes, because the selection is the model's, not a route pushed on
 top of it. SwiftUI items are static and resolve *at invoke* against the claim
 stack — so what gets asserted is "the right handler answers", not "the menu
 redrew".

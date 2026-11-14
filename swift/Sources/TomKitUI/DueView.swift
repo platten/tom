@@ -37,6 +37,11 @@ public struct DueView: View {
 
     @State private var entries: [DueEntry] = []
     @State private var nextEvents: [Int64: CalendarEvent] = [:]
+    /// Each queued person's `colorSeed`, for the avatar. The queue's wire
+    /// entry carries no seed, so the one people read this screen already
+    /// makes lends it — no wire change for a colour.
+    @State private var seeds: [Int64: Int64] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Held while this screen is the one showing — the queue's ⌘R, and the
     /// reason the shell's "not wired yet" floor never answers it instead.
     @State private var claim: TomClaim?
@@ -86,24 +91,49 @@ public struct DueView: View {
                     Text("Nobody is due. 🎉")
                         .foregroundStyle(.secondary)
                 }
-                ForEach(entries, id: \.personId) { entry in
-                    row(entry)
+                // The queue as one grouped card, rows divided by inset
+                // rules — the grouped-list look, kept as plain views because
+                // the first row's real keyboard focus at launch is what the
+                // flow tests press through (see the type's doc).
+                if !entries.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(entries.enumerated()), id: \.element.personId) { index, entry in
+                            if index > 0 {
+                                Divider()
+                                    .padding(.leading, 56)
+                            }
+                            row(entry)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .background(.background.secondary, in: tomCardShape)
+                    .overlay(tomCardShape.strokeBorder(.separator.opacity(0.5)))
                 }
-                #if DEBUG
-                // The person form's and the restore confirmation's sheets
-                // stack above this screen (the shell hosts both), so the
-                // report yields while either is open — SearchView's gate,
-                // and only one visible report at a time.
-                if !model.personFormPresented, model.restorePrompt == nil {
-                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                        .foregroundStyle(.clear)
-                        .accessibilityIdentifier(TomIdentifiers.focusReport)
-                }
-                #endif
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
+            // People entering and leaving the queue (a settled feed pass, a
+            // recorded 1:1, an archive) move rather than jump — unless the
+            // user asked for reduced motion.
+            .animation(reduceMotion ? nil : .smooth, value: entries.map(\.personId))
+            .animation(reduceMotion ? nil : .smooth, value: model.refresher.problems.isEmpty)
+            .animation(reduceMotion ? nil : .smooth, value: model.undoBackupPath)
         }
+        #if DEBUG
+        // The person form's and the restore confirmation's sheets stack
+        // above this screen (the shell hosts both), so the report yields
+        // while either is open — SearchView's gate, and only one visible
+        // report at a time. Over the page rather than in it, so it takes no
+        // line of the layout.
+        .overlay(alignment: .topLeading) {
+            if !model.personFormPresented, model.restorePrompt == nil {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         .navigationTitle("Due")
         .onAppear {
             // Claimed before the first read: ⌘R has to work the instant the
@@ -166,8 +196,7 @@ public struct DueView: View {
     @ViewBuilder
     private func row(_ entry: DueEntry) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            Image(systemName: "clock")
-                .foregroundStyle(.secondary)
+            PersonAvatar(name: entry.name, colorSeed: seeds[entry.personId] ?? entry.personId)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
                 Text(subtitle(entry))
@@ -177,8 +206,8 @@ public struct DueView: View {
             Spacer()
             trailing(entry)
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
         .contentShape(Rectangle())
         .onTapGesture {
             model.showPerson(id: entry.personId)
@@ -398,8 +427,13 @@ public struct DueView: View {
                     events[entry.personId] = event
                 }
             }
+            var seedMap: [Int64: Int64] = [:]
+            for person in try model.service.listPeople(includeArchived: false) {
+                seedMap[person.id] = person.colorSeed
+            }
             entries = due
             nextEvents = events
+            seeds = seedMap
             model.refreshUndoAvailability()
         } catch {
             // The one sentence the bridge wrote goes where the user reads

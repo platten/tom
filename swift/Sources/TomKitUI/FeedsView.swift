@@ -23,7 +23,7 @@ import TomKit
 /// *individually* — is its sibling outside the promoted group and carries
 /// its own id; event rows carry no id at all, so each one's summary survives
 /// as its own exact AX value. The screen's own `feeds` id rides the first
-/// section's header, a leaf.
+/// section's title row, a leaf.
 ///
 /// The add form's identity draft (label, kind, source) lives here and is
 /// lent to the sheet, so after a sync the next paste for the same feed
@@ -78,6 +78,15 @@ public struct FeedsView: View {
         // dump, the event's summary nowhere in it).
         List {
             Section {
+                // The section's title is its first row, not a List section
+                // header: a header bridges as an AX heading that vends
+                // neither value nor label on this SDK (the Batch 3 dump — an
+                // accessibilityLabel and the built-in Section title both
+                // left it nameless), so VoiceOver would have read nothing.
+                // As a row it reads its words, and the screen's id rides it.
+                SectionHeader("Feeds")
+                    .accessibilityIdentifier(TomIdentifiers.feeds)
+                    .listRowSeparator(.hidden)
                 if feeds.isEmpty {
                     Text("Nothing synced yet.")
                         .foregroundStyle(.secondary)
@@ -85,16 +94,10 @@ public struct FeedsView: View {
                 ForEach(feeds, id: \.listKey) { feed in
                     feedRow(feed)
                 }
-            } header: {
-                // A List section header bridges as an AX heading, and on
-                // this SDK the heading vends neither value nor label (an
-                // accessibilityLabel here, and the built-in Section title,
-                // both left it nameless in the AX dump) — so no test reads
-                // a header's words; the screen's id still rides it.
-                SectionHeader("Feeds")
-                    .accessibilityIdentifier(TomIdentifiers.feeds)
             }
             Section {
+                SectionHeader("Next 14 days")
+                    .listRowSeparator(.hidden)
                 if events.isEmpty {
                     Text("Nothing on the calendar soon.")
                         .foregroundStyle(.secondary)
@@ -102,8 +105,6 @@ public struct FeedsView: View {
                 ForEach(events, id: \.listKey) { event in
                     eventRow(event)
                 }
-            } header: {
-                SectionHeader("Next 14 days")
             }
         }
         .listStyle(.inset)

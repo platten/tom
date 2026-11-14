@@ -59,6 +59,9 @@ public struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
+        // The grouped form's footer otherwise sits on the window's bottom
+        // edge (the Batch 3 screenshot).
+        .padding(.bottom, 12)
         .onAppear {
             // A settings throw never takes the window with it: an unreadable
             // store answers "never", which is `startSchedule`'s own

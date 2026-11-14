@@ -64,6 +64,7 @@ public struct PeopleView: View {
     /// the sheet.
     @State private var archiveTarget: ArchiveTarget?
     @Bindable private var bindableModel: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: FocusStop?
     #if DEBUG
     /// Where the debug walk stands — logical, not real focus (the header
@@ -146,6 +147,8 @@ public struct PeopleView: View {
                 }
             }
             .listStyle(.inset)
+            .animation(reduceMotion ? nil : .smooth, value: active.map(\.id))
+            .animation(reduceMotion ? nil : .smooth, value: showArchived)
             Divider()
             HStack {
                 Button {
@@ -297,7 +300,7 @@ public struct PeopleView: View {
     private func personRow(_ person: Person) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                avatar(person)
+                PersonAvatar(name: person.name, colorSeed: person.colorSeed)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(person.name)
                     Text(subtitle(person))
@@ -444,18 +447,6 @@ public struct PeopleView: View {
             }
         }
         .padding(.vertical, 4)
-    }
-
-    /// The avatar: the seed wrapped into a hue the way
-    /// `((seed % 360) + 360) % 360` does (a negative seed stays in the wheel),
-    /// at the same saturation and lightness, carrying the capitalized initial.
-    private func avatar(_ person: Person) -> some View {
-        let hue = Double((person.colorSeed % 360 + 360) % 360) / 360
-        return Text(String(person.name.prefix(1)).uppercased())
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(width: 32, height: 32)
-            .background(Circle().fill(Color(hue: hue, saturation: 0.5, brightness: 0.55)))
     }
 
     /// The row subtitle: cadence and open items, with the email segment
