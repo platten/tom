@@ -52,8 +52,8 @@ hand-written JSON-over-C `ffi/` surface.
 The screens: a due queue (counted header, "13d overdue" severity lines,
 "Last met …", "weekly · N open items" — with a booked calendar event
 *beating* the overdue nag), the feed-problem card and the undo-the-restore
-card at its top; People (all, Archived collapsed at the bottom) over a
-detail path carrying the person screen (open items with
+card at its top; People as a list (all, Archived collapsed at the bottom)
+beside the selected person's screen (open items with
 complete/carry/pin/edit-text, recently-done with reopen, recent meetings
 that open an editor to update or delete them, the person's next matched
 calendar event), the record-a-1:1 screen (the meeting plus its new action
@@ -66,6 +66,21 @@ syncs pasted ICS text (re-syncs update events in place by UID). One person form
 carries the cadence anchor through, because `update_person` overwrites that
 column. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
+
+People reads as three columns — sidebar, the people list, the selected
+person — with nothing pushed and no back arrow: the list stays on screen and
+choosing someone else is the way out. `AppModel.selectedPersonId` is the one
+source of truth for who is shown; the list's selection binds it, and a due
+row or a search hit sets it through `showPerson`, so a deep link and a click
+are the same move. Record, Edit and Archive for the selected person are
+window toolbar items, where a macOS window keeps the commands for what it is
+showing, and each open item, meeting and done row repeats its buttons in a
+context menu. The two panes sit inside the shell's ordinary two-column split
+rather than as a third `NavigationSplitView` column, so the sidebar and every
+other screen are untouched by People's shape. The debug focus walk belongs
+to the detail while someone is selected and to the list otherwise; the UI
+suite's "Go to People" leaf clears the selection, which is how a test leaves
+a person now that there is no back arrow to press.
 
 URL feeds are fetched by `TomKit/FeedFetcher.swift` (an injectable HTTP
 client; the production one is URLSession): fetching must be async so it never

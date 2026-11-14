@@ -11,9 +11,8 @@ import XCTest
 // The save is fired through the walk rather than `tap`: the notes field holds
 // real focus when save is reached, and a typed Return out of a plain-style
 // field never routes to the default button on this OS (the Task 11 finding).
-// The exit to the people list relies on the walk's stale-stop rule — the
-// complete stop for item 1 vanishes once the item is done, and the walk wraps
-// to its first stop, the back arrow. The queue beat ends on a debug menu
+// The exit to the people list is the debug leaf "Go to People", which clears
+// the selection so the list's walk answers. The queue beat ends on a debug menu
 // leaf, "Go to Due List", because rail clicks stay inert under automation
 // (the ledger's ruling); it writes the same `selection` the rail would.
 //
@@ -113,12 +112,11 @@ final class RecordingFlowTests: XCTestCase {
         XCTAssertTrue(TomAppSession.textElement(app, "Review deck").exists)
         XCTAssertTrue(TomAppSession.textElement(app, "Book offsite").exists)
 
-        // Back to the people list: the walked stop this walk stands on has
-        // vanished with the completed item, so the walk wraps to its first
-        // stop — the back arrow — and the list reads the old app's line: one open
-        // item left standing.
-        try TomAppSession.focus(app, identifier: "person-back", maxHops: 24)
-        try TomAppSession.activate(app)
+        // The people list beside the detail reads the old app's line: one
+        // open item left standing. (The list is on screen the whole time
+        // now; the leaf clears the selection so the list's walk is the
+        // one answering, as the old back arrow left it.)
+        try TomAppSession.menu(app, "TOM Test", "Go to People")
         XCTAssertTrue(
             TomAppSession.textElement(app, "weekly · 1 open items").waitForExistence(timeout: 10),
             "the people list never counted the one item left open"

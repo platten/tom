@@ -55,19 +55,17 @@ final class PersonFlowTests: XCTestCase {
         return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
 
-    /// Crosses from the queue to the people list the way a user does now:
-    /// fire the focused due row — which lands on the person *detail*, the old app's
-    /// pushed-route semantics (Ruling A), and the detail shares the "people"
-    /// identifier so this wait answers in either mode — then fire the
-    /// detail's back button to arrive at the list, exactly where a user who
-    /// pressed back would be. Alice weekly 20 days anchored is due in every
-    /// seed here, and a fresh scratch database numbers her `due-1`.
+    /// Crosses from the queue to the people list: fire the focused due row
+    /// — which lands on People with that person selected, the list beside
+    /// her detail — then clear the selection through the debug leaf, so the
+    /// list's own walk answers (the detail owns the walk while someone is
+    /// selected). Alice weekly 20 days anchored is due in every seed here,
+    /// and a fresh scratch database numbers her `due-1`.
     private func goToPeople(_ app: XCUIApplication) throws {
         try TomAppSession.wait(app, identifier: "due-1")
         try TomAppSession.pressFocused(app, identifier: "due-1")
         try TomAppSession.wait(app, identifier: "people")
-        try TomAppSession.focus(app, identifier: "person-back")
-        try TomAppSession.activate(app)
+        try TomAppSession.menu(app, "TOM Test", "Go to People")
     }
 
     /// The archived disclosure: a collapsed line that says someone is out of
@@ -215,7 +213,7 @@ final class PersonFlowTests: XCTestCase {
         )
         defer { app.terminate() }
 
-        // The drill-in lands on the detail (Ruling A), and its cadence line
+        // The drill-in lands on the detail beside the list, and its cadence line
         // carries the anchor and the team — the before-save half of the
         // anchor-carried proof.
         try TomAppSession.wait(app, identifier: "due-1")
@@ -257,9 +255,9 @@ final class PersonFlowTests: XCTestCase {
 
         // Saved in place: the walk answers the detail again (the sheet
         // released it — while the form owned the walk this report was the
-        // form's and no hop would name `person-back`), the header carries
+        // form's and no hop would name `edit-person`), the header carries
         // the new name, and the anchor line survives the save intact.
-        try TomAppSession.focus(app, identifier: "person-back")
+        try TomAppSession.focus(app, identifier: "edit-person")
         XCTAssertTrue(
             TomAppSession.textElement(app, "Alice Two").waitForExistence(timeout: 10),
             "the saved name never reached the detail"

@@ -32,12 +32,11 @@ public final class AppModel: @unchecked Sendable {
     /// beat and for any future window that shows no section at all.
     public var selection: TomSection?
 
-    /// Which person the People section should be showing, nil meaning "the
-    /// list itself". Set by `showPerson` — the move a due-queue row makes —
-    /// and read by the People screen the way a tapped person used to ride a
-    /// pushed route out of the home screen: the native shell has no route to
-    /// push, so the *person* rides along in the model while the *section*
-    /// rides in `selection`.
+    /// Which person the People section has selected, nil meaning nobody —
+    /// the detail pane's empty state. The one source of truth for that
+    /// selection: the people list binds it directly, `showPerson` sets it
+    /// from elsewhere (a due row, a search hit), and the *section* rides in
+    /// `selection` beside it.
     public var selectedPersonId: Int64?
 
     /// Whether the person form sheet is showing. The shell hosts one sheet
@@ -395,15 +394,15 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
-    // The person detail's mutations — the drill-out back to the
-    // list, the item row's four buttons, the rename and meeting-edit guards,
+    // The person detail's mutations — clearing the selection, the item
+    // row's four buttons, the rename and meeting-edit guards,
     // and the meeting delete. All of them are thin over the service with the
     // revision bump every split view watches; the words they say (usually
     // none) keep the same rule: silence where the moved row is the report.
 
-    /// The detail's back: stay in People, drop the person — `showPerson`'s
-    /// mirror on the half a popped old route used to undo by being
-    /// popped.
+    /// Stay in People, select nobody — `showPerson`'s mirror: what a
+    /// confirmed archive from the detail does, since the archived person
+    /// leaves the list the selection pointed into.
     public func showPersonList() {
         selection = .people
         selectedPersonId = nil

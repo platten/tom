@@ -1,27 +1,27 @@
 import SwiftUI
 import TomKit
 
-/// The person detail: a toolbar (back, record, edit, archive), the archived
-/// card with its Restore, the info card (cadence line, email, next booking,
+/// The person detail: the window toolbar's three actions (record, edit,
+/// archive), the archived card with its Restore, the info card (cadence line, email, next booking,
 /// notes), then three sections — open items with their four buttons each,
 /// recent meetings whose rows open the editor, and the done list's last
 /// twenty with a reopen each. Every sentence is verbatim tested prose,
 /// including the emoji and the × in `carried ×n`.
 ///
-/// The route has always been this: firing a due row or a people
-/// row lands *here*, and the detail's back returns to the list — both entry
-/// points have always reached this screen, and the split detail reproduces
-/// that by branching on `model.selectedPersonId` inside `PeopleView`. The
-/// name text carries the `people` identifier so a wait for "the people
-/// section" answers in either mode; it sits on the leaf because an
-/// ancestor's identifier swallows an inner one.
+/// Firing a due row, a people row or a search hit lands *here*, beside the
+/// people list (`PeopleView`'s two panes), keyed by
+/// `model.selectedPersonId`. There is no back arrow any more: the list stays
+/// on screen, and choosing someone else is the way out. The actions sit in
+/// the window toolbar, where a macOS window keeps the commands for what its
+/// content shows, and the person's name is the navigation title as well as
+/// the page heading.
 ///
 /// Record-meeting opens the record sheet through this screen's own
 /// hosting — the editor's `sheet(item:)` grammar — which is where Ruling M
 /// always meant it to live; the placeholder that stood in for it is gone.
 /// The detail's archive asks through the list's shared confirm sheet, and
-/// confirming *backs out to the list* afterwards, because archiving has
-/// always backed out rather than staying to show the archived card.
+/// confirming clears the selection afterwards, because archiving has always
+/// backed out rather than staying to show the archived card.
 ///
 /// The debug walk follows PeopleView's protocol exactly: a logical `@State`
 /// pointer (no focus write from a detail after programmatic navigation lands
@@ -52,11 +52,12 @@ public struct PersonDetailView: View {
     #endif
 
     /// The walk's stops, in the order the body declares them: toolbar left to
-    /// right (back, record, edit, then archive *or* the card's Restore), then
-    /// each open item's four buttons, each meeting row, each done row's
-    /// reopen.
+    /// right (record, edit, then archive *or* the card's Restore), then each
+    /// open item's four buttons, each meeting row, each done row's reopen.
+    /// A toolbar button holds no keyboard focus the walk could write, and
+    /// needs none: activation calls the stop's action directly.
     private enum FocusStop: Hashable {
-        case back, record, edit, archive, unarchive
+        case record, edit, archive, unarchive
         case complete(Int64), carry(Int64), pin(Int64), itemEdit(Int64)
         case meeting(Int64), reopen(Int64)
     }
@@ -72,22 +73,6 @@ public struct PersonDetailView: View {
                 if let person {
                     Text(person.name)
                         .pageTitle()
-                        .accessibilityIdentifier(TomIdentifiers.people)
-                    toolbar(person)
-                    #if DEBUG
-                    // The walk's report, hidden while any sheet this screen
-                    // presented is open — the sheet owns the walk meanwhile
-                    // and carries its own report (one visible report only),
-                    // including the person form, which the shell hosts above
-                    // this view rather than here.
-                    if archiveTarget == nil && itemEditTarget == nil
-                        && meetingEditTarget == nil && recordTarget == nil
-                        && !model.personFormPresented {
-                        Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                            .foregroundStyle(.clear)
-                            .accessibilityIdentifier(TomIdentifiers.focusReport)
-                    }
-                    #endif
                     if person.isArchived {
                         archivedCard
                     }
@@ -118,7 +103,29 @@ public struct PersonDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+        #if DEBUG
+        // The walk's report, over the page rather than in it so it takes no
+        // line of its own; hidden while any sheet this screen presented is
+        // open — the sheet owns the walk meanwhile and carries its own
+        // report (one visible report only), including the person form,
+        // which the shell hosts above this view rather than here.
+        .overlay(alignment: .topLeading) {
+            if person != nil && archiveTarget == nil && itemEditTarget == nil
+                && meetingEditTarget == nil && recordTarget == nil
+                && !model.personFormPresented {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+                    .allowsHitTesting(false)
+            }
+        }
+        #endif
         .navigationTitle(person?.name ?? "People")
+        .toolbar {
+            if let person {
+                toolbarActions(person)
+            }
+        }
         .onAppear {
             reload()
         }
@@ -162,10 +169,10 @@ public struct PersonDetailView: View {
     #if DEBUG
     /// The stops the walk visits, each only while the body drew it: archive
     /// while unarchived, Restore while archived, per-item and per-row stops
-    /// while those rows exist. Back, record and edit always lead the list,
+    /// while those rows exist. Record and edit always lead the list,
     /// so it is never empty and the walk always has somewhere to stand.
     private var focusStops: [FocusStop] {
-        var stops: [FocusStop] = [.back, .record, .edit]
+        var stops: [FocusStop] = [.record, .edit]
         if person?.isArchived == false {
             stops.append(.archive)
         }
@@ -191,7 +198,6 @@ public struct PersonDetailView: View {
     /// which is the string `TomAppSession.focus` walks toward.
     private func stopIdentifier(_ stop: FocusStop) -> String {
         switch stop {
-        case .back: TomIdentifiers.personBack
         case .record: TomIdentifiers.recordMeeting
         case .edit: TomIdentifiers.editPerson
         case .archive: TomIdentifiers.archivePerson
@@ -210,7 +216,6 @@ public struct PersonDetailView: View {
     /// what it does.
     private func activate(_ stop: FocusStop) {
         switch stop {
-        case .back: back()
         case .record: presentRecord()
         case .edit: editPerson()
         case .archive: askArchive()
@@ -225,66 +230,34 @@ public struct PersonDetailView: View {
     }
     #endif
 
-    /// The trailing button row plus the leading back arrow, drawn as a
-    /// toolbar row at the head of the scroll: back first (walk's first stop),
-    /// record, edit, and archive only while the person is active.
-    @ViewBuilder
-    private func toolbar(_ person: Person) -> some View {
-        HStack(spacing: 8) {
-            Button {
-                back()
-            } label: {
-                Image(systemName: "chevron.left")
-            }
-            .buttonStyle(.borderless)
-            .help("Back")
-            .accessibilityIdentifier(TomIdentifiers.personBack)
-            .focused($focused, equals: .back)
-            .onKeyPress(.return) {
-                back()
-                return .handled
-            }
-            Spacer()
+    /// The window toolbar's actions for this person: record, edit, and
+    /// archive only while the person is active (an archived person's way
+    /// back is the card's Restore).
+    @ToolbarContentBuilder
+    private func toolbarActions(_ person: Person) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
             Button {
                 presentRecord()
             } label: {
-                Image(systemName: "calendar.badge.plus")
+                Label("Record meeting", systemImage: "calendar.badge.plus")
             }
-            .buttonStyle(.borderless)
             .help("Record meeting")
             .accessibilityIdentifier(TomIdentifiers.recordMeeting)
-            .focused($focused, equals: .record)
-            .onKeyPress(.return) {
-                presentRecord()
-                return .handled
-            }
             Button {
                 editPerson()
             } label: {
-                Image(systemName: "square.and.pencil")
+                Label("Edit person", systemImage: "square.and.pencil")
             }
-            .buttonStyle(.borderless)
             .help("Edit person")
             .accessibilityIdentifier(TomIdentifiers.editPerson)
-            .focused($focused, equals: .edit)
-            .onKeyPress(.return) {
-                editPerson()
-                return .handled
-            }
             if !person.isArchived {
                 Button {
                     askArchive()
                 } label: {
-                    Image(systemName: "archivebox")
+                    Label("Archive", systemImage: "archivebox")
                 }
-                .buttonStyle(.borderless)
                 .help("Archive")
                 .accessibilityIdentifier(TomIdentifiers.archivePerson)
-                .focused($focused, equals: .archive)
-                .onKeyPress(.return) {
-                    askArchive()
-                    return .handled
-                }
             }
         }
     }
@@ -425,6 +398,15 @@ public struct PersonDetailView: View {
             }
         }
         .padding(.vertical, 4)
+        // The four buttons again, by their help words, for a secondary
+        // click anywhere on the row.
+        .contextMenu {
+            Button("Complete") { complete(item.id) }
+            Button("Carry over") { carry(item.id) }
+            Button(item.pinned ? "Unpin" : "Pin") { togglePin(item.id) }
+            Divider()
+            Button("Edit text") { editItem(item.id) }
+        }
     }
 
     /// The open-card subtitle: new-vs-carried first, then `pinned` only
@@ -485,6 +467,9 @@ public struct PersonDetailView: View {
             .help("Edit meeting")
         }
         .padding(.vertical, 4)
+        .contextMenu {
+            Button("Edit meeting") { openMeeting(meeting.id) }
+        }
     }
 
     private func meetingSubtitle(_ meeting: Meeting) -> String {
@@ -527,6 +512,9 @@ public struct PersonDetailView: View {
             }
         }
         .padding(.vertical, 4)
+        .contextMenu {
+            Button("Reopen") { reopen(item.id) }
+        }
     }
 
     private func doneSubtitle(_ item: ActionItem) -> String {
@@ -537,10 +525,6 @@ public struct PersonDetailView: View {
     }
 
     // MARK: - The actions the buttons, Return handlers, and walk all share
-
-    private func back() {
-        model.showPersonList()
-    }
 
     /// Ruling M fulfilled: the record sheet lives here now — the loaded
     /// person already supplies the name its title needs, so presenting means

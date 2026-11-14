@@ -34,9 +34,6 @@ internal enum TomIdentifiers {
     static let archivePerson = "archive-person"
     static let confirmArchive = "confirm-archive"
     static let editPerson = "edit-person"
-    // New — the person screen historically led with an unkeyed back arrow; the
-    // detail needs one the walk can park on and tests can fire on the way out.
-    static let personBack = "person-back"
     static let personEmail = "person-email"
     static let personName = "person-name"
     static let personNotes = "person-notes"

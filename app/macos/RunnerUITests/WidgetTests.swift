@@ -54,18 +54,12 @@ final class WidgetTests: XCTestCase {
                 .waitForExistence(timeout: 10),
             "the subtitle never named when the meeting was"
         )
-        // The people beat: firing the row moves the detail to People, and
-        // since Task 11's drill-in it moves one half deeper — onto *Alice's*
-        // detail, where the `people` id rides her name line — so the test
-        // backs out through the detail's back arrow first, exactly as
-        // DueListTests learned to (the walk parks there free of charge).
-        // Only then does the list show, with Alice's line in it — the old app's
-        // verbatim: cadence label, zero open items, no email segment
-        // because the seed gave her none.
+        // The people beat: firing the row moves the detail to People with
+        // Alice selected, and the list beside her detail shows her line —
+        // the old app's verbatim: cadence label, zero open items, no email
+        // segment because the seed gave her none.
         try TomAppSession.pressFocused(app, identifier: "due-1")
         try TomAppSession.wait(app, identifier: "people")
-        try TomAppSession.focus(app, identifier: "person-back")
-        try TomAppSession.activate(app)
         XCTAssertTrue(
             TomAppSession.textElement(app, "weekly · 0 open items").waitForExistence(timeout: 10),
             "the people list never read Alice's cadence line"

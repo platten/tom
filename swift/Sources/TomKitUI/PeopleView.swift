@@ -7,10 +7,19 @@ import TomKit
 /// is one), and an archived section that only exists while someone is in it,
 /// collapsed to its promise and opened by the toggle to rows with Restore
 /// buttons. The sentences are long-standing tested prose; the avatar is the
-/// old HSL circle read as SwiftUI's HSB at the same numbers. This view is
-/// also the people pane's *container*: with a person selected the pane shows
-/// `PersonDetailView` instead of the list (Ruling A's route), and the list
-/// is what that screen's back button returns to.
+/// old HSL circle read as SwiftUI's HSB at the same numbers.
+///
+/// The People screen is two panes beside the sidebar — the list, and the
+/// selected person's detail (`PersonDetailView`) or an empty state when
+/// nobody is selected — so the window reads as three columns. It used to be
+/// Ruling A's pushed route: a selected person took the whole pane and a back
+/// arrow returned to the list; now the list stays and selection *is* the
+/// navigation. `AppModel.selectedPersonId` is the one source of truth: the
+/// list's selection binds it, a due row or a search hit sets it through
+/// `showPerson`, and archiving from the detail clears it through
+/// `showPersonList`. The panes live inside the shell's two-column split
+/// rather than as a third `NavigationSplitView` column, so the sidebar, its
+/// identifiers and every other screen are untouched by People's shape.
 ///
 /// Two departures from the shape this screen replaces. Its active rows
 /// historically carried no key and no archive trigger — archiving lived on
@@ -54,6 +63,7 @@ public struct PeopleView: View {
     /// Whose archive the sheet is asking about; setting it is what presents
     /// the sheet.
     @State private var archiveTarget: ArchiveTarget?
+    @Bindable private var bindableModel: AppModel
     @FocusState private var focused: FocusStop?
     #if DEBUG
     /// Where the debug walk stands — logical, not real focus (the header
@@ -76,93 +86,132 @@ public struct PeopleView: View {
 
     public init(model: AppModel) {
         self.model = model
+        self._bindableModel = Bindable(model)
     }
 
     public var body: some View {
-        // Ruling A's route: both the queue and this list have always pushed
-        // the person screen, so a selected person takes the whole pane — the
-        // list is what the detail's back button returns to. Both halves vend the
-        // `people` identifier, so "we are in the people section" answers in
-        // either mode.
-        if let personId = model.selectedPersonId {
-            PersonDetailView(model: model, personId: personId)
-        } else {
+        HStack(spacing: 0) {
             peopleList
+                .frame(width: 280)
+            Divider()
+            Group {
+                if let personId = model.selectedPersonId {
+                    PersonDetailView(model: model, personId: personId)
+                } else {
+                    ContentUnavailableView(
+                        "No one selected",
+                        systemImage: "person.crop.circle",
+                        description: Text("Choose someone from the list.")
+                    )
+                    .navigationTitle("People")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
+    /// The list pane: a header naming the screen (the `people` identifier
+    /// rides this leaf, so "we are in the people section" answers whoever is
+    /// selected), the rows in a selectable List, and the add button in a
+    /// bottom bar — where the empty line ("…add your first report below.")
+    /// has always pointed.
     @ViewBuilder
     private var peopleList: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(spacing: 0) {
+            HStack {
                 Text("People")
-                    .pageTitle()
+                    .font(.headline)
                     .accessibilityIdentifier(TomIdentifiers.people)
-                #if DEBUG
-                // The debug walk's report line (`TomIdentifiers.focusReport`):
-                // invisible through a clear foreground — the walk run that
-                // proved `.opacity(0)` deletes the element from the AX
-                // hierarchy outright (the report query found no match at
-                // all), while a clear color empties only the drawing and
-                // leaves AX vending the value — `FOCUS <stop identifier>`
-                // names where the walk stands, `FOCUS none` before it
-                // starts. The stop's identifier is exactly the element's
-                // own, which is what `TomAppSession.focus` walks toward.
-                // Held back while any sheet above this list is open — one
-                // this list presented, or the person form the shell hosts
-                // over the whole pane: the sheet owns the walk meanwhile and
-                // carries its own report, and two visible `focus-report`
-                // values would leave a test reading whichever one AX happens
-                // to answer first.
-                if archiveTarget == nil && !model.personFormPresented {
-                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                        .foregroundStyle(.clear)
-                        .accessibilityIdentifier(TomIdentifiers.focusReport)
-                }
-                #endif
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            #if DEBUG
+            .overlay(alignment: .topLeading) {
+                walkHost
+            }
+            #endif
+            List(selection: $bindableModel.selectedPersonId) {
                 if active.isEmpty {
                     Text("No people yet — add your first report below.")
                         .foregroundStyle(.secondary)
+                        .selectionDisabled()
                 }
-                ForEach(active, id: \.id) { personRow($0) }
+                ForEach(active, id: \.id) { person in
+                    personRow(person)
+                        .tag(person.id)
+                }
                 if !archived.isEmpty {
                     archivedSection
                 }
+            }
+            .listStyle(.inset)
+            Divider()
+            HStack {
                 Button {
                     model.presentPersonForm()
                 } label: {
                     Label("Add person", systemImage: "plus")
                 }
+                .buttonStyle(.borderless)
                 .accessibilityIdentifier(TomIdentifiers.addPerson)
                 .focused($focused, equals: .add)
                 .onKeyPress(.return) {
                     model.presentPersonForm()
                     return .handled
                 }
+                Spacer()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
-        .navigationTitle("People")
         .onAppear {
             reload()
         }
         .onChange(of: model.dataRevision) { _, _ in
             reload()
         }
-        #if DEBUG
-        // The walk parks on the first visible stop — the logical twin of
-        // "the screen takes focus where a user would expect it" — and only
-        // the topmost claimer answers a hop, so a sheet open on top of this
-        // list owns the walk meanwhile.
-        .focusWalk(model: model, stops: { focusStops }, walked: $walkedStop) { stop in
-            activate(stop)
-        }
-        #endif
         .sheet(item: $archiveTarget) { target in
             ArchiveConfirmView(target: target, model: model)
         }
     }
+
+    #if DEBUG
+    /// The list's walk and its report, hosted on a view that exists only
+    /// while nobody is selected. With a person selected the detail beside
+    /// the list owns the walk, and two panes appearing in the same pass
+    /// (a due row's deep link) would otherwise race for the top claim; this
+    /// host makes the owner a function of the selection instead — it
+    /// appears (claiming, parked on the first stop) when the selection
+    /// clears and disappears (releasing) when a person is chosen, exactly
+    /// the lifetime the list had when the detail replaced it.
+    @ViewBuilder
+    private var walkHost: some View {
+        if model.selectedPersonId == nil {
+            ZStack {
+                // The debug walk's report line (`TomIdentifiers.focusReport`):
+                // invisible through a clear foreground — the walk run that
+                // proved `.opacity(0)` deletes the element from the AX
+                // hierarchy outright, while a clear color empties only the
+                // drawing and leaves AX vending the value — `FOCUS <stop
+                // identifier>` names where the walk stands. Held back while
+                // any sheet above this list is open — one this list
+                // presented, or the person form the shell hosts over the
+                // whole pane: the sheet owns the walk meanwhile and carries
+                // its own report.
+                if archiveTarget == nil && !model.personFormPresented {
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                        .foregroundStyle(.clear)
+                        .accessibilityIdentifier(TomIdentifiers.focusReport)
+                }
+            }
+            .allowsHitTesting(false)
+            .focusWalk(model: model, stops: { focusStops }, walked: $walkedStop) { stop in
+                activate(stop)
+            }
+        }
+    }
+    #endif
 
     #if DEBUG
     /// The stops the debug walk visits, in the order the body declares them
@@ -291,6 +340,9 @@ public struct PeopleView: View {
             }
         }
         .padding(.vertical, 4)
+        .contextMenu {
+            Button("Archive…") { archiveTarget = ArchiveTarget(person) }
+        }
     }
 
     /// The archived section — the only-when-someone-is-in-it shape: the
@@ -298,31 +350,38 @@ public struct PeopleView: View {
     /// either the collapsed promise or the rows it hides.
     @ViewBuilder
     private var archivedSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Archived (\(archived.count))")
-                    .font(.headline)
-                Button {
-                    showArchived.toggle()
-                } label: {
-                    Image(systemName: showArchived ? "chevron.up" : "chevron.down")
-                }
-                .buttonStyle(.borderless)
-                .help(showArchived ? "Hide archived" : "Show archived")
-                .accessibilityIdentifier(TomIdentifiers.toggleArchived)
-                .focused($focused, equals: .toggle)
-                .onKeyPress(.return) {
-                    showArchived.toggle()
-                    return .handled
-                }
+        // Separate List rows, not one stacked row: the heading, then the
+        // promise or the archived people themselves, each archived row
+        // selectable on its own.
+        HStack(spacing: 8) {
+            Text("Archived (\(archived.count))")
+                .font(.headline)
+            Button {
+                showArchived.toggle()
+            } label: {
+                Image(systemName: showArchived ? "chevron.up" : "chevron.down")
             }
-            if showArchived {
-                ForEach(archived, id: \.id) { archivedRow($0) }
-            } else {
-                Text("Out of the queue, but every meeting and item stays searchable. Open the list to restore someone.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+            .buttonStyle(.borderless)
+            .help(showArchived ? "Hide archived" : "Show archived")
+            .accessibilityIdentifier(TomIdentifiers.toggleArchived)
+            .focused($focused, equals: .toggle)
+            .onKeyPress(.return) {
+                showArchived.toggle()
+                return .handled
             }
+        }
+        .padding(.top, 8)
+        .selectionDisabled()
+        if showArchived {
+            ForEach(archived, id: \.id) { person in
+                archivedRow(person)
+                    .tag(person.id)
+            }
+        } else {
+            Text("Out of the queue, but every meeting and item stays searchable. Open the list to restore someone.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .selectionDisabled()
         }
     }
 

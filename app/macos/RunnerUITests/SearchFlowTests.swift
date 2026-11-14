@@ -106,15 +106,14 @@ final class SearchFlowTests: XCTestCase {
             "the person detail never listed the meeting's open item"
         )
 
-        // Back out to the people list, then re-open search through the REAL
-        // menu leaf — and the old result list is still on screen. The old app got
-        // this from a screen that stayed mounted under the pushed route; the
-        // native port gets it from the query and results living on the model.
-        try TomAppSession.focus(app, identifier: "person-back", maxHops: 24)
-        try TomAppSession.activate(app)
+        // The hit landed on People — the list beside the person — then
+        // re-open search through the REAL menu leaf, and the old result list
+        // is still on screen. The old app got this from a screen that stayed
+        // mounted under the pushed route; the native port gets it from the
+        // query and results living on the model.
         XCTAssertTrue(
             TomAppSession.element(app, identifier: "people").waitForExistence(timeout: 10),
-            "the back arrow never reached the people list"
+            "the hit never landed on the people screen"
         )
         try TomAppSession.menu(app, "View", "Search…")
         XCTAssertTrue(

@@ -101,18 +101,13 @@ final class DueListTests: XCTestCase {
             "the queue never said how overdue Alice is"
         )
         // Bob stays out of the queue. The old app also found him in the home screen's
-        // people list — the split view separates those halves, and since
-        // Task 11 the row's landing is one half deeper: firing Alice's queue
-        // row lands on *her* detail (the `people` id rides her name line), so
-        // the test first presses the detail's back arrow — the walk parks
-        // there free of charge — which runs `showPersonList` and puts the
-        // list, with Bob in it, on screen. Everyone who is not due still
-        // belongs to the list.
+        // people list — the split view separates those halves: firing
+        // Alice's queue row lands on People with *her* selected, and the
+        // list beside her detail has Bob in it. Everyone who is not due
+        // still belongs to the list.
         XCTAssertFalse(TomAppSession.textElement(app, "Bob").exists)
         try TomAppSession.pressFocused(app, identifier: "due-1")
         try TomAppSession.wait(app, identifier: "people")
-        try TomAppSession.focus(app, identifier: "person-back")
-        try TomAppSession.activate(app)
         XCTAssertEqual(TomAppSession.text(app, identifier: "people"), "People")
         XCTAssertTrue(
             TomAppSession.textElement(app, "Bob").waitForExistence(timeout: 10),

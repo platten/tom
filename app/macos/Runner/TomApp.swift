@@ -159,7 +159,10 @@ struct TomApp: App {
                     Button("Focus Next") { model?.advanceTestFocus() }
                     Button("Activate Focused") { model?.advanceTestActivation() }
                     Button("Go to Due List") { model?.selection = .due }
-                    Button("Go to People") { model?.selection = .people }
+                    // People with nobody selected — the list's own walk —
+                    // which is also how a test leaves a person's detail now
+                    // that the detail has no back arrow.
+                    Button("Go to People") { model?.showPersonList() }
                     // The key-window re-grant the harness asks for when the
                     // session denies TOM its key window while still handing it
                     // the menu bar (forensics from a full-suite failure: deep

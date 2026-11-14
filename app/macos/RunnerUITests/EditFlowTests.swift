@@ -9,11 +9,10 @@ import XCTest
 // below reads the app exactly as the old app's did, through `TomAppSession`'s
 // typed-key channels.
 //
-// The drill-in is the old app's own route: firing the focused due row now lands on
-// the person *detail* (Ruling A — the old app pushed PersonScreen from the same
-// row), and `edit-person` exists only there. The walk to any row control is
-// by predicate with a generous hop budget — `edit-item-2` sits eight stops
-// deep behind back/record/edit/archive — and the ported beats themselves are
+// The drill-in: firing the focused due row lands on People with that person
+// selected, and `edit-person` exists only on the selected person's toolbar.
+// The walk to any row control is by predicate with a generous hop budget —
+// `edit-item-2` sits deep behind record/edit/archive — and the ported beats themselves are
 // the replace-on-type convention's verifier (Ruling D): every rename asserts
 // the exact new value and exact-gone old value, so a caret that typed a
 // suffix instead of replacing shows up here as a failing assertion.
