@@ -17,12 +17,13 @@ import TomKit
 /// person (the attendee matched nobody, or the person was archived away) is a
 /// secondary-grey chip with the summary's first letter, never a missing one.
 /// Clicking a chip opens its details popover — summary, person, local time
-/// range, and an Edit… door whose sheet Task 8 hangs on it; an unassigned
-/// event's popover carries the fix itself, an Assign-person popup that edits
-/// through to the core the moment someone is chosen. Clicking a whole cell
-/// schedules on that day — Task 8 presents the create sheet from that
-/// callback; this machine's UI tests reach both through the walk, not the
-/// mouse.
+/// range, and an Edit… door onto the edit sheet; an unassigned event's
+/// popover carries the fix itself, an Assign-person popup that edits through
+/// to the core the moment someone is chosen. Clicking a whole cell opens the
+/// create sheet prefilled for that day; both sheets reload the grid on a save
+/// and make no service call at all on a cancel. Popovers and sheets refuse to
+/// coexist, so the Edit… door closes its popover as it presents. This
+/// machine's UI tests reach both doors through the walk, not the mouse.
 ///
 /// Identifier placement follows the container-promotion ruling: the id rides
 /// each cell's container, so a cell reads as one AX element whose value
@@ -33,8 +34,9 @@ import TomKit
 /// `TomCommand` leads here the way ⌘⇧F leads to Feeds — which is People's
 /// precedent, not an oversight.
 ///
-/// The debug walk visits prev, then next, then each visible chip's details
-/// stop; a test launch may pin *which*
+/// The debug walk visits prev, then next, then the create door (the walk's
+/// stand-in for a cell click, activated on today), then each visible chip's
+/// details stop and that event's edit-sheet entry; a test launch may pin *which*
 /// month the screen opens on (`TestHooks.calendarMonth` — the wall-clock
 /// month is no use as a fixture, it moves), read here in init so the pinned
 /// month is the screen's first frame, not a correction after it.
@@ -59,19 +61,43 @@ public struct CalendarView: View {
     /// event has a person the moment a name is picked, Review Focus 4), so
     /// this state lives only between the pick and its `onChange`.
     @State private var assignPick: Int64?
+    /// The open sheet, if any — one at a time like the popover (the two never
+    /// coexist), and the screen's focus report yields to it while it stands:
+    /// the sheet carries its own report.
+    @State private var sheet: Sheet?
     #if DEBUG
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
-    /// The walk's stops: the header's prev, then next, then one details stop
-    /// per *visible* chip (a hidden-by-overflow event has nothing to open).
-    /// The header pair is fixed, so the list is never empty (the modifier's
-    /// park needs a first stop).
+    /// The walk's stops: the header's prev, then next, then the create door,
+    /// then per *visible* chip its details stop followed by that event's
+    /// edit-sheet entry (a hidden-by-overflow event has nothing to open, and
+    /// an event without a drawn chip has no Edit… door either). The header
+    /// pair plus the create door is fixed, so the list is never empty (the
+    /// modifier's park needs a first stop).
     private enum Stop: Hashable {
-        case prev, next
+        case prev, next, addToday
         case details(eventId: Int64)
+        case edit(eventId: Int64)
+    }
+
+    /// The screen's two sheets, presented one at a time (`item:` replaces the
+    /// selection, exactly as `detailsEvent` does for popovers): a day click
+    /// schedules, an Edit… door retimes or reassigns. The id only has to
+    /// distinguish presentations — the payload (the tapped day, the live
+    /// event row) rides the case itself.
+    private enum Sheet: Identifiable {
+        case add(day: Date)
+        case edit(event: CalendarEvent)
+
+        var id: String {
+            switch self {
+            case .add(let day): "add-\(day.timeIntervalSince1970)"
+            case .edit(let event): "edit-\(event.id)"
+            }
+        }
     }
 
     public init(model: AppModel) {
@@ -116,10 +142,10 @@ public struct CalendarView: View {
         .padding(12)
         #if DEBUG
         // The report rides over the grid rather than in it. It yields while
-        // the shell's person form stacks above this screen; the screen's own
-        // sheets yield it too once Task 8 gives it any.
+        // the shell's person form stacks above this screen, and while one of
+        // this screen's own sheets is up — the sheet carries its own report.
         .overlay(alignment: .topLeading) {
-            if !model.personFormPresented {
+            if !model.personFormPresented, sheet == nil {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -148,6 +174,18 @@ public struct CalendarView: View {
             }
             assignPick = nil
             reload()
+        }
+        // The presenter both sheets come through: the save callbacks are the
+        // grid's reload, and *only* a save reaches them — a cancel dismisses
+        // without calling the service, so nothing reloads because nothing
+        // changed. The people list rides along as the sheet opened to see it.
+        .sheet(item: $sheet) { presented in
+            switch presented {
+            case .add(let day):
+                AddEventSheet(model: model, day: day, people: people) { reload() }
+            case .edit(let event):
+                EditEventSheet(model: model, event: event, people: people) { reload() }
+            }
         }
         #if DEBUG
         .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
@@ -298,7 +336,7 @@ public struct CalendarView: View {
     /// The details popover: what the event is, who it is with (or the picker
     /// that fixes its missing person — Review Focus 4's answer lives inside
     /// the problem's own door), when it runs in local time, and the Edit…
-    /// door whose sheet Task 8 hangs on it.
+    /// door onto the edit sheet.
     @ViewBuilder
     private func detailsContent(_ event: CalendarEvent) -> some View {
         let assigned = person(for: event)
@@ -358,10 +396,13 @@ public struct CalendarView: View {
         assignPick = nil
     }
 
-    /// The popover's Edit… door. Task 8 presents the edit sheet from here;
-    /// until then it is a door that opens nothing, on purpose.
+    /// The popover's Edit… door: the popover closes as the edit sheet
+    /// presents — macOS gives the two no coexistence — and the sheet prefills
+    /// from the row itself, so nothing the popover showed is lost on the way.
     private func editRequested(_ event: CalendarEvent) {
-        // Holds no behavior yet on purpose — Task 8's sheet is its only body.
+        detailsEvent = nil
+        assignPick = nil
+        sheet = .edit(event: event)
     }
 
     /// The event's person among the *active* people: nil when unassigned, and
@@ -397,10 +438,14 @@ public struct CalendarView: View {
         return "\(formatter.string(from: event.startAt)) – \(formatter.string(from: end))"
     }
 
-    /// The whole-cell click: schedule on this day. Task 8 presents the
-    /// create sheet from here, prefilled with the tapped day.
+    /// The whole-cell click: schedule on this day, the create sheet prefilled
+    /// with the tapped cell (the walk's `add-today` stop calls exactly this
+    /// with today). A popover open on some other chip closes first — the
+    /// sheet presents alone, as everything on this screen does.
     private func dayTapped(_ day: Date) {
-        // Holds no behavior yet on purpose — Task 8's sheet is its only body.
+        detailsEvent = nil
+        assignPick = nil
+        sheet = .add(day: day)
     }
 
     /// The one read: the grid's half-open window, verbatim as `MonthGrid`
@@ -448,12 +493,16 @@ public struct CalendarView: View {
         return (year, month)
     }
 
-    /// The stops the walk visits: prev, then next — fixed, so never empty —
-    /// then each visible chip's details stop, in window order. The chips are
-    /// exactly the ones drawn (three to a cell at most): a walk stop must name
-    /// what a person can actually click.
+    /// The stops the walk visits: prev, next and the create door — fixed, so
+    /// never empty — then each visible chip's details stop followed by that
+    /// event's edit-sheet entry, in window order. The chips are exactly the
+    /// ones drawn (three to a cell at most): a walk stop must name what a
+    /// person can actually click. The Edit… door really lives behind an open
+    /// popover, but its stop opens the sheet directly — a stop names the
+    /// door, not the number of clicks to reach it.
     private var walkStops: [Stop] {
-        [.prev, .next] + visibleEvents.map { Stop.details(eventId: $0.id) }
+        [.prev, .next, .addToday]
+            + visibleEvents.flatMap { [.details(eventId: $0.id), .edit(eventId: $0.id)] }
     }
 
     /// The chips with room on screen: per local day, the first three in
@@ -475,21 +524,28 @@ public struct CalendarView: View {
         switch stop {
         case .prev: TomIdentifiers.calendarPrev
         case .next: TomIdentifiers.calendarNext
+        case .addToday: TomIdentifiers.addToday
         case .details(let eventId): TomIdentifiers.calendarEvent(eventId)
+        case .edit(let eventId): TomIdentifiers.eventEditEntry(eventId)
         }
     }
 
     /// The stop's real action, which is the control's own: the header buttons
-    /// shift one month, a chip's stop opens its details popover — the same
-    /// selection a click makes. No stale-state reading is possible here: the
-    /// shifts act on whatever month is up, and a details stop re-finds its
-    /// event in the current window rather than trusting an old snapshot.
+    /// shift one month, `add-today` runs the whole-cell click on today, a
+    /// chip's stop opens its details popover, and an edit entry presses that
+    /// event's Edit… button — the same calls a click makes. No stale-state
+    /// reading is possible here: the shifts act on whatever month is up, and
+    /// both event stops re-find their event in the current window rather than
+    /// trusting an old snapshot.
     private func activate(_ stop: Stop) {
         switch stop {
         case .prev: shift(months: -1)
         case .next: shift(months: 1)
+        case .addToday: dayTapped(grid.calendar.startOfDay(for: Date()))
         case .details(let eventId):
             if let event = events.first(where: { $0.id == eventId }) { showDetails(of: event) }
+        case .edit(let eventId):
+            if let event = events.first(where: { $0.id == eventId }) { editRequested(event) }
         }
     }
     #endif

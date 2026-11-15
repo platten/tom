@@ -233,4 +233,309 @@ final class CalendarFlowTests: XCTestCase {
             "the popover still offers an assign picker for an event that has a person"
         )
     }
+
+    // MARK: - Task 8: the create door, and the edit sheet behind it
+
+    // Task 8 grows this file with the sheets. The create door is a *day click*,
+    // and no synthesized mouse reaches window contents here — so the walk
+    // carries a stand-in stop, `add-today`, whose activation runs exactly the
+    // callback a cell click runs (schedule on today). Its sibling is the
+    // per-event `event-edit-<id>` entry: walk a chip's details stop, then
+    // this one, and its activation closes the popover and presents the edit
+    // sheet (popovers refuse to coexist with sheets). Both are walk-only ids —
+    // no visible control carries them, exactly like the sheets' long-standing
+    // "cancel" and "date" reports.
+    //
+    // The edit sheet's time pickers are deliberately *not* typed into, and the
+    // facts that decided it are on record because they cost five red runs:
+    // activating the `edit-event-start` stop writes @FocusState as its real
+    // action, but the leaves that *report* keyboard focus afterwards are five
+    // identical id-less elements (AX element type 75, empty value), and a digit
+    // typed through that predicate reaches the picker's subtree on some runs and
+    // not others. Inside the picker there is nothing to aim at instead: its
+    // subtree is three id-less leaves — raw types 79 (a stepper reporting the
+    // normalized value 0.5), 59 and 60 — none an AXTextField, so
+    // `descendants(matching: .textField)` matches zero elements and a click on
+    // the picker container is refused ("No matches found"); an NSStepper takes
+    // actions rather than children, so its arrows expose no buttons to press
+    // either. The ruling: on this machine a SwiftUI DatePicker's time
+    // components are an AX read-only mirror — a person's clicks drive Apple's
+    // own NSDatePicker just fine, but XCUITest has no editable leaf. So the
+    // edit sheet's time contract is witnessed by what identity can prove
+    // without ever parsing a clock string off the screen: an untouched save
+    // must preserve the stored time line exactly (a sheet that prefilled
+    // anything but the row would move the event), and an endless event's save
+    // must gain the end the picker shows it — start plus one hour, computed
+    // here from stored instants, never read from the fields.
+
+    /// The launch the create-door test needs: Ada alone on a fresh scratch
+    /// database, opened straight to Calendar on the *wall-clock* month — no
+    /// pin, because today must be on the grid for a create-on-today flow —
+    /// and no feed, so the hand-created event is the database's first event
+    /// rowid: `calendar-event-1`.
+    private func launchTodayCalendar() -> XCUIApplication {
+        let spec = try! seed(["people": [["name": "Ada", "cadence": "none"]]])
+        return TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "calendar"),
+            seed: spec,
+            section: "calendar"
+        )
+    }
+
+    /// Today's cell id, built the way `TomIdentifiers.calendarDay` builds it:
+    /// zero-padded components of the wall-clock day, so the id names the same
+    /// local cell the grid draws.
+    private func todayCellId() -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: Date())
+        return String(format: "calendar-day-%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    }
+
+    /// The short-locale clock words the product would print for an instant —
+    /// the same `.timeStyle = .short` read `timeRange(of:)` takes, so an
+    /// assertion on the popover's time line speaks the machine's own language.
+    private func shortTime(_ instant: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return formatter.string(from: instant)
+    }
+
+    // An empty database is the one launch that cannot schedule anything: an
+    // event always needs a person, and there is nobody. The sheet says so out
+    // loud where its Save would otherwise be a silently dead button, and the
+    // save stop's activation — the walk firing the control's real action —
+    // creates nothing while the sheet stands open to fix.
+    func testAddSheetOnAnEmptyDatabaseSaysWhyItCannotSaveAndSavingCreatesNothing() throws {
+        let spec = try! seed(["people": [String]()])
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "calendar"),
+            seed: spec,
+            section: "calendar"
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.focus(app, identifier: "add-today")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").waitForExistence(timeout: 10),
+            "activating the create door on an empty database opened no add-event sheet"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add a person first.").waitForExistence(timeout: 10),
+            "the sheet never said why its Save cannot run without a person"
+        )
+
+        // The save stop is still reachable (the walk names what the screen
+        // shows); its real action is a button that cannot run — no event is
+        // created and the sheet stays open.
+        try TomAppSession.focus(app, identifier: "add-event-save")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").exists,
+            "the shut save closed the sheet anyway"
+        )
+        XCTAssertFalse(
+            TomAppSession.element(app, identifier: "calendar-event-1").exists,
+            "the shut save created an event after all"
+        )
+    }
+
+    func testAddTodayDoorDrawsChipOnTodayWithoutRelaunchAndTheEditSaveMakesItsShownEndReal() throws {
+        let app = launchTodayCalendar()
+        defer { app.terminate() }
+
+        // The walk's create door: activating it is a cell click on today —
+        // the sheet opens, prefilled. The title is its witness (FormSheet
+        // draws it as a value-bearing Text; the Save button carries its words
+        // on `label`, so the same string names the title alone).
+        try TomAppSession.focus(app, identifier: "add-today")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").waitForExistence(timeout: 10),
+            "activating the create door opened no add-event sheet"
+        )
+
+        // The sheet's Save is a walk stop whose activation IS the button's
+        // real action. Nothing is typed: the person comes pre-filled (first
+        // active person — Ada is the only one) and so does the day.
+        try TomAppSession.focus(app, identifier: "add-event-save")
+        try TomAppSession.activate(app)
+
+        // Created, not announced-by-relaunch: the new chip stands on today's
+        // cell in the grid that never left screen. The event is this fresh
+        // database's first event rowid.
+        let chip = TomAppSession.element(app, identifier: "calendar-event-1")
+        XCTAssertTrue(
+            chip.waitForExistence(timeout: 10),
+            "the save drew no chip for the new event (calendar-event-1)"
+        )
+        let today = TomAppSession.element(app, identifier: todayCellId())
+        XCTAssertTrue(
+            today.frame.insetBy(dx: -2, dy: -2).contains(chip.frame),
+            "the new chip was drawn outside today's cell"
+        )
+        XCTAssertFalse(
+            TomAppSession.textElement(app, "Add event").exists,
+            "the save left the add-event sheet standing"
+        )
+
+        // And the chip's popover carries what the pre-fill created: the
+        // summary built from the pre-filled person, and the prefilled clock
+        // time — 09:00 local, alone because a hand-made event has no end.
+        try TomAppSession.focus(app, identifier: "calendar-event-1")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "1:1 with Ada").waitForExistence(timeout: 10),
+            "the created event's popover never read the person-derived summary"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElement(app, shortTime(
+                Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!
+            )).waitForExistence(timeout: 10),
+            "the created event's popover never read the prefilled 09:00 start"
+        )
+
+        // The edit sheet's other prefill rule, witnessed on exactly the event
+        // this test created. A hand-made 1:1 has no declared end, and the edit
+        // sheet shows its end one hour after the start — this wire can leave an
+        // end alone but never clear it, so saving an endless event gives it the
+        // end on screen, said rather than hidden. Nothing is touched on the
+        // form either; Save writes what the sheet shows, and the popover —
+        // reopened with no relaunch — must now read a pair of times where it
+        // read one. A start seeded to anything but the row's 09:00, or an end
+        // seeded to anything but start+1h, fails this line.
+        try TomAppSession.focus(app, identifier: "event-edit-1")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Edit event").waitForExistence(timeout: 10),
+            "activating the created event's edit door opened no edit sheet"
+        )
+        try TomAppSession.focus(app, identifier: "edit-event-save")
+        try TomAppSession.activate(app)
+        XCTAssertFalse(
+            TomAppSession.textElement(app, "Edit event").exists,
+            "the edit save left the sheet standing"
+        )
+
+        // The popover closed when the sheet presented (popovers refuse to
+        // coexist), so reopen it on this same chip — still no relaunch — and
+        // read what the save wrote.
+        try TomAppSession.focus(app, identifier: "calendar-event-1")
+        try TomAppSession.activate(app)
+        let shownStart = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!
+        let shownEnd = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: Date())!
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "\(shortTime(shownStart)) – \(shortTime(shownEnd))")
+                .waitForExistence(timeout: 10),
+            "the edit save never gave the endless event its shown one-hour end"
+        )
+    }
+
+    // The time picker cannot be typed into on this machine (the block comment
+    // above records why), so the edit sheet's time contract is proven by
+    // identity instead: a save with every field left exactly as it opened must
+    // change nothing. That is only true if the pickers prefilled from the row
+    // and `edit_event` wrote those same instants back as overrides — had any
+    // seed been the sheet's default rather than the event's stored value, this
+    // save would move the standup and the popover would say so. The witness is
+    // the cheapest reliable one: the reopened popover in the same run, read
+    // against a time line computed from the stored UTC instants.
+    func testEditSheetUntouchedSaveKeepsTheStoredTimeLineWithoutRelaunch() throws {
+        let app = launchChipCalendar()
+        defer { app.terminate() }
+
+        // The standup (rowid 1, Ada's) opens its popover, whose time
+        // line is the before-picture: the pair of short-locale clock words
+        // for 04:30Z and 05:00Z rendered in this machine's own time zone —
+        // exactly the string `timeRange(of:)` builds for an event with an end.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        let start = utc.date(from: DateComponents(year: 2026, month: 8, day: 13, hour: 4, minute: 30))!
+        let end = utc.date(from: DateComponents(year: 2026, month: 8, day: 13, hour: 5, minute: 0))!
+        let timeLine = "\(shortTime(start)) – \(shortTime(end))"
+
+        try TomAppSession.focus(app, identifier: "calendar-event-1")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, timeLine).waitForExistence(timeout: 10),
+            "the standup's popover never read its stored time line \"\(timeLine)\""
+        )
+
+        // The walk's edit door: past the details stop stands this event's
+        // `event-edit-1` entry; activating it closes the popover and presents
+        // the sheet (popovers refuse to coexist). Nothing is touched on the
+        // form — no field changed means nothing needs committing; Save reads
+        // @State seeded straight from the event's row.
+        try TomAppSession.focus(app, identifier: "event-edit-1")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Edit event").waitForExistence(timeout: 10),
+            "activating the edit door opened no edit sheet"
+        )
+        try TomAppSession.focus(app, identifier: "edit-event-save")
+        try TomAppSession.activate(app)
+        XCTAssertFalse(
+            TomAppSession.textElement(app, "Edit event").exists,
+            "the edit save left the sheet standing"
+        )
+
+        // Reopened in this same run (no relaunch, no month walk), the popover
+        // reads the SAME time line: prefill plus untouched save is an identity
+        // on the stored instants — the override write happened (the save ran
+        // and closed the sheet), and it carried the row's own times.
+        try TomAppSession.focus(app, identifier: "calendar-event-1")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, timeLine).waitForExistence(timeout: 10),
+            "after the untouched edit save the popover no longer reads \"\(timeLine)\""
+        )
+    }
+
+    func testEditSheetAssignsUnassignedEventAndTheNameSticksWithoutRelaunch() throws {
+        let app = launchChipCalendar()
+        defer { app.terminate() }
+
+        // Review Focus 4's second door: the class (rowid 2) matched nobody;
+        // its popover offers the assign picker, but this test goes through
+        // the Edit… door instead — walk details, then `event-edit-2`.
+        try TomAppSession.focus(app, identifier: "calendar-event-2")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.element(app, identifier: "event-assign").waitForExistence(timeout: 10),
+            "the unassigned event's popover offers no assign picker"
+        )
+        try TomAppSession.focus(app, identifier: "event-edit-2")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Edit event").waitForExistence(timeout: 10),
+            "activating the unassigned event's edit door opened no edit sheet"
+        )
+
+        // The sheet's person picker is empty for it (Choose…), and picking
+        // Ada through the popup's own accessibility press fills it — then
+        // Save writes the assignment along with the prefilled times.
+        let personPicker = TomAppSession.element(app, identifier: "edit-event-person")
+        XCTAssertTrue(
+            personPicker.waitForExistence(timeout: 10),
+            "the edit sheet offers no person picker (edit-event-person)"
+        )
+        personPicker.click()
+        try TomAppSession.pickPopup(app, title: "Ada")
+        try TomAppSession.focus(app, identifier: "edit-event-save")
+        try TomAppSession.activate(app)
+
+        // The chip's popover, reopened in the same run, names Ada and stops
+        // offering the assign picker — the event has a person now, written
+        // through the sheet, witnessed without relaunch.
+        try TomAppSession.focus(app, identifier: "calendar-event-2")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Ada").waitForExistence(timeout: 10),
+            "after the edit assigned Ada the popover never named her"
+        )
+        XCTAssertFalse(
+            TomAppSession.element(app, identifier: "event-assign").exists,
+            "the popover still offers an assign picker for an event the sheet assigned"
+        )
+    }
 }

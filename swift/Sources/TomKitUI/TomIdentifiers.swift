@@ -87,6 +87,27 @@ internal enum TomIdentifiers {
     static let eventEdit = "event-edit"
     static let eventAssign = "event-assign"
 
+    // New — the calendar sheets' controls (Task 8): the add sheet's person,
+    // date and time pickers beside its Save, and the edit sheet's own set.
+    static let eventPerson = "event-person"
+    static let eventDate = "event-date"
+    static let eventTime = "event-time"
+    static let addEventSave = "add-event-save"
+    static let editEventPerson = "edit-event-person"
+    static let editEventDate = "edit-event-date"
+    static let editEventStart = "edit-event-start"
+    static let editEventEnd = "edit-event-end"
+    static let editEventSave = "edit-event-save"
+    // New, walk-only — like the sheets' long-standing "cancel" report, no
+    // visible control carries these: `add-today` is the day-click door the
+    // debug walk stands in for (no synthesized mouse reaches window contents),
+    // and the per-event entry is that event's edit-sheet door. The edit entry
+    // deliberately does NOT reuse `event-edit` — that id belongs to the
+    // popover's own Edit… button, and a walk report reading the same string
+    // for two different stops would let `focus` stop at the wrong one.
+    static let addToday = "add-today"
+    static func eventEditEntry(_ eventId: Int64) -> String { "event-edit-\(eventId)" }
+
     // Search, and the backup commands. `search` is New — the search
     // screen historically carried only `query` (there was no screen-level key);
     // it names the live screen for the shell's swap test, which waits for

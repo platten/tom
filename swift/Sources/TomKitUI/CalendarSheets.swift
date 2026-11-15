@@ -1,0 +1,352 @@
+import SwiftUI
+import TomKit
+
+/// The calendar's two sheets: putting a 1:1 on the grid, and retimeing or
+/// reassigning one already on it. Both share the shell every editing sheet
+/// keeps — `FormSheet` body, Cancel and Save in the standard toolbar slots,
+/// Escape out, Return through the save — and one rule above all of them:
+/// **an event always has a person.** There is no way to run either save
+/// without one chosen; the button is disabled and the screen says so, which
+/// is the core's guarantee rendered as construction rather than as a refusal.
+///
+/// `AddEventSheet` opens from a day click (the walk's `add-today` stop is its
+/// tested stand-in) prefilled for that day at 09:00 local with the first
+/// active person already chosen — the fewest keystrokes from open to saved.
+/// The summary is built from that person ("1:1 with Ada"), because the sheet
+/// schedules *who*, and TOM's whole calendar is 1:1s. `EditEventSheet` opens
+/// from a chip's popover through its Edit… door, prefilled from the event's
+/// live row; its person picker is Review Focus 4's second door — an event
+/// that matched nobody gains its person here exactly as the popover's assign
+/// picker does, and re-assigning is one field change among the times.
+///
+/// Both saves follow the house order: call the service, re-read the
+/// presenter, close. A throw publishes the core's own sentence and keeps the
+/// sheet open to fix; a cancel makes no service call at all, so the grid
+/// reload simply never happens — nothing was created, nothing changed.
+///
+/// One prefill rule belongs in writing: an event with no declared end shows
+/// its end picker one hour after the start, because this wire can say "leave
+/// the end as it stands" but never "clear the end" — saving such an edit
+/// gives the event the end on screen. That is the sheet being honest about
+/// what it shows rather than hiding a future it cannot remove.
+@MainActor
+struct AddEventSheet: View {
+    private let model: AppModel
+    /// The people this sheet offers — the screen's active list, passed as a
+    /// value so the sheet never re-reads under itself.
+    private let people: [Person]
+    private let created: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    /// The chosen person — seeded with the first active one, so a sheet that
+    /// opens on a screen with people always opens saveable.
+    @State private var personPick: Int64?
+    @State private var date: Date
+    /// Held as a full instant whose day part is ignored; the composed start
+    /// reads its hour and minute from here. Seeded to 09:00 on the tapped day.
+    @State private var time: Date
+    @FocusState private var focused: Stop?
+    #if DEBUG
+    /// Where the walk stands; the sheet claims above CalendarView and
+    /// releases on dismiss, exactly as the feed sheet does.
+    @State private var walkedStop: Stop?
+    #endif
+
+    /// The walk's stops in body order: the three controls, then the sheet's
+    /// Cancel and Save.
+    private enum Stop: Hashable {
+        case person, date, time, cancel, save
+    }
+
+    init(model: AppModel, day: Date, people: [Person], created: @escaping () -> Void) {
+        self.model = model
+        self.people = people
+        self.created = created
+        self.date = day
+        self.time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
+        self._personPick = State(initialValue: people.first?.id)
+    }
+
+    var body: some View {
+        FormSheet(title: "Add event") {
+            Section {
+                if people.isEmpty {
+                    // Not a hidden condition: the reason Save is dead, said.
+                    Text("Add a person first.")
+                        .foregroundStyle(.secondary)
+                }
+                Picker("Person", selection: $personPick) {
+                    Text("Choose…").tag(Optional<Int64>.none)
+                    ForEach(people, id: \.id) { person in
+                        Text(person.name).tag(Optional(person.id))
+                    }
+                }
+                .accessibilityIdentifier(TomIdentifiers.eventPerson)
+                .focusable()
+                .focused($focused, equals: .person)
+                DatePicker("Date", selection: $date, displayedComponents: .date)
+                    .accessibilityIdentifier(TomIdentifiers.eventDate)
+                    .focusable()
+                    .focused($focused, equals: .date)
+                DatePicker("Start time", selection: $time, displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier(TomIdentifiers.eventTime)
+                    .focusable()
+                    .focused($focused, equals: .time)
+            }
+        } hidden: {
+            #if DEBUG
+            // CalendarView gates its own report while this sheet is up, so
+            // only one report is ever visible.
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                .foregroundStyle(.clear)
+                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            #endif
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .focused($focused, equals: .cancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Add event") {
+                    save()
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(TomIdentifiers.addEventSave)
+                .disabled(personPick == nil)
+                .focused($focused, equals: .save)
+            }
+        }
+        .onAppear {
+            focused = .person
+        }
+        #if DEBUG
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
+        }
+        #endif
+    }
+
+    /// Create on the local feed (the service picks the feed and uid), then
+    /// the house order: re-read the grid, close. No announcement — a new chip
+    /// on the day is the screen's own report of what happened. A throw keeps
+    /// the sheet open with the core's sentence published.
+    private func save() {
+        guard let personPick, let person = people.first(where: { $0.id == personPick }) else {
+            return  // the disabled button is the only other door; both shut.
+        }
+        do {
+            _ = try model.service.createEvent(
+                personId: personPick,
+                summary: "1:1 with \(person.name)",
+                startAt: Self.moment(day: date, time: time),
+                endAt: nil  // a hand-scheduled 1:1 with no declared end.
+            )
+            created()
+            dismiss()
+        } catch {
+            // A throw here is a problem, not an ordinary sentence.
+            model.publishProblem("\(error)")
+        }
+    }
+
+    /// The two pickers compose into one instant: the Date picker's local day
+    /// with the time picker's hour and minute. Components, never an offset —
+    /// a DST day gets exactly the wall-clock time it names. Shared with the
+    /// edit sheet: both hold the same two pickers and must compose them the
+    /// same way.
+    fileprivate static func moment(day: Date, time: Date) -> Date {
+        let calendar = Calendar.current
+        let dayParts = calendar.dateComponents([.year, .month, .day], from: day)
+        let timeParts = calendar.dateComponents([.hour, .minute], from: time)
+        return calendar.date(
+            from: DateComponents(
+                year: dayParts.year, month: dayParts.month, day: dayParts.day,
+                hour: timeParts.hour, minute: timeParts.minute
+            )
+        ) ?? day
+    }
+
+    #if DEBUG
+    /// The five stops, in body order; static and never empty.
+    private static let walkStops: [Stop] = [.person, .date, .time, .cancel, .save]
+
+    private func stopIdentifier(_ stop: Stop) -> String {
+        switch stop {
+        case .person: TomIdentifiers.eventPerson
+        case .date: TomIdentifiers.eventDate
+        case .time: TomIdentifiers.eventTime
+        case .cancel: "cancel"
+        case .save: TomIdentifiers.addEventSave
+        }
+    }
+
+    /// The stop's real action: controls take the caret, Cancel closes, and
+    /// Save creates exactly what the sheet holds.
+    private func activate(_ stop: Stop) {
+        switch stop {
+        case .person: focused = .person
+        case .date: focused = .date
+        case .time: focused = .time
+        case .cancel: dismiss()
+        case .save: save()
+        }
+    }
+    #endif
+}
+
+/// The edit sheet a chip's Edit… door opens: the event's person and local
+/// times, prefilled from its live row, saved as one `edit_event` call. Every
+/// provided field replaces; nothing on this form can clear a person (the
+/// picker has no empty choice once the event has one) and nothing can clear
+/// an end — see the file comment for what that costs a save. The grid reloads
+/// only through this save, never through Cancel.
+@MainActor
+struct EditEventSheet: View {
+    private let model: AppModel
+    private let event: CalendarEvent
+    private let people: [Person]
+    private let saved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    /// Seeded with the event's own person — nil exactly when the event has
+    /// none, which is when Save stays shut until a name is chosen (Review
+    /// Focus 4: even this door cannot save an ownerless event).
+    @State private var personPick: Int64?
+    @State private var date: Date
+    @State private var start: Date
+    @State private var end: Date
+    @FocusState private var focused: Stop?
+    #if DEBUG
+    @State private var walkedStop: Stop?
+    #endif
+
+    private enum Stop: Hashable {
+        case person, date, start, end, cancel, save
+    }
+
+    init(model: AppModel, event: CalendarEvent, people: [Person], saved: @escaping () -> Void) {
+        self.model = model
+        self.event = event
+        self.people = people
+        self.saved = saved
+        self.date = event.startAt
+        self.start = event.startAt
+        // No declared end reads here as one hour after the start: this wire
+        // has no way to say "clear the end", so an event edited at all ends
+        // up with the end this picker shows — said, not hidden.
+        self.end = event.endAt ?? event.startAt.addingTimeInterval(3600)
+        self._personPick = State(initialValue: event.personId)
+    }
+
+    var body: some View {
+        FormSheet(title: "Edit event") {
+            Section {
+                if personPick == nil {
+                    Text("Add a person first.")
+                        .foregroundStyle(.secondary)
+                }
+                Picker("Person", selection: $personPick) {
+                    Text("Choose…").tag(Optional<Int64>.none)
+                    ForEach(people, id: \.id) { person in
+                        Text(person.name).tag(Optional(person.id))
+                    }
+                }
+                .accessibilityIdentifier(TomIdentifiers.editEventPerson)
+                .focusable()
+                .focused($focused, equals: .person)
+                DatePicker("Date", selection: $date, displayedComponents: .date)
+                    .accessibilityIdentifier(TomIdentifiers.editEventDate)
+                    .focusable()
+                    .focused($focused, equals: .date)
+                DatePicker("Start time", selection: $start, displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier(TomIdentifiers.editEventStart)
+                    .focusable()
+                    .focused($focused, equals: .start)
+                DatePicker("End time", selection: $end, displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier(TomIdentifiers.editEventEnd)
+                    .focusable()
+                    .focused($focused, equals: .end)
+            }
+        } hidden: {
+            #if DEBUG
+            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                .foregroundStyle(.clear)
+                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            #endif
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .focused($focused, equals: .cancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") {
+                    save()
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(TomIdentifiers.editEventSave)
+                .disabled(personPick == nil)
+                .focused($focused, equals: .save)
+            }
+        }
+        .onAppear {
+            focused = .person
+        }
+        #if DEBUG
+        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+            activate(stop)
+        }
+        #endif
+    }
+
+    /// One call carries person and both composed times — times written here
+    /// become overrides no feed fetch will snap back. Then the house order:
+    /// re-read, close; a throw keeps the sheet open with the core's sentence.
+    private func save() {
+        do {
+            _ = try model.service.editEvent(
+                id: event.id,
+                personId: personPick,
+                startAt: AddEventSheet.moment(day: date, time: start),
+                endAt: AddEventSheet.moment(day: date, time: end)
+            )
+            saved()
+            dismiss()
+        } catch {
+            model.publishProblem("\(error)")
+        }
+    }
+
+    #if DEBUG
+    private static let walkStops: [Stop] = [.person, .date, .start, .end, .cancel, .save]
+
+    private func stopIdentifier(_ stop: Stop) -> String {
+        switch stop {
+        case .person: TomIdentifiers.editEventPerson
+        case .date: TomIdentifiers.editEventDate
+        case .start: TomIdentifiers.editEventStart
+        case .end: TomIdentifiers.editEventEnd
+        case .cancel: "cancel"
+        case .save: TomIdentifiers.editEventSave
+        }
+    }
+
+    private func activate(_ stop: Stop) {
+        switch stop {
+        case .person: focused = .person
+        case .date: focused = .date
+        case .start: focused = .start
+        case .end: focused = .end
+        case .cancel: dismiss()
+        case .save: save()
+        }
+    }
+    #endif
+}
