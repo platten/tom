@@ -34,15 +34,16 @@ hand-written JSON-over-C `ffi/` surface.
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
   launched behavior). `Navigation.swift` holds `TomSection` — the
-  destinations: Due, People and Feeds (the sidebar's rows) and the search
-  results (no row; the toolbar's search field selects them).
+  destinations: Due, People, Feeds and Calendar (the sidebar's rows) and the
+  search results (no row; the toolbar's search field selects them).
 - `app/macos/` — the Xcode project. `Runner/TomApp.swift` is the whole shell:
   it opens the database through the production path (`openDefaultTom`), hands
   it to the one `AppModel`, claims the shell's floor commands (the router's
   last-claim-wins rule lets a screen answer instead while it is up — see
   Menus & keys), and starts the schedule after everything else. The window is
   a single SwiftUI `Window` scene (id `tom-main`) whose frame persists across
-  launches, content minimum 720×560, default size 960×700. The *Embed Rust
+  launches, content minimum 720×560, default size 1024×768 (the month grid's
+  room; the minimum still bounds every other screen). The *Embed Rust
   bridge* Run Script phase stays: cargo release build → dylib into
   `Contents/Frameworks` → ad-hoc sign. `RunnerUITests/` is the XCUITest flow
   suite described under Dev loop.
@@ -69,6 +70,35 @@ syncs pasted ICS text (re-syncs update events in place by UID). One person form
 carries the cadence anchor through, because `update_person` overwrites that
 column. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
+
+The Calendar screen (`TomKitUI/CalendarView.swift`) is the fourth destination:
+the month as a Sunday-first grid of whole week-cells drawn by `MonthGrid`
+(`TomKit/MonthGrid.swift`, pure and unit-tested — leap years are Foundation's
+job, asked the right question rather than hand-computed), rows padding to a
+floor of five and growing to six when a month spans six Sunday weeks,
+adjacent-month numbers kept in secondary grey rather than dropped, today ringed
+in the accent. One read drives the screen: the grid's half-open window
+`[rangeStart, rangeEnd)` goes verbatim to `events_between`, and the screen
+re-reads when a feed pass settles — the Feeds screen's rule for the same fact.
+Each event draws as a chip wearing its person's `personTint` — the one colour
+rule shared with the monogram, so due queue, people list and chips cannot drift
+— and an event whose person is gone or archived stays on the grid as a neutral
+grey chip reading its summary's initial rather than vanishing. One popover at a
+time, and shifting months closes it: details pinned to a day no longer drawn
+is a lie. The two clicks are the screen's contract — a chip opens its details
+(summary, person, local time range) carrying an Edit… door and, for an
+unassigned event, an Assign-person popup whose pick is an immediate edit; a day
+cell opens the create sheet prefilled for that day at 09:00 with the first
+person already chosen. The sheets (`TomKitUI/CalendarSheets.swift`) enforce the
+core's rule by construction — neither save can run without a person, and an
+empty database says so out loud — and an event with no declared end shows its
+edit sheet's end one hour on, because this wire can leave an end alone but
+never clear it: saving such an event gives it the end on screen, said rather
+than hidden. The UI suite reaches both sheet doors through the debug walk
+(`add-today`, `event-edit-<id>`) and drives nothing through the time pickers —
+an NSDatePicker is a read-only accessibility mirror to synthesized input on
+this machine — so the sheets' time contract is pinned by identity instead: an
+untouched save preserves the stored times exactly (`CalendarFlowTests`).
 
 People reads as three columns — sidebar, the people list, the selected
 person — with nothing pushed and no back arrow: the list stays on screen and
@@ -115,6 +145,23 @@ calendar needs. It lives in a `settings` key/value table (migration
 `0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
 someone else's data leaves this machine's choice alone, and switching it to
 never stops the ticks without disabling the fetch buttons.
+
+A 1:1 scheduled by hand is an ordinary event row, not a second kind of thing:
+the first `create_event` gets-or-creates a built-in local feed (label "TOM",
+source `tom-local`) and its events carry `tom-`-prefixed uids beside the
+synced ones, so the due queue, next-meeting and search see them with no special
+cases. A hand-made event shares the same re-sync story as a synced one, because
+a person's correction never lives inside the values a fetch owns: `edit_event`
+writes provided times to the override columns `start_override_at` /
+`end_override_at` (migration `0004_event_overrides.sql`) and every read sees
+`COALESCE(start_override_at, start_at)` — base columns untouched, so the next
+feed fetch rewrites its own values and the edited times stand (the base column
+keeps what the feed said; only the override is cleared to let it show again —
+this wire can replace an end but not clear one). The JSON backup exports the
+COALESCEd effective rows, so a backup/restore round trip folds an edited time
+into the base value: after restoring, the edit survives and its provenance —
+which number was the feed's and which the person's — does not, an accepted
+trade recorded where it can be found.
 
 Transient reports go through a queue (`TomKit/ReportQueue.swift`): sentences
 stack and appear in order, so back-to-back operations both report, but a bar
