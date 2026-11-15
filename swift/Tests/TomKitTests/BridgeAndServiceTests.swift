@@ -191,6 +191,51 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertNil(feed.lastCheckedAt)
     }
 
+    func testManualEventCreateWindowAndEdit() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let alice = try service.createPerson(
+            draft: PersonDraft(name: "Alice", cadence: .none)
+        )
+        let start = utcDate(year: 2026, month: 12, day: 3, hour: 9)
+        let created = try service.createEvent(
+            personId: alice.id,
+            summary: "1:1 with Alice",
+            startAt: start,
+            endAt: nil
+        )
+        XCTAssertEqual(created.personId, alice.id)
+        XCTAssertEqual(created.summary, "1:1 with Alice")
+        XCTAssertEqual(created.startAt, start)
+        XCTAssertNil(created.endAt)
+        XCTAssertTrue(created.uid.hasPrefix("tom-"), created.uid)
+
+        // The month window finds it; a create for nobody refuses with the
+        // core's own sentence — events always have a person.
+        let month = try service.eventsBetween(
+            start: utcDate(year: 2026, month: 12, day: 1),
+            end: utcDate(year: 2027, month: 1, day: 1)
+        )
+        XCTAssertEqual(month.map(\.id), [created.id])
+        let refusal = tomErrorMessage {
+            _ = try service.createEvent(personId: 404, summary: "Nowhere", startAt: start, endAt: nil)
+        }
+        XCTAssertNotNil(refusal)
+        XCTAssertTrue(refusal!.contains("person with id 404 not found"), refusal!)
+
+        // A null in an edit means "leave it as it stands": retiming only
+        // leaves the person and the absent end exactly where they were.
+        let moved = try service.editEvent(
+            id: created.id,
+            personId: nil,
+            startAt: utcDate(year: 2026, month: 12, day: 11, hour: 9),
+            endAt: nil
+        )
+        XCTAssertEqual(moved.personId, alice.id)
+        XCTAssertNil(moved.endAt)
+        XCTAssertEqual(moved.startAt, utcDate(year: 2026, month: 12, day: 11, hour: 9))
+    }
+
     func testMissingRowNamesItself() throws {
         try skipUnlessBridgeBuilt()
         let service = try TestSupport.makeInMemoryService()

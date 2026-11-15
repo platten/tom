@@ -278,6 +278,46 @@ public final class TomService: @unchecked Sendable {
         try call("upcoming_events", params(("within_days", withinDays)))
     }
 
+    /// Schedules a 1:1 by hand. It lands on the built-in local feed, which no
+    /// fetch will ever overwrite; a null `endAt` is an event with no declared
+    /// end. Throws when the person does not exist — events always have one —
+    /// or when the summary is blank.
+    public func createEvent(
+        personId: Int64,
+        summary: String,
+        startAt: Date,
+        endAt: Date?
+    ) throws -> CalendarEvent {
+        try call(
+            "create_event",
+            params(("person_id", personId), ("summary", summary), ("start_at", startAt), ("end_at", endAt))
+        )
+    }
+
+    /// Changes an event's person and/or effective times. A null field means
+    /// "leave it as it stands" — including `personId`, which null never
+    /// clears, only sets. Times written here are *overrides*: the next fetch
+    /// of a feed never snaps back what a person corrected. A provided `endAt`
+    /// replaces the stored end; this wire has no way to say "clear the end".
+    public func editEvent(
+        id: Int64,
+        personId: Int64?,
+        startAt: Date?,
+        endAt: Date?
+    ) throws -> CalendarEvent {
+        try call(
+            "edit_event",
+            params(("id", id), ("person_id", personId), ("start_at", startAt), ("end_at", endAt))
+        )
+    }
+
+    /// Every event whose effective start lies in the half-open window
+    /// `[start, end)`, soonest first — one read for a month grid. Throws on
+    /// an inverted or empty window rather than answering with an empty month.
+    public func eventsBetween(start: Date, end: Date) throws -> [CalendarEvent] {
+        try call("events_between", params(("start", start), ("end", end)))
+    }
+
     public func search(query: String, limit: Int64) throws -> SearchResults {
         try call("search", params(("query", query), ("limit", limit)))
     }
