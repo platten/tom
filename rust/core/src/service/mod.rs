@@ -288,6 +288,29 @@ impl Service {
         calendar::create_event(&conn, feed_id, format!("tom-{nanos}"), person_id, summary, start_at, end_at)
     }
 
+    /// The whole half-open window `[start, end)` of effective times, soonest
+    /// first — one read for a month view. An inverted or empty window is the
+    /// refusal sentence rather than a silently empty month.
+    pub fn events_between(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<CalendarEvent>> {
+        if end <= start {
+            return Err(TomError::Validation("start must be before end".into()));
+        }
+        calendar::list_between(&self.conn(), start, end)
+    }
+
+    /// Retime or re-assign an event; each `None` leaves its field alone and
+    /// times land in the override columns, so a feed re-sync never snaps back
+    /// what a person corrected (`calendar::edit_event` carries the rules).
+    pub fn edit_event(
+        &self,
+        id: i64,
+        person_id: Option<i64>,
+        start_at: Option<DateTime<Utc>>,
+        end_at: Option<DateTime<Utc>>,
+    ) -> Result<CalendarEvent> {
+        calendar::edit_event(&self.conn(), id, person_id, start_at, end_at)
+    }
+
     // Search ------------------------------------------------------------------
 
     /// Full-text search over people, meetings, and action items in one call;
@@ -887,6 +910,142 @@ mod tests {
             .unwrap();
         assert!(svc.upcoming_events(400).unwrap().is_empty());
         assert!(svc.next_event_for_person(ada.id).unwrap().is_none());
+    }
+
+    /// The pieces every `events_between` test needs: a person and a local
+    /// midnight-in-UTC instant builder (the grid's window edges are exactly
+    /// that shape, whatever timezone the machine lives in).
+    fn window_fixture() -> (Service, crate::domain::Person) {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        (svc, ada)
+    }
+
+    fn at(y: i32, m: u32, d: u32, h: u32) -> DateTime<Utc> {
+        date(y, m, d).and_hms_opt(h, 0, 0).unwrap().and_utc()
+    }
+
+    #[test]
+    fn events_between_is_half_open_and_ordered_by_effective_time() {
+        // Review Focus 5: the grid hands over `[rangeStart, rangeEnd)` — an
+        // event exactly at the first cell's midnight shows; one exactly at the
+        // midnight after the last cell does not. Order is by effective time,
+        // so this pins both edges and the sort in one window.
+        let (svc, ada) = window_fixture();
+        svc.create_event(ada.id, "second week", at(2027, 6, 5, 12), None).unwrap();
+        svc.create_event(ada.id, "first edge", at(2027, 6, 1, 0), None).unwrap();
+        svc.create_event(ada.id, "trailing edge", at(2027, 6, 8, 0), None).unwrap();
+
+        let week = svc.events_between(at(2027, 6, 1, 0), at(2027, 6, 8, 0)).unwrap();
+        let summaries: Vec<&str> = week.iter().map(|e| e.summary.as_str()).collect();
+        assert_eq!(summaries, ["first edge", "second week"]);
+    }
+
+    #[test]
+    fn events_between_covers_leap_day() {
+        // A Feb-2028 month view is a full grid of days; the window must not
+        // lose the 29th, nor leak it into March.
+        let (svc, ada) = window_fixture();
+        svc.create_event(ada.id, "leap 1:1", at(2028, 2, 29, 12), None).unwrap();
+        assert_eq!(svc.events_between(at(2028, 2, 1, 0), at(2028, 3, 1, 0)).unwrap().len(), 1);
+        assert!(svc.events_between(at(2028, 3, 1, 0), at(2028, 4, 1, 0)).unwrap().is_empty());
+    }
+
+    #[test]
+    fn events_between_refuses_an_inverted_or_empty_window() {
+        // A back-of-envelope month is a refusal sentence for the user, not a
+        // panic and not an empty list pretending the month has no events.
+        let (svc, _ada) = window_fixture();
+        for (start, end) in [(at(2027, 6, 8, 0), at(2027, 6, 1, 0)), (at(2027, 6, 1, 0), at(2027, 6, 1, 0))] {
+            let err = svc.events_between(start, end).unwrap_err();
+            assert!(err.to_string().contains("start must be before end"), "{err}");
+        }
+    }
+
+    #[test]
+    fn an_edited_time_survives_the_next_resync() {
+        // Review Focus 3: the user retimes a synced event; the next fetch of
+        // the feed that owns it must not snap it back. The edited time wins at
+        // every read; the feed's own value stays in the base column.
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::None);
+        d.email = Some("ada@example.com".into());
+        let ada = svc.create_person(&d).unwrap();
+        let feed = || {
+            vcalendar(&[
+                "BEGIN:VEVENT",
+                "UID:e1@feed",
+                "SUMMARY:1:1 Ada",
+                "DTSTART:20270601T140000Z",
+                "ATTENDEE:mailto:ada@example.com",
+                "END:VEVENT",
+            ])
+        };
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &feed(), None).unwrap();
+        let ev = svc.next_event_for_person(ada.id).unwrap().unwrap();
+
+        let moved = at(2027, 6, 3, 9);
+        let moved_end = at(2027, 6, 3, 9) + Duration::minutes(30);
+        let edited = svc.edit_event(ev.id, None, Some(moved), Some(moved_end)).unwrap();
+        assert_eq!((edited.start_at, edited.end_at), (moved, Some(moved_end)));
+        // edit_event(None) for the person never un-assigns an attendee-matched event.
+        assert_eq!(edited.person_id, Some(ada.id));
+
+        // The feed speaks again — the same ICS, so the upsert rewrites the
+        // base columns; the override is what every read keeps reporting.
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &feed(), None).unwrap();
+        let after = svc.next_event_for_person(ada.id).unwrap().unwrap();
+        assert_eq!((after.start_at, after.end_at), (moved, Some(moved_end)));
+        let base: String = svc
+            .conn()
+            .query_row(
+                "SELECT start_at FROM calendar_events WHERE id = ?1",
+                params![ev.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(base, crate::domain::fmt_dt(at(2027, 6, 1, 14)));
+    }
+
+    #[test]
+    fn edit_event_assigns_an_unassigned_person_and_never_unassigns() {
+        // Review Focus 4: an event whose attendee matched nobody still has a
+        // door to a person — and no door out of one.
+        let (svc, ada) = window_fixture();
+        svc.sync_feed(
+            "Work",
+            FeedSourceKind::Url,
+            "https://x/feed.ics",
+            &vcalendar(&[
+                "BEGIN:VEVENT",
+                "UID:e1@feed",
+                "SUMMARY:Team offsite",
+                "DTSTART:20270601T140000Z",
+                "ATTENDEE:mailto:nobody@example.com",
+                "END:VEVENT",
+            ]),
+            None,
+        )
+        .unwrap();
+        let ev = svc.upcoming_events(400).unwrap().pop().unwrap();
+        assert_eq!(ev.person_id, None);
+
+        let assigned = svc.edit_event(ev.id, Some(ada.id), None, None).unwrap();
+        assert_eq!(assigned.person_id, Some(ada.id));
+        // Times untouched by None: still the feed's value…
+        assert_eq!(assigned.start_at, at(2027, 6, 1, 14));
+        // …and a later None-person edit keeps the assignment.
+        let retimed = svc.edit_event(ev.id, None, Some(at(2027, 6, 2, 10)), None).unwrap();
+        assert_eq!(retimed.person_id, Some(ada.id));
+        assert_eq!(retimed.start_at, at(2027, 6, 2, 10));
+
+        // An unknown person is a refusal that writes nothing, and so is an
+        // unknown event.
+        let bad = svc.edit_event(ev.id, Some(999), None, None);
+        assert!(matches!(bad, Err(crate::TomError::NotFound { .. })));
+        assert_eq!(svc.upcoming_events(400).unwrap()[0].person_id, Some(ada.id));
+        let gone = svc.edit_event(4242, None, Some(at(2027, 6, 3, 9)), None);
+        assert!(matches!(gone, Err(crate::TomError::NotFound { .. })));
     }
 
     #[test]

@@ -319,6 +319,64 @@ pub fn list_upcoming(
     fetch_events(conn, &sql, &[&fmt_dt(now), &fmt_dt(end)])
 }
 
+/// All events whose effective start lies in `[start, end)` — the half-open
+/// window shape a month grid hands over. Ordered by effective time.
+/// `idx_events_start` indexes the base column and stays as is, an
+/// approximation for the ordered scans: this table holds one person's 1:1s,
+/// so no second index is earned for that.
+pub fn list_between(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<CalendarEvent>> {
+    let sql = format!(
+        "SELECT {EVENT_COLS} FROM calendar_events
+         WHERE {EFFECTIVE_START} >= ?1 AND {EFFECTIVE_START} < ?2 ORDER BY {EFFECTIVE_START} ASC"
+    );
+    fetch_events(conn, &sql, &[&fmt_dt(start), &fmt_dt(end)])
+}
+
+/// Apply a manual edit: each `None` leaves its field as it stands. Times are
+/// written to the override columns only — the base columns stay untouched for
+/// every event, local included — because overrides win at read time (this
+/// file's `EVENT_COLS`), so one write rule keeps one read path. A provided
+/// `end_at` replaces the stored end: the wire has no way to say "clear the
+/// end", and that is accepted. Assigning a person requires the person to
+/// exist; `None` never un-assigns.
+pub fn edit_event(
+    conn: &Connection,
+    id: i64,
+    person_id: Option<i64>,
+    start_at: Option<DateTime<Utc>>,
+    end_at: Option<DateTime<Utc>>,
+) -> Result<CalendarEvent> {
+    if let Some(pid) = person_id {
+        let person_ok: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM people WHERE id = ?1",
+            params![pid],
+            |r| r.get(0),
+        )?;
+        if person_ok == 0 {
+            return Err(TomError::NotFound { entity: "person", id: pid });
+        }
+    }
+    let n = conn.execute(
+        "UPDATE calendar_events
+         SET person_id = COALESCE(?1, person_id),
+             start_override_at = COALESCE(?2, start_override_at),
+             end_override_at = COALESCE(?3, end_override_at)
+         WHERE id = ?4",
+        params![person_id, start_at.map(fmt_dt), end_at.map(fmt_dt), id],
+    )?;
+    if n == 0 {
+        return Err(TomError::NotFound { entity: "calendar event", id });
+    }
+    fetch_events(conn, &format!("SELECT {EVENT_COLS} FROM calendar_events WHERE id = ?1"), &[&id])?
+        .into_iter()
+        .next()
+        .ok_or(TomError::NotFound { entity: "calendar event", id })
+}
+
 /// Every stored event — the export path ignores the upcoming window.
 pub fn list_events_all(conn: &Connection) -> Result<Vec<CalendarEvent>> {
     let sql = format!("SELECT {EVENT_COLS} FROM calendar_events ORDER BY id ASC");
