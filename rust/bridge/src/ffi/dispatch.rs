@@ -161,6 +161,36 @@ pub enum Request {
     UpcomingEvents {
         within_days: i64,
     },
+    /// Schedule a 1:1 by hand; lands on the built-in local feed (core
+    /// `Service::create_event`). `end_at` may be null — a manual event with
+    /// no declared end.
+    CreateEvent {
+        person_id: i64,
+        summary: String,
+        start_at: DateTime<Utc>,
+        #[serde(default)]
+        end_at: Option<DateTime<Utc>>,
+    },
+    /// Change an event's person and/or effective times. A null field means
+    /// "leave as it stands" — including `person_id`, which null never clears,
+    /// only sets (an event can gain a person here, never lose one). A
+    /// provided `end_at` replaces the stored end: this wire has no way to say
+    /// "clear the end", and that is accepted.
+    EditEvent {
+        id: i64,
+        #[serde(default)]
+        person_id: Option<i64>,
+        #[serde(default)]
+        start_at: Option<DateTime<Utc>>,
+        #[serde(default)]
+        end_at: Option<DateTime<Utc>>,
+    },
+    /// Every event whose effective start lies in the half-open window
+    /// `[start, end)`, soonest first — one read for a month grid.
+    EventsBetween {
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    },
 
     // Search ------------------------------------------------------------------
     Search {
@@ -308,6 +338,19 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         }
         NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),
         UpcomingEvents { within_days } => wire(service.upcoming_events(within_days)?),
+        CreateEvent {
+            person_id,
+            summary,
+            start_at,
+            end_at,
+        } => wire(service.create_event(person_id, &summary, start_at, end_at)?),
+        EditEvent {
+            id,
+            person_id,
+            start_at,
+            end_at,
+        } => wire(service.edit_event(id, person_id, start_at, end_at)?),
+        EventsBetween { start, end } => wire(service.events_between(start, end)?),
 
         Search { query, limit } => wire(service.search(&query, limit)?),
 

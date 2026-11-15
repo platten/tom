@@ -556,6 +556,105 @@ fn calendar_feeds_and_schedule_round_trip() {
 }
 
 #[test]
+fn manual_events_round_trip() {
+    let service = Service::open_in_memory().unwrap();
+    create_ada(&service);
+
+    // A hand-scheduled 1:1 lands on the built-in local feed with a tom- uid;
+    // a null end is an event with no declared end, and the wire response
+    // carries every field of the ordinary event shape.
+    let first = ok(
+        &service,
+        json!({"method": "create_event", "params": {
+            "person_id": 1,
+            "summary": "1:1 with Ada",
+            "start_at": "2026-12-03T09:00:00Z",
+            "end_at": null
+        }}),
+    );
+    assert_eq!(first["person_id"], json!(1));
+    assert_eq!(first["summary"], "1:1 with Ada");
+    assert_eq!(first["start_at"], "2026-12-03T09:00:00Z");
+    assert_eq!(first["end_at"], Value::Null);
+    let uid = first["uid"].as_str().unwrap();
+    assert!(uid.starts_with("tom-"), "manual events carry a tom- uid, got {uid}");
+    let id = first["id"].as_i64().unwrap();
+
+    // A second create reuses the same feed row — one built-in feed for every
+    // manual event — and the request side accepts a fractional timestamp.
+    let second = ok(
+        &service,
+        json!({"method": "create_event", "params": {
+            "person_id": 1,
+            "summary": "Coffee",
+            "start_at": "2026-12-10T15:30:00.5Z",
+            "end_at": "2026-12-10T16:00:00Z"
+        }}),
+    );
+    assert_eq!(second["feed_id"], first["feed_id"]);
+    assert_eq!(second["end_at"], "2026-12-10T16:00:00Z");
+    let feeds = array(ok(&service, json!({"method": "list_feeds", "params": {}})));
+    assert_eq!(feeds.len(), 1, "one built-in feed row for all manual events");
+    assert_eq!(feeds[0]["label"], "TOM");
+
+    // The month window answers with both, soonest first.
+    let month = array(ok(
+        &service,
+        json!({"method": "events_between", "params": {
+            "start": "2026-12-01T00:00:00Z",
+            "end": "2027-01-01T00:00:00Z"
+        }}),
+    ));
+    assert_eq!(month.len(), 2);
+    assert_eq!(month[0]["id"], json!(id));
+
+    // Retime by hand: the null person and null end leave those fields alone,
+    // and the window reorders on the edited time.
+    let edited = ok(
+        &service,
+        json!({"method": "edit_event", "params": {
+            "id": id,
+            "person_id": null,
+            "start_at": "2026-12-11T09:00:00Z",
+            "end_at": null
+        }}),
+    );
+    assert_eq!(edited["start_at"], "2026-12-11T09:00:00Z");
+    assert_eq!(edited["person_id"], json!(1), "a null person leaves the assignment");
+    let month = array(ok(
+        &service,
+        json!({"method": "events_between", "params": {
+            "start": "2026-12-01T00:00:00Z",
+            "end": "2027-01-01T00:00:00Z"
+        }}),
+    ));
+    assert_eq!(month[1]["id"], json!(id), "the window follows the edited time");
+
+    // The refusals travel the err envelope with their house sentences.
+    assert!(
+        err(
+            &service,
+            json!({"method": "events_between", "params": {
+                "start": "2027-01-01T00:00:00Z",
+                "end": "2026-12-01T00:00:00Z"
+            }})
+        )
+        .contains("start must be before end")
+    );
+    assert!(
+        err(
+            &service,
+            json!({"method": "create_event", "params": {
+                "person_id": 404,
+                "summary": "Nowhere",
+                "start_at": "2026-12-05T09:00:00Z"
+            }})
+        )
+        .contains("person with id 404 not found")
+    );
+}
+
+#[test]
 fn search_and_backup_round_trip() {
     let service = Service::open_in_memory().unwrap();
     create_ada(&service);
