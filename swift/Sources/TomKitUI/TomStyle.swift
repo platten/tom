@@ -273,24 +273,32 @@ struct StatusLabel: View {
     }
 }
 
-/// A person's monogram: the capitalized initial on a circle whose hue is the
-/// person's stored `colorSeed`, wrapped into the wheel the way
-/// `((seed % 360) + 360) % 360` does (a negative seed stays in the wheel),
-/// at the old HSL circle's numbers read as SwiftUI's HSB. The same person
-/// wears the same colour on the due queue and in the people list. Hidden
-/// from accessibility: the name beside it already says who it is.
+/// The one colour a person wears, from their stored `colorSeed`: the seed
+/// wrapped into the wheel the way `((seed % 360) + 360) % 360` does (a
+/// negative seed stays in the wheel), at the old HSL circle's numbers read as
+/// SwiftUI's HSB. The redesign's one-colour rule in one place — the due
+/// queue, the people list, and the calendar's chips all ask here, so the same
+/// person is the same colour on every screen by construction.
+func personTint(_ colorSeed: Int64) -> Color {
+    let hue = Double((colorSeed % 360 + 360) % 360) / 360
+    return Color(hue: hue, saturation: 0.5, brightness: 0.55)
+}
+
+/// A person's monogram: the capitalized initial on a circle of their
+/// `personTint`. The same person wears the same colour on the due queue and in
+/// the people list. Hidden from accessibility: the name beside it already says
+/// who it is.
 struct PersonAvatar: View {
     let name: String
     let colorSeed: Int64
     var size: CGFloat = 32
 
     var body: some View {
-        let hue = Double((colorSeed % 360 + 360) % 360) / 360
         Text(String(name.prefix(1)).uppercased())
             .font(size >= 32 ? .headline : .subheadline.weight(.semibold))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(Circle().fill(Color(hue: hue, saturation: 0.5, brightness: 0.55)))
+            .background(Circle().fill(personTint(colorSeed)))
             .accessibilityHidden(true)
     }
 }

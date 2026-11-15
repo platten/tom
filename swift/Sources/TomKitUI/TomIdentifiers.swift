@@ -77,6 +77,15 @@ internal enum TomIdentifiers {
     static let calendarTitle = "calendar-title"
     static let calendarPrev = "calendar-prev"
     static let calendarNext = "calendar-next"
+    // New — the chip's details popover, its Edit door, and the Assign-person
+    // popup an unassigned event's popover carries (Review Focus 4's in-place
+    // fix). `calendar-event-details` rides the popover's summary leaf: on a
+    // macOS popover an identifier on the content root overwrites every leaf's
+    // own (witnessed in an AX dump), so the key that names the open popover
+    // sits on the one line it always shows, and the leaves keep their keys.
+    static let eventDetails = "calendar-event-details"
+    static let eventEdit = "event-edit"
+    static let eventAssign = "event-assign"
 
     // Search, and the backup commands. `search` is New — the search
     // screen historically carried only `query` (there was no screen-level key);
@@ -112,6 +121,10 @@ internal enum TomIdentifiers {
         let parts = Calendar.current.dateComponents([.year, .month, .day], from: day)
         return String(format: "calendar-day-%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
     }
+    // New — an event chip's key, named by the event id it draws. It rides the
+    // chip *sibling* outside the promoted day-cell group, so a test finds the
+    // chip by its own id while the cell still reads as one AX element.
+    static func calendarEvent(_ id: Int64) -> String { "calendar-event-\(id)" }
     // New — the open-item buttons historically carried tooltips but no keys;
     // the detail walk and its tests need per-item handles, named after the
     // buttons.

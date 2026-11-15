@@ -11,22 +11,30 @@ import TomKit
 /// The grid is `MonthGrid`'s arithmetic — days-in-month and the first day's
 /// weekday come from Foundation's `Calendar`, so leap years are Foundation's
 /// job — and the screen reads exactly the grid's half-open window through
-/// `eventsBetween`, the pair `MonthGrid` hands over verbatim. Task 7 draws
-/// the events as person-coloured chips inside these cells; until then the
-/// read still happens (it is the screen's one door to the events), there is
-/// simply nothing to draw yet. Clicking a whole cell schedules on that day —
-/// Task 8 presents the create sheet from that callback; this machine's UI
-/// tests reach it through the walk, not the mouse.
+/// `eventsBetween`, the pair `MonthGrid` hands over verbatim. Day's events
+/// draw as chips — a person's initial on their `personTint`, in start-time
+/// order, three to a cell with a `+n` chip for the rest; an event with no
+/// person (the attendee matched nobody, or the person was archived away) is a
+/// secondary-grey chip with the summary's first letter, never a missing one.
+/// Clicking a chip opens its details popover — summary, person, local time
+/// range, and an Edit… door whose sheet Task 8 hangs on it; an unassigned
+/// event's popover carries the fix itself, an Assign-person popup that edits
+/// through to the core the moment someone is chosen. Clicking a whole cell
+/// schedules on that day — Task 8 presents the create sheet from that
+/// callback; this machine's UI tests reach both through the walk, not the
+/// mouse.
 ///
 /// Identifier placement follows the container-promotion ruling: the id rides
 /// each cell's container, so a cell reads as one AX element whose value
-/// carries its corner number (and, from Task 7, its chips' words), while the
-/// header's title and buttons sit outside any promoted group and stay
-/// individually reachable. The screen claims no commands — nothing in
+/// carries its corner number, while the header's title and buttons — and each
+/// event chip, drawn as a sibling *outside* the promoted card (`dayCell` says
+/// why) — stay individually reachable by their own keys. The screen claims no
+/// commands — nothing in
 /// `TomCommand` leads here the way ⌘⇧F leads to Feeds — which is People's
 /// precedent, not an oversight.
 ///
-/// The debug walk visits prev, then next; a test launch may pin *which*
+/// The debug walk visits prev, then next, then each visible chip's details
+/// stop; a test launch may pin *which*
 /// month the screen opens on (`TestHooks.calendarMonth` — the wall-clock
 /// month is no use as a fixture, it moves), read here in init so the pinned
 /// month is the screen's first frame, not a correction after it.
@@ -38,18 +46,32 @@ public struct CalendarView: View {
     /// walk's activations replace it wholesale via `MonthGrid.shifted`.
     @State private var grid: MonthGrid
     /// The window's events, in the effective-time order the wire answers in.
-    /// Read from Task 6 on; drawn as chips by Task 7.
     @State private var events: [CalendarEvent] = []
+    /// The active people — chips tint and name from this map, and the
+    /// popover's assign picker lists exactly it (an archived person is no
+    /// pickable answer).
+    @State private var people: [Person] = []
+    /// The chip whose details popover stands, if any. One at a time is the
+    /// point: popovers refuse to coexist, and the walk opens them one stop at
+    /// a time exactly as a click does.
+    @State private var detailsEvent: CalendarEvent?
+    /// The assign picker's pending choice; choosing applies immediately (the
+    /// event has a person the moment a name is picked, Review Focus 4), so
+    /// this state lives only between the pick and its `onChange`.
+    @State private var assignPick: Int64?
     #if DEBUG
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
     #endif
 
-    /// The walk's stops: the header's prev, then next. Fixed in number, so
-    /// the list is never empty (the modifier's park needs a first stop).
+    /// The walk's stops: the header's prev, then next, then one details stop
+    /// per *visible* chip (a hidden-by-overflow event has nothing to open).
+    /// The header pair is fixed, so the list is never empty (the modifier's
+    /// park needs a first stop).
     private enum Stop: Hashable {
         case prev, next
+        case details(eventId: Int64)
     }
 
     public init(model: AppModel) {
@@ -113,6 +135,20 @@ public struct CalendarView: View {
         .onChange(of: model.refresher.running) { _, running in
             if !running { reload() }
         }
+        // The popover's assign picker applies the moment a name is picked —
+        // a pick *is* the save, there is no button for it (the create sheet
+        // is the door with buttons). One person-only edit, then the reload
+        // that tints the chip and turns the popover's picker into a name.
+        .onChange(of: assignPick) { _, picked in
+            guard let picked, let event = detailsEvent, event.personId != picked else { return }
+            do {
+                _ = try model.service.editEvent(id: event.id, personId: picked, startAt: nil, endAt: nil)
+            } catch {
+                model.publishProblem("\(error)")
+            }
+            assignPick = nil
+            reload()
+        }
         #if DEBUG
         .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
             activate(stop)
@@ -170,35 +206,195 @@ public struct CalendarView: View {
         }
     }
 
+    /// One week-cell: the promoted card underneath, the day's chips as a
+    /// sibling column on top. The `calendarDay` id rides the card's container,
+    /// which reads the cell as one AX element hiding its children (the
+    /// container-promotion ruling) — so the chips must live *outside* that
+    /// subtree to stay reachable by their own ids. The ZStack sibling is what
+    /// makes both readings work; the flow tests find a chip by its id and
+    /// witness containment by frame. A chip draws over the card (ZStack
+    /// hit-tests top-down), so tapping one opens details while the rest of
+    /// the cell still taps through to schedule.
     @ViewBuilder
     private func dayCell(_ cell: MonthGridCell) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text("\(cell.dayOfMonth)")
-                .foregroundStyle(cell.inMonth ? Color.primary : Color.secondary)
-                .frame(width: 22, height: 22)
-                .background {
-                    if grid.calendar.isDate(cell.date, equalTo: Date(), toGranularity: .day) {
-                        Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
+        let shown = shownEvents(on: cell.date)
+        ZStack(alignment: .topLeading) {
+            dayCard(cell)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(shown, id: \.id) { event in
+                    chip(event)
+                }
+                let hidden = events.count { grid.calendar.isDate($0.startAt, inSameDayAs: cell.date) } - shown.count
+                if hidden > 0 {
+                    Text("+\(hidden)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.secondary.opacity(0.25)))
+                }
+            }
+            .padding(.top, 32)  // clears the day number above it
+            .padding(.leading, 6)
+        }
+    }
+
+    /// The cell's card: its number (greyed for an adjacent month, ringed for
+    /// today), the recessed adjacency fill, the promoted `calendarDay` id,
+    /// and the whole-cell click. `maxHeight` lets it grow to whatever the chip
+    /// column beside it needs, so a busy day's card is never shorter than its
+    /// own chips.
+    @ViewBuilder
+    private func dayCard(_ cell: MonthGridCell) -> some View {
+        Text("\(cell.dayOfMonth)")
+            .foregroundStyle(cell.inMonth ? Color.primary : Color.secondary)
+            .frame(width: 22, height: 22)
+            .background {
+                if grid.calendar.isDate(cell.date, equalTo: Date(), toGranularity: .day) {
+                    Circle().strokeBorder(Color.accentColor, lineWidth: 1.5)
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: .infinity, alignment: .topLeading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+                // A greyed adjacent-month cell keeps the card but recesses it;
+                // the number above already carries whose month it is.
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(.background.secondary.opacity(cell.inMonth ? 0 : 0.5))
+                    )
+            )
+            .accessibilityIdentifier(TomIdentifiers.calendarDay(cell.date))
+            .contentShape(Rectangle())
+            .onTapGesture { dayTapped(cell.date) }
+    }
+
+    /// The chip: the person's initial — the summary's first letter when no
+    /// person — white on a capsule of their `personTint`, or secondary grey
+    /// when unassigned. Colour never carries identity alone: the popover says
+    /// in words what the tint only hints at, so an unassigned event's grey
+    /// chip is a chip that admits it needs a name, and an archived person's
+    /// event reads the same way rather than as a missing one (Review Focus 4).
+    /// The `calendar-event-<id>` key rides this sibling so tests and assistive
+    /// tech reach one event, not the whole cell.
+    @ViewBuilder
+    private func chip(_ event: CalendarEvent) -> some View {
+        let assigned = person(for: event)
+        Text(String((assigned?.name ?? event.summary).prefix(1)).uppercased())
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 18, height: 18)
+            .background(Capsule().fill(assigned.map { personTint($0.colorSeed) } ?? Color.secondary))
+            .accessibilityIdentifier(TomIdentifiers.calendarEvent(event.id))
+            .contentShape(Capsule())
+            .onTapGesture { showDetails(of: event) }
+            .popover(isPresented: detailsBinding(for: event)) {
+                detailsContent(event)
+            }
+    }
+
+    /// The details popover: what the event is, who it is with (or the picker
+    /// that fixes its missing person — Review Focus 4's answer lives inside
+    /// the problem's own door), when it runs in local time, and the Edit…
+    /// door whose sheet Task 8 hangs on it.
+    @ViewBuilder
+    private func detailsContent(_ event: CalendarEvent) -> some View {
+        let assigned = person(for: event)
+        VStack(alignment: .leading, spacing: 8) {
+            // The popover's key rides the summary leaf, deliberately NOT the
+            // container: an AX dump of this very popover (Task 7) showed an
+            // identifier on a macOS popover's content root overwriting every
+            // leaf's own — the assign PopUpButton and the Edit button both
+            // reported `calendar-event-details` and `event-assign`/
+            // `event-edit` matched nothing app-wide. On the headline leaf the
+            // key still names the open popover (it exists exactly while the
+            // popover does) and each control keeps the identifier it was given.
+            Text(event.summary)
+                .font(.headline)
+                .accessibilityIdentifier(TomIdentifiers.eventDetails)
+            if let assigned {
+                Text(assigned.name)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Assign person…", selection: $assignPick) {
+                    Text("Choose…").tag(Optional<Int64>.none)
+                    ForEach(people, id: \.id) { candidate in
+                        Text(candidate.name).tag(Optional(candidate.id))
                     }
                 }
-            // Task 7 draws the day's chips — person-coloured, in start-time
-            // order — in this column under the number.
+                .accessibilityIdentifier(TomIdentifiers.eventAssign)
+            }
+            Text(timeRange(of: event))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            Button("Edit…") { editRequested(event) }
+                .accessibilityIdentifier(TomIdentifiers.eventEdit)
         }
-        .padding(6)
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color(nsColor: .controlBackgroundColor))
-            // A greyed adjacent-month cell keeps the card but recesses it;
-            // the number above already carries whose month it is.
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(.background.secondary.opacity(cell.inMonth ? 0 : 0.5))
-                )
+        .padding(12)
+        .frame(width: 240, alignment: .leading)
+    }
+
+    /// One popover on screen is the invariant, so each chip's presentation is
+    /// *derived* from the selection instead of owning its own: opening means
+    /// "this chip is chosen", closing means "the open one stood down". A plain
+    /// `$detailsEvent` would present every chip at once.
+    private func detailsBinding(for event: CalendarEvent) -> Binding<Bool> {
+        Binding(
+            get: { detailsEvent?.id == event.id },
+            set: { presented in
+                if presented {
+                    showDetails(of: event)
+                } else if detailsEvent?.id == event.id {
+                    detailsEvent = nil
+                }
+            }
         )
-        .accessibilityIdentifier(TomIdentifiers.calendarDay(cell.date))
-        .contentShape(Rectangle())
-        .onTapGesture { dayTapped(cell.date) }
+    }
+
+    private func showDetails(of event: CalendarEvent) {
+        detailsEvent = event
+        assignPick = nil
+    }
+
+    /// The popover's Edit… door. Task 8 presents the edit sheet from here;
+    /// until then it is a door that opens nothing, on purpose.
+    private func editRequested(_ event: CalendarEvent) {
+        // Holds no behavior yet on purpose — Task 8's sheet is its only body.
+    }
+
+    /// The event's person among the *active* people: nil when unassigned, and
+    /// nil just the same when the person was archived away — an archived
+    /// person is no longer a current answer, and re-assigning through the
+    /// popover's picker is exactly what the grey chip is for. This is the
+    /// guard Review Focus 4 asks for: the chip always renders, never a crash
+    /// over a person_id that points nowhere current.
+    private func person(for event: CalendarEvent) -> Person? {
+        guard let personId = event.personId else { return nil }
+        return people.first { $0.id == personId }
+    }
+
+    /// The day's chips in the order the wire already answered them
+    /// (`eventsBetween` returns effective-time ascending, and a filter
+    /// preserves that). Three to a cell; the rest show as `+n`. Bucketing on
+    /// `grid.calendar` — the local clock `MonthGrid` builds its cells on — is
+    /// what makes a chip land in the cell for the event's *local* day
+    /// (Review Focus 1).
+    private func shownEvents(on day: Date) -> [CalendarEvent] {
+        Array(events.filter { grid.calendar.isDate($0.startAt, inSameDayAs: day) }.prefix(3))
+    }
+
+    /// Local times, because the whole point of a day cell is that it is the
+    /// person's day — so its chips speak their hours, in their locale. An
+    /// event with no declared end reads as a start time alone.
+    private func timeRange(of event: CalendarEvent) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = .autoupdatingCurrent
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        guard let end = event.endAt else { return formatter.string(from: event.startAt) }
+        return "\(formatter.string(from: event.startAt)) – \(formatter.string(from: end))"
     }
 
     /// The whole-cell click: schedule on this day. Task 8 presents the
@@ -208,19 +404,33 @@ public struct CalendarView: View {
     }
 
     /// The one read: the grid's half-open window, verbatim as `MonthGrid`
-    /// hands it over. A screen showing nothing is a problem, not an ordinary
+    /// hands it over, with the people the chips colour and name themselves by
+    /// (the active ones — an archived person is not a chip's answer, see
+    /// `person(for:)`). A screen showing nothing is a problem, not an ordinary
     /// sentence — the feeds screen's rule for the same fact.
     private func reload() {
         do {
             events = try model.service.eventsBetween(start: grid.rangeStart, end: grid.rangeEnd)
+            people = try model.service.listPeople(includeArchived: false)
         } catch {
             model.publishProblem("\(error)")
+        }
+        // An open popover follows the live row, not its snapshot: an assign
+        // names the person in the popover exactly as it tints the chip. The
+        // row leaving the window — a shift clears the selection first — is the
+        // popover closing.
+        if let open = detailsEvent {
+            detailsEvent = events.first { $0.id == open.id }
         }
     }
 
     /// The month walk both the buttons and the walk's activations run — one
     /// helper so the two doors can never disagree about what "next" means.
     private func shift(months: Int) {
+        // The chip that anchored an open popover may not exist in the new
+        // month; closing first is the only honest order.
+        detailsEvent = nil
+        assignPick = nil
         grid = grid.shifted(months: months)
         reload()
     }
@@ -238,25 +448,48 @@ public struct CalendarView: View {
         return (year, month)
     }
 
-    /// The stops the walk visits: prev, then next — fixed, so never empty.
+    /// The stops the walk visits: prev, then next — fixed, so never empty —
+    /// then each visible chip's details stop, in window order. The chips are
+    /// exactly the ones drawn (three to a cell at most): a walk stop must name
+    /// what a person can actually click.
     private var walkStops: [Stop] {
-        [.prev, .next]
+        [.prev, .next] + visibleEvents.map { Stop.details(eventId: $0.id) }
+    }
+
+    /// The chips with room on screen: per local day, the first three in
+    /// window order — the same slice `shownEvents` draws, computed over the
+    /// whole window so one pass enumerates every cell's visible chips.
+    private var visibleEvents: [CalendarEvent] {
+        var shownPerDay: [Date: Int] = [:]
+        var visible: [CalendarEvent] = []
+        for event in events {
+            let day = grid.calendar.startOfDay(for: event.startAt)
+            guard (shownPerDay[day] ?? 0) < 3 else { continue }
+            shownPerDay[day, default: 0] += 1
+            visible.append(event)
+        }
+        return visible
     }
 
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
         case .prev: TomIdentifiers.calendarPrev
         case .next: TomIdentifiers.calendarNext
+        case .details(let eventId): TomIdentifiers.calendarEvent(eventId)
         }
     }
 
-    /// The stop's real action, which is the button's action: shifting the
-    /// grid one month. No stale-state reading is possible here — the stops
-    /// name no rows, so a walk racing a reload shifts whichever month is up.
+    /// The stop's real action, which is the control's own: the header buttons
+    /// shift one month, a chip's stop opens its details popover — the same
+    /// selection a click makes. No stale-state reading is possible here: the
+    /// shifts act on whatever month is up, and a details stop re-finds its
+    /// event in the current window rather than trusting an old snapshot.
     private func activate(_ stop: Stop) {
         switch stop {
         case .prev: shift(months: -1)
         case .next: shift(months: 1)
+        case .details(let eventId):
+            if let event = events.first(where: { $0.id == eventId }) { showDetails(of: event) }
         }
     }
     #endif
