@@ -27,6 +27,7 @@
 		AA81000000000000000000000E /* ExportFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000E /* ExportFlowTests.swift */; };
 		AA81000000000000000000000F /* RestoreFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA80000000000000000000000F /* RestoreFlowTests.swift */; };
 		AA810000000000000000000010 /* CommandsFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000010 /* CommandsFlowTests.swift */; };
+		AA810000000000000000000011 /* CalendarFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA800000000000000000000011 /* CalendarFlowTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -75,6 +76,7 @@
 		AA80000000000000000000000E /* ExportFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportFlowTests.swift; sourceTree = "<group>"; };
 		AA80000000000000000000000F /* RestoreFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoreFlowTests.swift; sourceTree = "<group>"; };
 		AA800000000000000000000010 /* CommandsFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandsFlowTests.swift; sourceTree = "<group>"; };
+		AA800000000000000000000011 /* CalendarFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarFlowTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -191,6 +193,7 @@
 				AA80000000000000000000000E /* ExportFlowTests.swift */,
 				AA80000000000000000000000F /* RestoreFlowTests.swift */,
 				AA800000000000000000000010 /* CommandsFlowTests.swift */,
+				AA800000000000000000000011 /* CalendarFlowTests.swift */,
 			);
 			path = RunnerUITests;
 			sourceTree = "<group>";
@@ -393,6 +396,7 @@
 				AA81000000000000000000000E /* ExportFlowTests.swift in Sources */,
 				AA81000000000000000000000F /* RestoreFlowTests.swift in Sources */,
 				AA810000000000000000000010 /* CommandsFlowTests.swift in Sources */,
+				AA810000000000000000000011 /* CalendarFlowTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

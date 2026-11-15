@@ -71,6 +71,19 @@ public enum TestHooks {
         ProcessInfo.processInfo.environment["TOM_TEST_SECTION"]
     }
 
+    /// Month the Calendar screen opens on, `yyyy-MM` (read in
+    /// `CalendarView`'s init; the release script's hook-absence proof walks
+    /// this key alongside the others). Family of the keys above: a launch
+    /// seam, so a test names *which* month its month-header walk starts from
+    /// — the wall-clock month is no use as a fixture, it moves.
+    /// Deliberately *not* part of `enabled`: a value naming no month is
+    /// ignored at the call site with a log line, and honouring one would be
+    /// a launch mistake, not a test mode (`initialSection`'s reason carried
+    /// over).
+    public static var calendarMonth: String? {
+        ProcessInfo.processInfo.environment["TOM_TEST_CALENDAR_MONTH"]
+    }
+
     /// Directory the save/open panels open in. Family of the keys above: a
     /// launch seam, because the panel service remembers the last *committed*
     /// directory per client bundle id — witness: green2's dumps, where a

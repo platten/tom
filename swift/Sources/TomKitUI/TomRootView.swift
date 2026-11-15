@@ -3,8 +3,8 @@ import SwiftUI
 import TomKit
 
 /// The shell: a sidebar of destinations over a detail that shows the selected
-/// one — Due / People / Feeds — and a search field in the window toolbar,
-/// always there. Selection lives in `AppModel.selection`, not in a navigation
+/// one — Due / People / Feeds / Calendar — and a search field in the window
+/// toolbar, always there. Selection lives in `AppModel.selection`, not in a navigation
 /// stack: a row click *selects*, and the commands deep-link by setting the
 /// same property (which is why `View → Calendar Feeds…` moves this detail
 /// without any row being touched).
@@ -36,6 +36,8 @@ public struct TomRootView: View {
                         identifier: TomIdentifiers.sectionPeople)
                     row(.feeds, title: "Feeds", icon: "cloud",
                         identifier: TomIdentifiers.sectionFeeds)
+                    row(.calendar, title: "Calendar", icon: "calendar",
+                        identifier: TomIdentifiers.sectionCalendar)
                 }
             }
             // The rail keeps its 180-point floor; this SDK's modifier
@@ -47,6 +49,7 @@ public struct TomRootView: View {
             case nil, .due: DueView(model: model)
             case .people: PeopleView(model: model)
             case .feeds: FeedsView(model: model)
+            case .calendar: CalendarView(model: model)
             case .search: SearchView(model: model)
             }
         }

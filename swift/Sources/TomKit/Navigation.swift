@@ -1,7 +1,8 @@
 import Foundation
 
 /// The app's destinations: what is due today, the people behind those, the
-/// calendars they came from — the sidebar's three rows, in its order — and
+/// calendars they came from, the month they land in — the sidebar's four
+/// rows, in its order — and
 /// the search results, which have no row: the window toolbar's search field
 /// selects them by being typed into, and ⌘F by being pressed. This is what `AppModel.selection` holds —
 /// the value a screen checks to know whether it is on screen, and the
@@ -15,6 +16,7 @@ public enum TomSection: String, CaseIterable, Identifiable, Sendable {
     case due
     case people
     case feeds
+    case calendar
     case search
 
     /// Spelled out because the standard library gives no enum an `id` for

@@ -5,7 +5,8 @@ import XCTest
 // deep-linking into destinations). Row and heading identifiers are literals
 // written at each call site — the `TomAppSession` discipline; the product's
 // `TomIdentifiers` holds the same strings, and a rename the tests can't see
-// is exactly what this file is for.
+// is exactly what this file is for. The Calendar plan (Task 6) added the
+// fourth row after Feeds; this file lists all four.
 //
 // What fires a control here, after Task 4's spike and Task 8's attribute
 // dump: menu-bar leaf clicks and text typed at the focused field arrive every
@@ -40,10 +41,13 @@ final class ShellTests: XCTestCase {
         defer { app.terminate() }
 
         // The queue is what the shell shows at its first beat — the old app's home
-        // screen was the queue — and the sidebar carries three rows, each
+        // screen was the queue — and the sidebar carries four rows, each
         // titled and identified; search is the toolbar's field, not a row.
         try TomAppSession.wait(app, identifier: "due")
-        for (row, title) in [("section-due", "Due"), ("section-people", "People"), ("section-feeds", "Feeds")] {
+        for (row, title) in [
+            ("section-due", "Due"), ("section-people", "People"),
+            ("section-feeds", "Feeds"), ("section-calendar", "Calendar"),
+        ] {
             let element = TomAppSession.element(app, identifier: row)
             XCTAssertTrue(element.waitForExistence(timeout: 10), "no sidebar row \"\(row)\"")
             XCTAssertEqual(element.value as? String, title, "sidebar row \"\(row)\" must read \"\(title)\"")

@@ -139,7 +139,10 @@ struct TomApp: App {
             }
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 960, height: 700)
+        // The month grid earns a bigger opening window than the old three
+        // screens did; the 720×560 content minimum (on TomRootView) stands —
+        // the grid reflows within it.
+        .defaultSize(width: 1024, height: 768)
         .commands {
             // Empty on purpose: without it File would hold a "New Window"
             // item TOM has no use for. "Close" stays — it is SwiftUI's own

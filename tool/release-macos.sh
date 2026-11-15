@@ -44,7 +44,7 @@ while IFS= read -r bundle; do
       *x-mach-binary*) ;;
       *) continue ;;
     esac
-    count=$(strings "$binary" | grep -cE 'TOM_TEST_(DB_DIR|FEED_BASE|FEED_SPEC|SECTION|SEED|PANEL_DIR|PANEL_FILE)' || true)
+    count=$(strings "$binary" | grep -cE 'TOM_TEST_(DB_DIR|FEED_BASE|FEED_SPEC|SECTION|SEED|PANEL_DIR|PANEL_FILE|CALENDAR_MONTH)' || true)
     hooks=$((hooks + count))
   done < <(find "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" -type f -print0)
   [ "$hooks" -eq 0 ] || { echo "release bundle $bundle names $hooks TOM_TEST_* hook strings" >&2; exit 1; }

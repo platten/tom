@@ -66,7 +66,9 @@ enum TomAppSession {
     /// scratch database from it at launch (`TOM_TEST_SEED` — see TomKit's
     /// `TestSeed`), and when `section` is given TOM opens with that rail
     /// section already selected at the first frame (`TOM_TEST_SECTION` — a
-    /// `TomSection` rawValue; see TomKit's `TestHooks`), and when
+    /// `TomSection` rawValue; see TomKit's `TestHooks`), when `calendarMonth`
+    /// is given the Calendar screen opens on that month (`TOM_TEST_CALENDAR_MONTH`
+    /// — `yyyy-MM`; see TomKit's `TestHooks`), and when
     /// `panelDirectory` is given TOM's save/open panels open there
     /// (`TOM_TEST_PANEL_DIR` — the panel service's directory memory is
     /// per-bundle-id and survives launches, so a flow test that writes its
@@ -75,7 +77,7 @@ enum TomAppSession {
     /// already standing on that file, selected (`TOM_TEST_PANEL_FILE` —
     /// hand-held selection needs a keystroke channel green3 watched arrive
     /// alive in one launch and die in four, so the file is named to the
-    /// launch instead; see TomKit's `TestHooks`). All seven hooks are
+    /// launch instead; see TomKit's `TestHooks`). All eight hooks are
     /// debug-build behavior — see TomKit's `TestHooks`.
     /// Waits for the main window and for TOM to really be the active app
     /// before returning, so the first click of a test lands on its control
@@ -89,8 +91,8 @@ enum TomAppSession {
     @MainActor
     static func launch(
         dbDirectory: URL, feedBase: String? = nil, feedSpec: String? = nil,
-        seed: String? = nil, section: String? = nil, panelDirectory: URL? = nil,
-        panelFile: URL? = nil
+        seed: String? = nil, section: String? = nil, calendarMonth: String? = nil,
+        panelDirectory: URL? = nil, panelFile: URL? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
@@ -105,6 +107,9 @@ enum TomAppSession {
         }
         if let section {
             app.launchEnvironment["TOM_TEST_SECTION"] = section
+        }
+        if let calendarMonth {
+            app.launchEnvironment["TOM_TEST_CALENDAR_MONTH"] = calendarMonth
         }
         if let panelDirectory {
             app.launchEnvironment["TOM_TEST_PANEL_DIR"] = panelDirectory.path

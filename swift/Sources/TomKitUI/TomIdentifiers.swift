@@ -24,6 +24,8 @@ internal enum TomIdentifiers {
     static let sectionDue = "section-due"
     static let sectionPeople = "section-people"
     static let sectionFeeds = "section-feeds"
+    // New — the Calendar plan's fourth rail row.
+    static let sectionCalendar = "section-calendar"
 
     // People, and the person form. `add-person` is New — the floating add
     // button was unkeyed; it is the people list's last Tab stop and ⌘N's
@@ -69,6 +71,13 @@ internal enum TomIdentifiers {
     static let refreshAll = "refresh-all"
     static let sync = "sync"
 
+    // Calendar — the month screen. `calendar-title` names the month header
+    // (its AX value is the month+year a person reads); prev/next are the
+    // header's walk stops. The day cells' keys are parameterized below.
+    static let calendarTitle = "calendar-title"
+    static let calendarPrev = "calendar-prev"
+    static let calendarNext = "calendar-next"
+
     // Search, and the backup commands. `search` is New — the search
     // screen historically carried only `query` (there was no screen-level key);
     // it names the live screen for the shell's swap test, which waits for
@@ -95,6 +104,14 @@ internal enum TomIdentifiers {
 
     // Parameterized keys — the long-standing interpolations, id- and index-keyed.
     static func archived(personId: Int64) -> String { "archived-\(personId)" }
+    // New — a month-grid cell's key, riding the cell container. Built from
+    // calendar *components* of the cell's local midnight rather than a
+    // DateFormatter, so the id names the same local day the cell draws no
+    // matter where it is formatted.
+    static func calendarDay(_ day: Date) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: day)
+        return String(format: "calendar-day-%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    }
     // New — the open-item buttons historically carried tooltips but no keys;
     // the detail walk and its tests need per-item handles, named after the
     // buttons.
