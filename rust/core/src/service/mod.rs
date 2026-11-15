@@ -269,6 +269,25 @@ impl Service {
         calendar::list_upcoming(&self.conn(), Utc::now(), within_days)
     }
 
+    /// Schedule a 1:1 by hand: stored under the built-in local feed, created
+    /// on first use, with a generated `tom-<nanos>` uid that marks the row as
+    /// machine-issued rather than feed-owned (no re-sync will ever claim it).
+    /// Events always have a person, so the person is checked before anything
+    /// is written — a refusal leaves no built-in feed row behind.
+    pub fn create_event(
+        &self,
+        person_id: i64,
+        summary: &str,
+        start_at: DateTime<Utc>,
+        end_at: Option<DateTime<Utc>>,
+    ) -> Result<CalendarEvent> {
+        let conn = self.conn();
+        people::get(&conn, person_id)?;
+        let feed_id = calendar::get_or_create_local_feed(&conn)?;
+        let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
+        calendar::create_event(&conn, feed_id, format!("tom-{nanos}"), person_id, summary, start_at, end_at)
+    }
+
     // Search ------------------------------------------------------------------
 
     /// Full-text search over people, meetings, and action items in one call;
@@ -567,6 +586,7 @@ pub(crate) fn next_due_date(
 mod tests {
     use super::*;
     use crate::domain::Cadence;
+    use rusqlite::params;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -756,6 +776,117 @@ mod tests {
             svc.next_event_for_person(ada.id).unwrap().unwrap().summary,
             "1:1 Ada — moved"
         );
+    }
+
+    #[test]
+    fn create_event_lands_on_the_local_feed_once() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+
+        let ev = svc
+            .create_event(ada.id, "1:1 with Ada", Utc::now() + Duration::days(3), None)
+            .unwrap();
+        assert_eq!(ev.person_id, Some(ada.id));
+        assert_eq!(ev.summary, "1:1 with Ada");
+        assert!(ev.uid.starts_with("tom-"));
+
+        // A second manual event joins the *same* built-in feed row — no
+        // duplicate (source_kind, source) pair.
+        let again = svc
+            .create_event(ada.id, "1:1 with Ada", Utc::now() + Duration::days(10), None)
+            .unwrap();
+        assert_eq!(again.feed_id, ev.feed_id);
+
+        let local: i64 = svc
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM calendar_feeds WHERE source_kind = 'file' AND source = 'tom-local'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(local, 1);
+        assert_eq!(svc.get_feed(ev.feed_id).unwrap().label, "TOM");
+
+        // And the events are real rows for the ordinary reads.
+        assert_eq!(svc.upcoming_events(14).unwrap().len(), 2);
+        assert_eq!(svc.next_event_for_person(ada.id).unwrap().unwrap().id, ev.id);
+    }
+
+    #[test]
+    fn create_event_requires_an_existing_person() {
+        let svc = Service::open_in_memory().unwrap();
+        let missing = svc.create_event(999, "1:1", Utc::now() + Duration::days(1), None);
+        assert!(matches!(missing, Err(crate::TomError::NotFound { .. })));
+        // Events always have a person, and a refusal writes nothing — not even
+        // the built-in feed row.
+        assert!(svc.list_feeds().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reads_report_the_override_time_and_filter_on_it() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::None);
+        d.email = Some("ada@example.com".into());
+        let ada = svc.create_person(&d).unwrap();
+        svc.sync_feed(
+            "Work",
+            FeedSourceKind::Url,
+            "https://x/feed.ics",
+            &vcalendar(&[
+                "BEGIN:VEVENT",
+                "UID:e1@feed",
+                "SUMMARY:1:1 Ada",
+                "DTSTART:20270601T140000Z",
+                "ATTENDEE:mailto:ada@example.com",
+                "END:VEVENT",
+            ]),
+            None,
+        )
+        .unwrap();
+
+        // No override yet: the feed's own value, byte for byte.
+        let base = chrono::DateTime::parse_from_rfc3339("2027-06-01T14:00:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let upcoming = svc.upcoming_events(400).unwrap();
+        assert_eq!(upcoming[0].start_at, base);
+        assert_eq!(upcoming[0].end_at, None);
+
+        // An override (written by direct SQL here; `edit_event` is Task 2's
+        // door) replaces the reported times at every read…
+        let moved = chrono::DateTime::parse_from_rfc3339("2027-05-20T09:00:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        let moved_end = chrono::DateTime::parse_from_rfc3339("2027-05-20T09:30:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        svc.conn()
+            .execute(
+                "UPDATE calendar_events SET start_override_at = ?1, end_override_at = ?2",
+                params![crate::domain::fmt_dt(moved), crate::domain::fmt_dt(moved_end)],
+            )
+            .unwrap();
+        let upcoming = svc.upcoming_events(400).unwrap();
+        assert_eq!((upcoming[0].start_at, upcoming[0].end_at), (moved, Some(moved_end)));
+        let next = svc.next_event_for_person(ada.id).unwrap().unwrap();
+        assert_eq!((next.start_at, next.end_at), (moved, Some(moved_end)));
+
+        // …and the window filter speaks the effective time too: an event whose
+        // override puts it in the past is out of the upcoming window even
+        // though the feed's own value is still inside it.
+        svc.conn()
+            .execute(
+                "UPDATE calendar_events SET start_override_at = ?1",
+                params![crate::domain::fmt_dt(
+                    chrono::DateTime::parse_from_rfc3339("2025-01-01T09:00:00+00:00")
+                        .unwrap()
+                        .with_timezone(&Utc)
+                )],
+            )
+            .unwrap();
+        assert!(svc.upcoming_events(400).unwrap().is_empty());
+        assert!(svc.next_event_for_person(ada.id).unwrap().is_none());
     }
 
     #[test]

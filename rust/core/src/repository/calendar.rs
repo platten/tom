@@ -18,7 +18,21 @@ pub struct ImportReport {
     pub updated: i64,
 }
 
-const EVENT_COLS: &str = "id, feed_id, uid, person_id, summary, attendees, start_at, end_at";
+/// The `calendar_events` columns every event read selects. The two times are
+/// the *effective* ones: a manual override hides the feed's own value
+/// (`0004_event_overrides.sql`), and an event nobody has touched reads
+/// byte-identically to before the override columns existed — which is what
+/// keeps the wire shape and the golden fixtures untouched.
+const EVENT_COLS: &str = "id, feed_id, uid, person_id, summary, attendees, \
+    COALESCE(start_override_at, start_at) AS start_at, \
+    COALESCE(end_override_at, end_at) AS end_at";
+
+/// The effective-start expression, spelled out wherever a query filters or
+/// orders on it — the same value `EVENT_COLS` reports, so a window never
+/// filters on one clock while showing another. (`idx_events_start` indexes the
+/// base column and can no longer serve these scans; the table holds one
+/// person's 1:1s, so a full scan is the honest plan.)
+const EFFECTIVE_START: &str = "COALESCE(start_override_at, start_at)";
 const FEED_COLS: &str = "id, label, source_kind, source, etag, last_sync_at, last_checked_at";
 
 fn attendees_to_db(attendees: &[String]) -> String {
@@ -286,7 +300,7 @@ pub fn next_event_for_person(
 ) -> Result<Option<CalendarEvent>> {
     let sql = format!(
         "SELECT {EVENT_COLS} FROM calendar_events
-         WHERE person_id = ?1 AND start_at > ?2 ORDER BY start_at ASC LIMIT 1"
+         WHERE person_id = ?1 AND {EFFECTIVE_START} > ?2 ORDER BY {EFFECTIVE_START} ASC LIMIT 1"
     );
     Ok(fetch_events(conn, &sql, &[&person_id, &fmt_dt(now)])?.into_iter().next())
 }
@@ -300,7 +314,7 @@ pub fn list_upcoming(
     let end = now + Duration::days(within_days);
     let sql = format!(
         "SELECT {EVENT_COLS} FROM calendar_events
-         WHERE start_at > ?1 AND start_at < ?2 ORDER BY start_at ASC"
+         WHERE {EFFECTIVE_START} > ?1 AND {EFFECTIVE_START} < ?2 ORDER BY {EFFECTIVE_START} ASC"
     );
     fetch_events(conn, &sql, &[&fmt_dt(now), &fmt_dt(end)])
 }
@@ -309,4 +323,53 @@ pub fn list_upcoming(
 pub fn list_events_all(conn: &Connection) -> Result<Vec<CalendarEvent>> {
     let sql = format!("SELECT {EVENT_COLS} FROM calendar_events ORDER BY id ASC");
     fetch_events(conn, &sql, &[])
+}
+
+/// The built-in feed manual events live under, created on first use and
+/// reused after. A file feed at a source no path can name ("tom-local"): the
+/// Feeds screen shows it honestly as local content, and no fetch will ever
+/// overwrite what a person scheduled by hand. The no-op `DO UPDATE` keeps the
+/// row's own label — the conflict still has to yield a `RETURNING` id.
+pub fn get_or_create_local_feed(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "INSERT INTO calendar_feeds (label, source_kind, source) VALUES ('TOM', 'file', 'tom-local')
+         ON CONFLICT(source_kind, source) DO UPDATE SET label = calendar_feeds.label
+         RETURNING id",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Insert one manually scheduled event under `feed_id`. The person must exist
+/// — an event always has one — and is stored straight, because a hand-written
+/// event has no attendee list to match against. The row comes back through
+/// the ordinary mapper, so what the caller reads is what every read will show.
+pub fn create_event(
+    conn: &Connection,
+    feed_id: i64,
+    uid: String,
+    person_id: i64,
+    summary: &str,
+    start_at: DateTime<Utc>,
+    end_at: Option<DateTime<Utc>>,
+) -> Result<CalendarEvent> {
+    let summary = required_text(summary, "event summary")?;
+    let person_ok: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM people WHERE id = ?1",
+        params![person_id],
+        |r| r.get(0),
+    )?;
+    if person_ok == 0 {
+        return Err(TomError::NotFound { entity: "person", id: person_id });
+    }
+    let id: i64 = conn.query_row(
+        "INSERT INTO calendar_events (feed_id, uid, person_id, summary, attendees, start_at, end_at)
+         VALUES (?1, ?2, ?3, ?4, '', ?5, ?6) RETURNING id",
+        params![feed_id, uid, person_id, summary, fmt_dt(start_at), end_at.map(fmt_dt)],
+        |r| r.get(0),
+    )?;
+    fetch_events(conn, &format!("SELECT {EVENT_COLS} FROM calendar_events WHERE id = ?1"), &[&id])?
+        .into_iter()
+        .next()
+        .ok_or(TomError::NotFound { entity: "calendar event", id })
 }
