@@ -29,6 +29,13 @@ import TomKit
 /// the end as it stands" but never "clear the end" — saving such an edit
 /// gives the event the end on screen. That is the sheet being honest about
 /// what it shows rather than hiding a future it cannot remove.
+///
+/// Two seed-and-compose rules ride alongside, and `CalendarSheetRulesTests`
+/// pins them: the edit sheet seeds its picker only with a person it can
+/// actually offer (an archived person's raw id is no selection, and the
+/// "Add a person first." gate must see that), and an end time composing
+/// before the start rolls forward one day — an event stored across midnight
+/// survives an untouched save with exactly the instants it had.
 @MainActor
 struct AddEventSheet: View {
     private let model: AppModel
@@ -213,8 +220,10 @@ struct EditEventSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     /// Seeded with the event's own person — nil exactly when the event has
-    /// none, which is when Save stays shut until a name is chosen (Review
-    /// Focus 4: even this door cannot save an ownerless event).
+    /// none or its saved person is not on this screen's active list (see
+    /// `prefilledPerson`), which is when Save stays shut until a name is
+    /// chosen (Review Focus 4: even this door cannot save an ownerless
+    /// event — nor one owned by a person it cannot show).
     @State private var personPick: Int64?
     @State private var date: Date
     @State private var start: Date
@@ -239,7 +248,36 @@ struct EditEventSheet: View {
         // has no way to say "clear the end", so an event edited at all ends
         // up with the end this picker shows — said, not hidden.
         self.end = event.endAt ?? event.startAt.addingTimeInterval(3600)
-        self._personPick = State(initialValue: event.personId)
+        self._personPick = State(
+            initialValue: Self.prefilledPerson(eventPersonId: event.personId, offering: people)
+        )
+    }
+
+    /// The stored person id, kept only when `people` actually contains that
+    /// person. Seeding the raw id otherwise was a reviewed defect: an
+    /// archived or deleted person is not on the screen's active list, so the
+    /// picker rendered an empty selection while `personPick` held a value —
+    /// "Add a person first." never appeared, Save stayed enabled, and the
+    /// save rewrote the same invisible id. An id the picker cannot show is
+    /// no selection: nil, which arms the gate and disables Save.
+    static func prefilledPerson(eventPersonId: Int64?, offering people: [Person]) -> Int64? {
+        people.first { $0.id == eventPersonId }?.id
+    }
+
+    /// The end picker's time composed onto the edited day, rolled forward one
+    /// day exactly when it would land before the composed start. An event
+    /// stored across midnight (23:30 → 00:30 the next day) reads its end
+    /// picker as the small wall-clock time, and composing that back onto the
+    /// start's day parked it nearly a day behind the instant it replaced —
+    /// written into the override columns, where no re-sync could repair it.
+    /// With the roll an untouched save is the identity, and a moved end means
+    /// what it says; an end equal to the start stays equal — a feed may
+    /// declare a zero-length event, and that answer should survive the save.
+    static func composedEnd(day: Date, start: Date, end: Date) -> Date {
+        let composedStart = AddEventSheet.moment(day: day, time: start)
+        let composedEnd = AddEventSheet.moment(day: day, time: end)
+        guard composedEnd < composedStart else { return composedEnd }
+        return Calendar.current.date(byAdding: .day, value: 1, to: composedEnd) ?? composedEnd
     }
 
     var body: some View {
@@ -315,7 +353,7 @@ struct EditEventSheet: View {
                 id: event.id,
                 personId: personPick,
                 startAt: AddEventSheet.moment(day: date, time: start),
-                endAt: AddEventSheet.moment(day: date, time: end)
+                endAt: Self.composedEnd(day: date, start: start, end: end)
             )
             saved()
             dismiss()

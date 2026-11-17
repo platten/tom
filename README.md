@@ -153,15 +153,20 @@ synced ones, so the due queue, next-meeting and search see them with no special
 cases. A hand-made event shares the same re-sync story as a synced one, because
 a person's correction never lives inside the values a fetch owns: `edit_event`
 writes provided times to the override columns `start_override_at` /
-`end_override_at` (migration `0004_event_overrides.sql`) and every read sees
-`COALESCE(start_override_at, start_at)` — base columns untouched, so the next
-feed fetch rewrites its own values and the edited times stand (the base column
-keeps what the feed said; only the override is cleared to let it show again —
-this wire can replace an end but not clear one). The JSON backup exports the
-COALESCEd effective rows, so a backup/restore round trip folds an edited time
-into the base value: after restoring, the edit survives and its provenance —
-which number was the feed's and which the person's — does not, an accepted
-trade recorded where it can be found.
+`end_override_at` (migration `0004_event_overrides.sql`) and a hand-assigned
+person to the sibling column `person_override_id` (migration
+`0005_person_override.sql`), and every read sees each override COALESCEd over
+its own base column — `person_override_id` over `person_id`, the column
+attendee matching recomputes on every fetch — so base columns stay untouched
+and a re-sync rewrites only its own matched numbers and times while edits
+stand. The wire has no way to clear an override — `null` means "leave as is" —
+so a corrected field stays corrected and an end can be replaced but never
+removed. The JSON backup exports the COALESCEd effective rows, so a
+backup/restore round trip folds edits into base values: after restoring, the
+edit survives and its provenance — which number was the feed's and which the
+person's, which attendee match put a person on an event and which hand
+assignment kept it there — does not, an accepted trade recorded where it can
+be found.
 
 Transient reports go through a queue (`TomKit/ReportQueue.swift`): sentences
 stack and appear in order, so back-to-back operations both report, but a bar

@@ -18,12 +18,14 @@ pub struct ImportReport {
     pub updated: i64,
 }
 
-/// The `calendar_events` columns every event read selects. The two times are
-/// the *effective* ones: a manual override hides the feed's own value
-/// (`0004_event_overrides.sql`), and an event nobody has touched reads
-/// byte-identically to before the override columns existed — which is what
-/// keeps the wire shape and the golden fixtures untouched.
-const EVENT_COLS: &str = "id, feed_id, uid, person_id, summary, attendees, \
+/// The `calendar_events` columns every event read selects. The person and the
+/// two times are the *effective* ones: a manual override hides the feed's own
+/// value (`0004_event_overrides.sql`, `0005_person_override.sql`), and an
+/// event nobody has touched reads byte-identically to before the override
+/// columns existed — which is what keeps the wire shape and the golden
+/// fixtures untouched.
+const EVENT_COLS: &str = "id, feed_id, uid, \
+    COALESCE(person_override_id, person_id) AS person_id, summary, attendees, \
     COALESCE(start_override_at, start_at) AS start_at, \
     COALESCE(end_override_at, end_at) AS end_at";
 
@@ -33,6 +35,10 @@ const EVENT_COLS: &str = "id, feed_id, uid, person_id, summary, attendees, \
 /// base column and can no longer serve these scans; the table holds one
 /// person's 1:1s, so a full scan is the honest plan.)
 const EFFECTIVE_START: &str = "COALESCE(start_override_at, start_at)";
+/// The effective-person expression, spelled out wherever a query filters on
+/// it — the same value `EVENT_COLS` reports, so a person's own next 1:1 never
+/// hides an event the calendar screen shows them as owning.
+const EFFECTIVE_PERSON: &str = "COALESCE(person_override_id, person_id)";
 const FEED_COLS: &str = "id, label, source_kind, source, etag, last_sync_at, last_checked_at";
 
 fn attendees_to_db(attendees: &[String]) -> String {
@@ -300,7 +306,7 @@ pub fn next_event_for_person(
 ) -> Result<Option<CalendarEvent>> {
     let sql = format!(
         "SELECT {EVENT_COLS} FROM calendar_events
-         WHERE person_id = ?1 AND {EFFECTIVE_START} > ?2 ORDER BY {EFFECTIVE_START} ASC LIMIT 1"
+         WHERE {EFFECTIVE_PERSON} = ?1 AND {EFFECTIVE_START} > ?2 ORDER BY {EFFECTIVE_START} ASC LIMIT 1"
     );
     Ok(fetch_events(conn, &sql, &[&person_id, &fmt_dt(now)])?.into_iter().next())
 }
@@ -336,13 +342,15 @@ pub fn list_between(
     fetch_events(conn, &sql, &[&fmt_dt(start), &fmt_dt(end)])
 }
 
-/// Apply a manual edit: each `None` leaves its field as it stands. Times are
-/// written to the override columns only — the base columns stay untouched for
-/// every event, local included — because overrides win at read time (this
-/// file's `EVENT_COLS`), so one write rule keeps one read path. A provided
-/// `end_at` replaces the stored end: the wire has no way to say "clear the
-/// end", and that is accepted. Assigning a person requires the person to
-/// exist; `None` never un-assigns.
+/// Apply a manual edit: each `None` leaves its field as it stands. Person and
+/// times are written to the override columns only — the base columns belong to
+/// the attendee matcher and the feed and stay untouched for every event, local
+/// included — because overrides win at read time (this file's `EVENT_COLS`),
+/// so one write rule keeps one read path, and the next fetch of the owning
+/// feed snaps back nothing a person corrected. A provided `end_at` replaces
+/// the stored end: the wire has no way to say "clear the end", and that is
+/// accepted. Assigning a person requires the person to exist; `None` never
+/// un-assigns.
 pub fn edit_event(
     conn: &Connection,
     id: i64,
@@ -362,7 +370,7 @@ pub fn edit_event(
     }
     let n = conn.execute(
         "UPDATE calendar_events
-         SET person_id = COALESCE(?1, person_id),
+         SET person_override_id = COALESCE(?1, person_override_id),
              start_override_at = COALESCE(?2, start_override_at),
              end_override_at = COALESCE(?3, end_override_at)
          WHERE id = ?4",

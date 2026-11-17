@@ -1008,6 +1008,52 @@ mod tests {
     }
 
     #[test]
+    fn an_assigned_person_survives_the_next_resync() {
+        // Review Focus 4 carried to its full shape: a manual assignment is a
+        // person's correction exactly like a retimed hour, so it must live
+        // where the next fetch of the owning feed cannot reach it. Re-syncing
+        // the same ICS keeps the assignment at every read, while the feed's
+        // own match — nobody, here — stands untouched in the base column.
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::None);
+        d.email = Some("ada@example.com".into());
+        let ada = svc.create_person(&d).unwrap();
+        let feed = || {
+            vcalendar(&[
+                "BEGIN:VEVENT",
+                "UID:e1@feed",
+                "SUMMARY:Studio class",
+                "DTSTART:20270601T140000Z",
+                "ATTENDEE:mailto:nobody@example.com",
+                "END:VEVENT",
+            ])
+        };
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &feed(), None).unwrap();
+        let ev = svc.upcoming_events(400).unwrap().pop().unwrap();
+        assert_eq!(ev.person_id, None);
+
+        let assigned = svc.edit_event(ev.id, Some(ada.id), None, None).unwrap();
+        assert_eq!(assigned.person_id, Some(ada.id));
+
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &feed(), None).unwrap();
+        let after = svc.upcoming_events(400).unwrap().pop().unwrap();
+        assert_eq!(after.person_id, Some(ada.id));
+        // The person's own door reads through the assignment too: the next
+        // 1:1 for Ada is this event even after the feed spoke again.
+        assert_eq!(svc.next_event_for_person(ada.id).unwrap().map(|e| e.id), Some(ev.id));
+        // The feed's own match stands where the feed put it: still nobody.
+        let base: Option<i64> = svc
+            .conn()
+            .query_row(
+                "SELECT person_id FROM calendar_events WHERE id = ?1",
+                params![ev.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(base, None);
+    }
+
+    #[test]
     fn edit_event_assigns_an_unassigned_person_and_never_unassigns() {
         // Review Focus 4: an event whose attendee matched nobody still has a
         // door to a person — and no door out of one.

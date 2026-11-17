@@ -11,6 +11,7 @@ const MIGRATION_0001: &str = include_str!("migrations/0001_init.sql");
 const MIGRATION_0002: &str = include_str!("migrations/0002_feed_check.sql");
 const MIGRATION_0003: &str = include_str!("migrations/0003_settings.sql");
 const MIGRATION_0004: &str = include_str!("migrations/0004_event_overrides.sql");
+const MIGRATION_0005: &str = include_str!("migrations/0005_person_override.sql");
 
 fn apply_pragmas(conn: &Connection, file_backed: bool) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -29,6 +30,7 @@ fn apply_migrations(conn: &mut Connection) -> Result<()> {
         rusqlite_migration::M::up(MIGRATION_0002),
         rusqlite_migration::M::up(MIGRATION_0003),
         rusqlite_migration::M::up(MIGRATION_0004),
+        rusqlite_migration::M::up(MIGRATION_0005),
     ]);
     migrations.validate()?;
     // `to_latest` handles both file-backed and in-memory connections.
