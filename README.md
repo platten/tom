@@ -34,7 +34,7 @@ hand-written JSON-over-C `ffi/` surface.
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
   launched behavior). `Navigation.swift` holds `TomSection` — the
-  destinations: Due, People, Feeds and Calendar (the sidebar's rows) and the
+  destinations: Due, Calendar, People and Feeds (the sidebar's rows) and the
   search results (no row; the toolbar's search field selects them).
 - `app/macos/` — the Xcode project. `Runner/TomApp.swift` is the whole shell:
   it opens the database through the production path (`openDefaultTom`), hands

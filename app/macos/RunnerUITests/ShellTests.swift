@@ -6,7 +6,8 @@ import XCTest
 // written at each call site — the `TomAppSession` discipline; the product's
 // `TomIdentifiers` holds the same strings, and a rename the tests can't see
 // is exactly what this file is for. The Calendar plan (Task 6) added the
-// fourth row after Feeds; this file lists all four.
+// fourth row; a later decision (2026-11-17) moved Calendar to stand second,
+// right after Due — the row order is pinned below as well as listed.
 //
 // What fires a control here, after Task 4's spike and Task 8's attribute
 // dump: menu-bar leaf clicks and text typed at the focused field arrive every
@@ -51,6 +52,20 @@ final class ShellTests: XCTestCase {
             let element = TomAppSession.element(app, identifier: row)
             XCTAssertTrue(element.waitForExistence(timeout: 10), "no sidebar row \"\(row)\"")
             XCTAssertEqual(element.value as? String, title, "sidebar row \"\(row)\" must read \"\(title)\"")
+        }
+        // The order the rows paint in is part of the shell's promise — the
+        // month sits second, right after the queue — and this is the only
+        // witness that can see it: nothing else in the suite reads a row's
+        // position. Frames are trustworthy here (the calendar cell test
+        // already trusts containment); comparing each pair's vertical centre
+        // reads top-to-bottom order without caring where the gaps fall.
+        let topToBottom = ["section-due", "section-calendar", "section-people", "section-feeds"]
+            .map { TomAppSession.element(app, identifier: $0) }
+        for (earlier, later) in zip(topToBottom, topToBottom.dropFirst()) {
+            XCTAssertLessThan(
+                earlier.frame.midY, later.frame.midY,
+                "sidebar rows out of order: \"\(earlier.identifier)\" must sit above \"\(later.identifier)\""
+            )
         }
         XCTAssertFalse(
             TomAppSession.element(app, identifier: "section-search").exists,
