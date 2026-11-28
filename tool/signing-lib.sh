@@ -91,21 +91,17 @@ tom_run() {
   "$@"
 }
 
-# tom_capture <var> <cmd...> — runs the command, leaves its stdout in <var>
-# and echoes it. A dry run leaves the literal marker instead, so whatever
-# parsing follows still has something to look at.
+# tom_capture <cmd...> — echoes the command, runs it, and yields its stdout;
+# a dry run prints the literal marker instead, so whatever parsing follows
+# still has something to look at. Callers capture it with out=$(tom_capture ...)
+# and see the command's real exit code in $?.
 tom_capture() {
-  local var="$1"
-  shift
   printf '$ %s\n' "$(tom_pretty "$@")" >&2
   if tom_dry; then
-    printf -v "$var" '%s' '(dry run)'
+    printf '%s\n' '(dry run)'
     return 0
   fi
-  local out
-  out=$("$@")
-  printf -v "$var" '%s' "$out"
-  printf '%s\n' "$out"
+  "$@"
 }
 
 # The built release bundle, when a script is called without one.
@@ -187,4 +183,44 @@ tom_bundle_version() {
   short=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist" 2>/dev/null || echo 0)
   build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist" 2>/dev/null || echo 0)
   if [ "$short" = "$build" ]; then printf '%s' "$short"; else printf '%s+%s' "$short" "$build"; fi
+}
+
+# Submit an artifact to Apple's notarization service ($1), wait for the
+# verdict, then staple and validate the ticket into $2. The ticket binds to
+# the exact bytes Apple received, so $1 is the artifact Apple sees — a ditto
+# zip of a bundle for a .app, the .dmg itself for a disk image — while $2 is
+# the artifact the ticket is embedded into. Nothing may touch $2 after
+# stapling: the ticket covers the bytes as of the submission.
+tom_notarize() {
+  local submitted="$1" stapled="$2" out="" rc
+  set +e
+  out=$(tom_capture xcrun notarytool submit "$submitted" \
+    --keychain-profile "$TOM_NOTARY_PROFILE" --wait \
+    --no-progress --output-format json)
+  rc=$?
+  set -e
+  if tom_dry; then
+    tom_run xcrun stapler staple "$stapled"
+    tom_run xcrun stapler validate "$stapled"
+    printf 'would be notarized and stapled: %s\n' "$stapled"
+    return 0
+  fi
+  case "$out" in
+    *'"status": "Accepted"'*|*'"status":"Accepted"'*) : ;;
+    *)
+      # A submission that fails to even print a UUID (wrong profile, offline)
+      # must still print the log pointer — pipefail would otherwise kill the
+      # script silently before the message reaches stderr.
+      local id
+      id=$(printf '%s' "$out" |
+        grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' |
+        head -1 || true)
+      echo "notarization did not come back Accepted (exit $rc, submission ${id:-unknown})" >&2
+      echo "  xcrun notarytool log ${id:-<submission-id>} --keychain-profile $TOM_NOTARY_PROFILE" >&2
+      return 1
+      ;;
+  esac
+  tom_run xcrun stapler staple "$stapled"
+  tom_run xcrun stapler validate "$stapled"
+  echo "notarized and stapled: $stapled"
 }

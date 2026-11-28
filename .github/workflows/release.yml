@@ -1,20 +1,20 @@
-# Release for TOM: build, sign, notarize, package, and attach the zip to a
+# Release for TOM: build, sign, notarize, package, and attach the DMG to a
 # GitHub Release — the same shape tool/distribute-macos.sh produces locally,
 # driven by an Apple account rather than this machine.
 #
 # Trigger is a v* tag (the version in app/macos/Runner/Info.plist drives the
-# zip name via the bundle's CFBundleShortVersionString/CFBundleVersion).
+# DMG name via the bundle's CFBundleShortVersionString/CFBundleVersion).
 # Tags come from a human or a release process, never from this workflow.
 #
 # The release is not allowed to look like a signed release when it is not one.
 # If the signing/notarization credentials are not configured, the job fails
-# with the exact missing pieces instead of shipping an ad-hoc zip labeled
+# with the exact missing pieces instead of shipping an ad-hoc DMG labeled
 # "ready to ship". With real credentials it runs the repo's normal pipeline:
 # release build (Embed Rust bridge), icon regen, dylib embed check, the
 # hook-absence proof (no Mach-O may name a TOM_TEST_* key), real signing
 # (hardened runtime + timestamp, innermost-first), notarization and stapling,
-# and packaging via ditto into dist/tom-<version>.zip — then uploads the zip
-# as the run artifact and creates the GitHub Release with it.
+# and packaging into dist/tom-<version>.dmg — then uploads the DMG as the
+# run artifact and creates the GitHub Release with it.
 #
 # Credentials (see README, "Releases"):
 #   secrets:
@@ -147,22 +147,22 @@ jobs:
           # needed here, and env is the documented override).
           ./tool/distribute-macos.sh
 
-      - name: Upload the zip as the run artifact
+      - name: Upload the DMG as the run artifact
         uses: actions/upload-artifact@v5
         with:
           name: tom-${{ github.ref_name }}
-          path: dist/*.zip
+          path: dist/*.dmg
 
       - name: Create or update the GitHub Release
         run: |
           set -euo pipefail
-          zip="$(find dist -maxdepth 1 -name '*.zip' | sort | head -1)"
-          [ -n "$zip" ] || { echo "::error::no zip in dist/" >&2; exit 1; }
+          dmg="$(find dist -maxdepth 1 -name '*.dmg' | sort | head -1)"
+          [ -n "$dmg" ] || { echo "::error::no DMG in dist/" >&2; exit 1; }
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            # Existing release for the tag: replace its zip artifact only.
-            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+            # Existing release for the tag: replace its DMG artifact only.
+            gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$zip" \
+            gh release create "$GITHUB_REF_NAME" "$dmg" \
               --title "$GITHUB_REF_NAME" --generate-notes
           fi
         env:

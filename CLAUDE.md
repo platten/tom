@@ -61,7 +61,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 
 Signing config: `tool/signing.env` (gitignored; `signing.example.env` is the template). Env beats file; `TOM_DRY_RUN=1` prints instead of running.
 
-CI & releases live in `.github/workflows/` (macos-26, one runner for both): `ci.yml` runs `./tool/dev.sh` on every PR and push to main — no secrets, nothing beyond the image and the repo; the UI suite stays local/manual. `release.yml` on a `v*` tag runs `tool/distribute-macos.sh` (release build, hook-absence proof, real signing + notarization + stapling, ditto zip) and publishes the zip to a GitHub Release — it fails early with the exact missing pieces rather than shipping an ad-hoc artifact as "ready to ship" (see README, "Continuous integration"). No `signing.env` in CI — env vars beat the (absent) file.
+CI & releases live in `.github/workflows/` (macos-26, one runner for both): `ci.yml` runs `./tool/dev.sh` on every PR and push to main — no secrets, nothing beyond the image and the repo; the UI suite stays local/manual. `release.yml` on a `v*` tag runs `tool/distribute-macos.sh` (release build, hook-absence proof, real signing + notarization + stapling, DMG) and publishes the DMG to a GitHub Release — it fails early with the exact missing pieces rather than shipping an ad-hoc artifact as "ready to ship" (see README, "Continuous integration"). No `signing.env` in CI — env vars beat the (absent) file.
 
 ## Architecture
 

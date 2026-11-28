@@ -215,7 +215,7 @@ cap '(cd swift && swift test)' "$([ "$swift_ready" = yes ] && echo ready || echo
 cap './tool/dev.sh'           "$([ "$app_ready" = yes ] && echo ready || echo 'not yet — its xcodebuild step wants licensed full Xcode')"
 cap 'the RunnerUITests suite' "$([ "$app_ready" = yes ] && echo 'ready — with the screen unlocked, nothing else building, ~35 min' || echo 'not yet — it is exactly ./tool/dev.sh plus a launched app')"
 cap './tool/release-macos.sh' "$([ "$app_ready" = yes ] && echo 'ready (ad-hoc mode without an identity)' || echo 'not yet — it starts with a release xcodebuild')"
-cap './tool/distribute-macos.sh' "$([ "$app_ready" = yes ] && echo 'ready — a real notarized zip additionally needs signing.env + identity + notary profile (sign-macos.sh status)' || echo 'not yet')"
+cap './tool/distribute-macos.sh' "$([ "$app_ready" = yes ] && echo 'ready — a real notarized DMG additionally needs signing.env + identity + notary profile (sign-macos.sh status)' || echo 'not yet')"
 
 if [ "$verify" = yes ]; then
   header 'verification'

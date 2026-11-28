@@ -463,23 +463,27 @@ here, there being nothing to sign with.
 ```sh
 ./tool/sign-macos.sh status    # what is configured, what is still missing
 ./tool/release-macos.sh        # build, sign or check, verify
-./tool/notarize-macos.sh       # submit, wait for Apple, staple the ticket
-./tool/distribute-macos.sh     # all of it, then dist/tom-<version>.zip
+./tool/notarize-macos.sh       # submit the bundle, wait for Apple, staple the ticket
+./tool/make-dmg.sh             # wrap the bundle in a DMG, sign and notarize it
+./tool/distribute-macos.sh     # all of it, then dist/tom-<version>.dmg
 ```
 
 Once a Developer ID Application certificate is in the keychain and `xcrun
 notarytool store-credentials` has saved a profile, filling those two keys in
 `tool/signing.env` is the entire upgrade: the same commands start signing,
 notarizing and stapling. Stapling is what lets a first launch pass Gatekeeper
-with no network. Until then `distribute-macos.sh` labels its zip an ad-hoc,
+with no network. Until then `distribute-macos.sh` labels its DMG an ad-hoc,
 local-only artifact — `spctl --assess` answers `rejected` for such a bundle,
 which is the honest verdict — rather than handing over something that will fail
 on someone else's Mac. What is *not* verified here is the identity and
 notarization exchange itself; that needs the account. Everything around it is:
 target enumeration and innermost-first ordering, the uncovered-Mach-O check
-(fails the build rather than shipping a binary nothing signed), packaging via
-`ditto` — which keeps framework symlinks and signature metadata that Info-Zip
-would flatten — and a zip that round-trips back into a bundle passing
+(fails the build rather than shipping a binary nothing signed), packaging —
+the bundle is staged into the DMG with `ditto`, which carries its signature
+and metadata through untouched, packed with `hdiutil`, then signed,
+notarized and stapled as the DMG it is: a ticket binds to the exact bytes
+Apple received, so the bundle's own ticket does not cover the outer image the
+recipient downloads — and a DMG that round-trips back into a bundle passing
 `codesign --verify --strict`.
 
 One-time Xcode setup on this machine: Xcode is installed but Command Line
@@ -514,21 +518,23 @@ same scripts the local loop uses rather than re-implementing it:
   and needs the screen unlocked — the same position `dev.sh` already takes),
   so it stays local and manual.
 - `.github/workflows/release.yml` (**Release**) — on a `v*` tag, builds the
-  Release bundle and publishes it as a GitHub Release with the zip attached.
+  Release bundle and publishes it as a GitHub Release with the DMG attached.
   It runs the repo's normal pipeline rather than redoing the release by hand:
   icon regen, the Release build (Embed Rust bridge), the dylib embed check,
   the `TOM_TEST_*` hook-absence proof (a bundle that names a key fails before
   it is signed), real signing (hardened runtime + secure timestamp,
   innermost-first), notarization and stapling via the notarytool keychain
-  profile, and packaging via `ditto` into `dist/tom-<version>.zip` — then
-  uploads the zip as the run artifact and either creates the release with the
-  zip attached or replaces the zip on the existing release for the same tag.
-  The version comes from the bundle's `Info.plist`, so the zip is named for
-  the version in the project, not for whatever tag was pushed.
+  profile, and packaging into `dist/tom-<version>.dmg` — the DMG is itself
+  signed, notarized and stapled, since the ticket it carries binds to the
+  outer artifact the recipient downloads — then uploads the DMG as the run
+  artifact and either creates the release with the DMG attached or replaces
+  the DMG on the existing release for the same tag. The version comes from
+  the bundle's `Info.plist`, so the DMG is named for the version in the
+  project, not for whatever tag was pushed.
 
 The release workflow is deliberately unwilling to look like a signed release
 when it is not one: if the credentials are not configured, the job fails early
-with the exact missing pieces instead of uploading an ad-hoc zip labeled
+with the exact missing pieces instead of uploading an ad-hoc DMG labeled
 "ready to ship". The credentials it wants:
 
 - **secrets**
@@ -545,6 +551,6 @@ No `signing.env` in the repo, no private key anywhere except the one secret,
 and no release-specific tooling: the workflow decodes the `.p12` into a
 throwaway keychain inside the ephemeral runner, imports the identity into it,
 verifies it is present, registers the notarytool keychain profile, and only
-then builds. Nothing but `dist/tom-<version>.zip` and the release itself is
+then builds. Nothing but `dist/tom-<version>.dmg` and the release itself is
 left behind. Manual runs are tag pushes, not buttons — after a failed release,
 re-pushing the tag (or deleting and re-creating the release) is the path.
