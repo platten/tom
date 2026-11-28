@@ -132,7 +132,12 @@ EOF
   tom_show_identity "$app"
 
   if [ -n "$TOM_TEAM_ID" ] && tom_signing_real && ! tom_dry; then
-    codesign -dvv "$app" 2>&1 | grep -q "TeamIdentifier=$TOM_TEAM_ID\$" || {
+    # Captured into a variable, not piped into grep -q: grep exits at the
+    # first match, the pipe closes under codesign, and pipefail then reports
+    # the pipeline as failed even when the team id is on the line.
+    local dvv=""
+    dvv=$(codesign -dvv "$app" 2>&1) || dvv=""
+    grep -q "TeamIdentifier=$TOM_TEAM_ID\$" <<< "$dvv" || {
       echo "signed bundle does not carry team id $TOM_TEAM_ID" >&2
       return 1
     }
