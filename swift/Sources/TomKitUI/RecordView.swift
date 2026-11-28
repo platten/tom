@@ -62,6 +62,17 @@ struct RecordView: View {
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops in body order: the date, the three prose fields, the
@@ -162,9 +173,11 @@ struct RecordView: View {
             // over the pane and has no confirm of its own beneath this — so
             // its report is simply on while it is open, and the detail's
             // gate gained `recordTarget == nil` for exactly that.
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -194,7 +207,7 @@ struct RecordView: View {
             focused = .summary
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

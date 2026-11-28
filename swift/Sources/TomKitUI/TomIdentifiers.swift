@@ -16,16 +16,21 @@ import Foundation
 /// `item-3`, `feed-2`, and their siblings.
 internal enum TomIdentifiers {
     // New — the sidebar rail is this app's own shape, and the queue and people
-    // screens historically carried no heading key (the feeds and search
-    // screens did, and those two are carried verbatim below). `section-*`
-    // names the rows; `due`/`people` name the detail headings.
+    // screens historically carried no heading key (the search screen did, and
+    // that one is carried verbatim below). `section-*` names the rows;
+    // `due`/`people` name the detail headings.
     static let due = "due"
     static let people = "people"
     static let sectionDue = "section-due"
     static let sectionPeople = "section-people"
-    static let sectionFeeds = "section-feeds"
-    // New — the Calendar plan's fourth rail row.
+    // New — the Calendar plan's rail row, second on the rail after Due.
     static let sectionCalendar = "section-calendar"
+
+    // The Settings window's two sidebar rows. The feeds screen lives in the
+    // window, not the rail — `feeds` (the tab content's own screen id) is
+    // the element tests wait for, the same string the screen always carried.
+    static let settingsGeneral = "settings-general"
+    static let settingsFeeds = "settings-feeds"
 
     // People, and the person form. `add-person` is New — the floating add
     // button was unkeyed; it is the people list's last Tab stop and ⌘N's
@@ -58,8 +63,9 @@ internal enum TomIdentifiers {
     static let channel = "channel"
 
     // Calendar feeds. `add-feed` is New — the add form used to be drawn
-    // inline on the feeds screen; the toolbar `+` that opens its sheet is the
-    // walk's first stop there.
+    // inline on the feeds screen; the button that opens its sheet is the
+    // walk's first stop there. The feeds screen now lives in the Settings
+    // window's Feeds tab.
     static let addFeed = "add-feed"
     static let feeds = "feeds"
     static let feedIcs = "feed-ics"

@@ -1,11 +1,78 @@
 import SwiftUI
 import TomKit
 
-/// The Settings window (⌘,): the app's one preference, how often TOM
-/// fetches URL feeds on its own. It used to be a picker on the feeds
-/// screen, between the add form and the list; one interval applies to every
-/// feed (a per-feed choice would be five settings to find), so it belongs
-/// to the app rather than to a screen.
+/// The Settings window (⌘,) — the app's one preference and the feeds screen,
+/// in the window's two tabs. The main window's sidebar keeps the screens a
+/// person works through (Due / Calendar / People); everything that is a
+/// window-sized list or a window-sized setting lives here, so the Feeds tab
+/// is the feeds screen — the same view, with its own sidebar row in this
+/// window — rather than a destination of the shell.
+///
+/// The sidebar rows are the window's two tabs, in their order: General (the
+/// one preference) and Feeds (the screen). The selection lives on the model
+/// (`AppModel.settingsTab`) so a window that closes and reopens shows the
+/// tab the user was on, and so the feeds doors — the View menu's
+/// "Calendar Feeds…" and the feed-problem card — can open the window at the
+/// Feeds tab by setting it and bumping `settingsOpenTick` (the shell opens
+/// the window on that tick; the tab is already right).
+///
+/// Only the selected tab's content is mounted: the feeds screen's claims
+/// (⌘⇧F, ⌘R) and its debug walk hang off `onAppear`/`onDisappear`, and a
+/// `TabView` would leave both tabs' views alive — a General tab showing
+/// with the feeds claims held is a lie the router cannot see through.
+@MainActor
+public struct SettingsView: View {
+    @Bindable private var model: AppModel
+
+    public init(model: AppModel) {
+        self._model = Bindable(model)
+    }
+
+    public var body: some View {
+        let content = NavigationSplitView {
+            List(selection: $model.settingsTab) {
+                row(.general, title: "General", icon: "gearshape",
+                    identifier: TomIdentifiers.settingsGeneral)
+                row(.feeds, title: "Feeds", icon: "cloud",
+                    identifier: TomIdentifiers.settingsFeeds)
+            }
+            // The rail keeps a narrow floor; the detail keeps the room the
+            // feeds list needs.
+            .navigationSplitViewColumnWidth(min: 160, ideal: 180)
+        } detail: {
+            if model.settingsTab == .feeds {
+                FeedsView(model: model)
+            } else {
+                GeneralSettingsView(model: model)
+            }
+        }
+        #if DEBUG
+        // When the window closes the walk belongs to the main window again —
+        // the same move the go-to-due-list leaf makes. The feeds tab's own
+        // appear/dismiss and the router's scope rule agree with it by
+        // construction; this is the belt where a window close is not a
+        // navigation the harness knew about.
+        return content.onDisappear {
+            model.setTestFocusScope(.main)
+        }
+        #else
+        return content
+        #endif
+    }
+
+    private func row(
+        _ tab: SettingsTab, title: String, icon: String, identifier: String
+    ) -> some View {
+        Label(title, systemImage: icon)
+            .tag(tab)
+            .accessibilityIdentifier(identifier)
+    }
+}
+
+/// The General tab: the app's one preference, how often TOM fetches URL
+/// feeds on its own. One interval applies to every feed (a per-feed choice
+/// would be five settings to find), so it belongs to the app rather than to
+/// any screen.
 ///
 /// The offered list is long-standing tested prose, `(nil, Never)` through
 /// `(1440, Every day)`, with its long-standing reason: a handful of choices
@@ -22,10 +89,10 @@ import TomKit
 /// is not one of the offered choices — a hand-edited 90 — is inserted at
 /// index 0 and shown as itself, because a picker whose current value is
 /// missing from its items cannot show it. The interval is read from the
-/// store every time the window appears, never kept only in this view's
+/// store every time the tab appears, never kept only in this view's
 /// memory, so it cannot show a different answer than the schedule runs on.
 @MainActor
-public struct SettingsView: View {
+private struct GeneralSettingsView: View {
     private let model: AppModel
     @State private var minutes: Int64?
 
@@ -57,11 +124,10 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        .fixedSize(horizontal: false, vertical: true)
-        // The grouped form's footer otherwise sits on the window's bottom
-        // edge (the Batch 3 screenshot).
-        .padding(.bottom, 12)
+        // The window has one picker and one caption and sizes to them; a
+        // scroller on it — visible whenever a mouse is attached — scrolls
+        // nothing and reads as a flaw on a window that never scrolls.
+        .scrollIndicators(.hidden)
         .onAppear {
             // A settings throw never takes the window with it: an unreadable
             // store answers "never", which is `startSchedule`'s own

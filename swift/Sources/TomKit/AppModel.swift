@@ -30,7 +30,21 @@ public final class AppModel: @unchecked Sendable {
     /// The section on screen, or nil for nothing in particular — the rail
     /// needs a value to light up, and nil is the honest answer for the first
     /// beat and for any future window that shows no section at all.
-    public var selection: TomSection?
+    ///
+    /// The didSet keeps the debug walk's window scope in step with the main
+    /// window: any selection writes mean the main window's surface owns the
+    /// walk (including when the Settings window is still open — the harness
+    /// switches back by this leaf, not by closing the other window).
+    public var selection: TomSection? {
+        didSet {
+            #if DEBUG
+            // Any selection write is the main window's surface — including
+            // when the Settings window is still open (the harness switches
+            // back through this leaf, not by closing the other window).
+            setTestFocusScope(.main)
+            #endif
+        }
+    }
 
     /// Which person the People section has selected, nil meaning nobody —
     /// the detail pane's empty state. The one source of truth for that
@@ -109,18 +123,47 @@ public final class AppModel: @unchecked Sendable {
         searchFocusTick += 1
     }
 
-    /// The feeds twin of `requestSearchFocus`: ⌘⇧F on the open feeds screen
-    /// takes the caret to its label field instead of re-navigating to a
-    /// screen already up, and the tick stands where a stored closure cannot
+    /// The feeds twin of `requestSearchFocus`: ⌘⇧F on the open feeds tab
+    /// takes the caret to its label field instead of re-opening the window
+    /// already up, and the tick stands where a stored closure cannot
     /// (the stored-copy trap) — the view's own `onChange` writes on the live
     /// instance. Production behavior for the same reason.
     public private(set) var feedsFocusTick = 0
 
     /// Requests the feeds caret. Harmless unheard, for `requestSearchFocus`'s
-    /// reason: everywhere else the base claim answers ⌘⇧F by selecting the
-    /// section, and this simply ticks while nobody observes.
+    /// reason: everywhere else the base claim answers ⌘⇧F by opening the
+    /// Settings window at the Feeds tab, and this simply ticks while nobody
+    /// observes.
     public func requestFeedsFocus() {
         feedsFocusTick += 1
+    }
+
+    /// Which tab the Settings window shows — the app's one preference
+    /// (General) or the feeds screen (Feeds). Read by the Settings scene's
+    /// content on every render, so a tab picked here shows on the window's
+    /// first frame. Kept in the model (not in the window's own state) for the
+    /// same reason `searchQuery` lives there: a window that closes and opens
+    /// must show the user the tab they were on.
+    public var settingsTab: SettingsTab = .general
+
+    /// Bumped once per requested settings-window opening. The tick stands
+    /// where a stored closure cannot — the shell's own `onChange` of this
+    /// number calls `openSettings`, which is the only door that opens the
+    /// window from in-process code — and it is bumped only by
+    /// `openFeedsSettings`, never by the feeds tab itself (that door opens
+    /// the add sheet, not the window).
+    public private(set) var settingsOpenTick = 0
+
+    /// The feeds doors' one move — the View menu's "Calendar Feeds…" and the
+    /// feed-problem card: select the Feeds tab and ask for the window. The
+    /// tab is set first, so the window opens *at* the Feeds tab, not at a
+    /// default that then jumps.
+    public func openFeedsSettings() {
+        settingsTab = .feeds
+        #if DEBUG
+        setTestFocusScope(.settings)
+        #endif
+        settingsOpenTick += 1
     }
 
     /// Bumped whenever rows the screens show have changed through the model.
@@ -263,26 +306,58 @@ public final class AppModel: @unchecked Sendable {
     // view and move its pointer in a stale copy, while the screens' own
     // `onChange` runs on the live instance. A sheet claims after its
     // presenter and releases on dismiss, so the walk descends into a sheet
-    // and hands back when it closes.
-    private var testFocusTokens: [UUID] = []
+    // and hands back when it closes. The claims are scoped to the window the
+    // view lives in — the main window's screens claim for the main window,
+    // the Settings window's claim for the Settings window — and only the
+    // scoped topmost claim answers: a walk in one window must never shadow
+    // the walk in the other, which is the case the whole flow is testing.
+    /// The window a walk belongs to — the one the harness is driving.
+    /// Shared with the views, so it is public.
+    public enum TestFocusScope: Equatable {
+        case main
+        case settings
+    }
+
+    // The window whose walk the router currently follows. Navigation and the
+    // Settings window's appearance set it — every surface the test switches
+    // to — and claiming sets it as well, so the first claim of a surface
+    // always agrees with the leaf that brought the test to it.
+    private var testFocusScope: TestFocusScope = .main
+
+    private var testFocusTokens: [(token: UUID, scope: TestFocusScope)] = []
 
     /// Records that a visible screen owns the focus walk until it releases
-    /// or something claims on top of it.
-    public func claimTestFocus() -> UUID {
+    /// or something claims on top of it. Claiming also moves the router's
+    /// attention to the window the claim belongs to — the scope rides along
+    /// so that a claim made by a young screen (a just-opened Settings
+    /// window) cannot be shadowed by stale claims from another window.
+    public func claimTestFocus(_ scope: TestFocusScope) -> UUID {
         let token = UUID()
-        testFocusTokens.append(token)
+        testFocusTokens.append((token, scope))
+        testFocusScope = scope
         return token
     }
 
     /// Ends a claim; releasing the top hands the walk to the screen under it.
     public func releaseTestFocus(_ token: UUID) {
-        testFocusTokens.removeAll { $0 == token }
+        testFocusTokens.removeAll { $0.token == token }
     }
 
-    /// Whether `token` is the topmost claim — true only for the view that
-    /// should answer the next hop.
+    /// Whether `token` is the topmost claim in the current window — true
+    /// only for the view that should answer the next hop. Claims outside
+    /// the current window (a screen under a sheet, a sibling screen in the
+    /// sidebar, the other window's tabs) are ignored, never honored.
     public func isTestFocusOwner(_ token: UUID) -> Bool {
-        testFocusTokens.last == token
+        let candidates = testFocusTokens.filter { $0.scope == testFocusScope }
+        return candidates.last?.token == token
+    }
+
+    /// The surface the router follows — a plain setter left to the
+    /// navigation leaves and the views that own a surface (the settings
+    /// window's appearance and dismissal), because the two otherwise drift
+    /// apart and the walk silently answers for the wrong window.
+    public func setTestFocusScope(_ scope: TestFocusScope) {
+        testFocusScope = scope
     }
 
     /// Requests one hop. Harmless with no claimant: a screen without
@@ -594,7 +669,7 @@ public final class AppModel: @unchecked Sendable {
             return
         }
         guard !refresher.running else {
-            publish("Already fetching — open the feeds screen to see which")
+            publish("Already fetching — open the feeds tab to see which")
             return
         }
         // A `listFeeds` throw means the database itself is broken; answering
@@ -618,7 +693,7 @@ public final class AppModel: @unchecked Sendable {
         publish(Self.joined(attempts))
     }
 
-    /// The feeds screen's shared refresh body, which
+    /// The feeds tab's shared refresh body, which
     /// both the fetch-all button and the ⌘R handler call after their own
     /// guards. FORCED, so recently-checked feeds are fetched too; a failed
     /// join is a problem, an empty forced pass is
@@ -637,8 +712,8 @@ public final class AppModel: @unchecked Sendable {
         publish(Self.joined(attempts))
     }
 
-    /// The feeds-screen ⌘R handler: no schedule guard — the buttons on this
-    /// screen
+    /// The feeds-tab ⌘R handler: no schedule guard — the buttons on this
+    /// tab
     /// are the manual version of the schedule's attempts and answer even
     /// under "never" — a running pass points at the spinners here rather
     /// than at another screen, and everything after the guards is the

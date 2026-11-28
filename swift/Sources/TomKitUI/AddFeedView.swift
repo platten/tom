@@ -4,7 +4,7 @@ import TomKit
 /// The Add Feed sheet: paste (or read) an ICS text and file it under a
 /// label + source identity. It used to be a form drawn above the feed list
 /// it serves; it is a grouped form in a sheet now, opened from the feeds
-/// screen's toolbar `+` or by ⌘⇧F while that screen is up. Every sentence
+/// tab's Add Feed button or by ⌘⇧F while that tab is up. Every sentence
 /// is long-standing tested prose — the field hints, the refusal "Label,
 /// source and ICS text are all needed", the report "label: N inserted, M
 /// updated" — and a refusal from the core publishes the core's own sentence.
@@ -38,6 +38,17 @@ struct AddFeedView: View {
     /// its presenter and releasing when dismissed — lives in
     /// `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops in body order: the four controls, then the sheet's
@@ -102,9 +113,11 @@ struct AddFeedView: View {
             #if DEBUG
             // The feeds screen gates its own report while this sheet is up,
             // so only one report is ever visible.
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -131,7 +144,7 @@ struct AddFeedView: View {
             focused = .label
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.settings, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

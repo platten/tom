@@ -1,13 +1,15 @@
 import XCTest
 
 // Task 8: the shell — the split view the spec's Navigation section decides
-// (sidebar Due / People / Feeds, Search below the divider, commands
+// (sidebar Due / Calendar / People, Search below the divider, commands
 // deep-linking into destinations). Row and heading identifiers are literals
 // written at each call site — the `TomAppSession` discipline; the product's
 // `TomIdentifiers` holds the same strings, and a rename the tests can't see
 // is exactly what this file is for. The Calendar plan (Task 6) added the
 // fourth row; a later decision (2026-11-17) moved Calendar to stand second,
-// right after Due — the row order is pinned below as well as listed.
+// right after Due — the row order is pinned below as well as listed. The
+// feeds screen left the rail for the Settings window's Feeds tab, so the
+// rail is three rows now — the order witness below pins that too.
 //
 // What fires a control here, after Task 4's spike and Task 8's attribute
 // dump: menu-bar leaf clicks and text typed at the focused field arrive every
@@ -42,12 +44,14 @@ final class ShellTests: XCTestCase {
         defer { app.terminate() }
 
         // The queue is what the shell shows at its first beat — the old app's home
-        // screen was the queue — and the sidebar carries four rows, each
-        // titled and identified; search is the toolbar's field, not a row.
+        // screen was the queue — and the sidebar carries three rows, each
+        // titled and identified; search is the toolbar's field, not a row,
+        // and the feeds screen lives in the Settings window's Feeds tab,
+        // not on the rail.
         try TomAppSession.wait(app, identifier: "due")
         for (row, title) in [
-            ("section-due", "Due"), ("section-people", "People"),
-            ("section-feeds", "Feeds"), ("section-calendar", "Calendar"),
+            ("section-due", "Due"), ("section-calendar", "Calendar"),
+            ("section-people", "People"),
         ] {
             let element = TomAppSession.element(app, identifier: row)
             XCTAssertTrue(element.waitForExistence(timeout: 10), "no sidebar row \"\(row)\"")
@@ -59,7 +63,7 @@ final class ShellTests: XCTestCase {
         // position. Frames are trustworthy here (the calendar cell test
         // already trusts containment); comparing each pair's vertical centre
         // reads top-to-bottom order without caring where the gaps fall.
-        let topToBottom = ["section-due", "section-calendar", "section-people", "section-feeds"]
+        let topToBottom = ["section-due", "section-calendar", "section-people"]
             .map { TomAppSession.element(app, identifier: $0) }
         for (earlier, later) in zip(topToBottom, topToBottom.dropFirst()) {
             XCTAssertLessThan(
@@ -89,10 +93,11 @@ final class ShellTests: XCTestCase {
         try TomAppSession.enterSearch(app, "zzz")
         XCTAssertEqual(TomAppSession.searchText(app), "zzz")
 
-        // And again for "Calendar Feeds…" (⌘⇧F): a second deep link moves the
-        // detail off the first one's screen.
+        // And again for "Calendar Feeds…" (⌘⇧F): the Settings window opens at
+        // the Feeds tab — a separate window, so the main window's search
+        // screen stays exactly where it was.
         try TomAppSession.menu(app, "View", "Calendar Feeds…")
         try TomAppSession.wait(app, identifier: "feeds")
-        XCTAssertFalse(TomAppSession.element(app, identifier: "search").exists)
+        XCTAssertTrue(TomAppSession.element(app, identifier: "search").exists)
     }
 }

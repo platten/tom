@@ -30,6 +30,17 @@ struct RestoreConfirmView: View {
     /// presenter, releasing when dismissed, the tick answers for the topmost
     /// owner — lives in `FocusWalkModifier`.
     @State private var walkedStop: FocusedStop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     private enum FocusedStop: Hashable {
@@ -106,9 +117,11 @@ struct RestoreConfirmView: View {
                 // The sheet's report line while it owns the walk — same
                 // shape and same clear-foreground invisibility as its
                 // presenter's.
-                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                    .foregroundStyle(.clear)
-                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+                if isWalkOwner {
+                    Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                        .foregroundStyle(.clear)
+                        .accessibilityIdentifier(TomIdentifiers.focusReport)
+                }
                 #endif
             }
         }
@@ -138,7 +151,7 @@ struct RestoreConfirmView: View {
         #if DEBUG
         // The walk parks on the sheet's first declared stop — the logical
         // twin of the real Cancel focus the line above asks AppKit for.
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

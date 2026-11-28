@@ -41,6 +41,17 @@ public struct PersonFormView: View {
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops in body order: the four fields, then the bottom row's
@@ -88,9 +99,11 @@ public struct PersonFormView: View {
             // Nothing ever stacks above this sheet — the shell hosts it over
             // the whole pane — so its report is simply on while it is open,
             // and the panes underneath gate theirs on `personFormPresented`.
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -136,7 +149,7 @@ public struct PersonFormView: View {
             nameSelection = .whole(name)
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

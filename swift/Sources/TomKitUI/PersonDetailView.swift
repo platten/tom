@@ -49,6 +49,17 @@ public struct PersonDetailView: View {
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: FocusStop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops, in the order the body declares them: toolbar left to
@@ -112,7 +123,7 @@ public struct PersonDetailView: View {
         .overlay(alignment: .topLeading) {
             if person != nil && archiveTarget == nil && itemEditTarget == nil
                 && meetingEditTarget == nil && recordTarget == nil
-                && !model.personFormPresented {
+                && !model.personFormPresented, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -143,7 +154,7 @@ public struct PersonDetailView: View {
             #endif
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { focusStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { focusStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

@@ -315,10 +315,12 @@ final class CommandsFlowTests: XCTestCase {
                     "ics": icsText(uid: "w1@cmd", summary: "Kickoff", daysFromNow: 2),
                 ]],
                 "minutes": 60,
-            ]),
-            section: "feeds"
+            ])
         )
         defer { app.terminate() }
+        // The feeds tab lives in the Settings window now; the menu leaf is the
+        // honest route to it.
+        try TomAppSession.menu(app, "View", "Calendar Feeds…")
         try TomAppSession.wait(app, identifier: "feeds")
 
         // The startup pass owns the first fetch on a scheduled launch (the
@@ -391,7 +393,7 @@ final class CommandsFlowTests: XCTestCase {
         try TomAppSession.chord(app, "R")
         XCTAssertTrue(
             TomAppSession.textElementContaining(
-                app, "Already fetching — open the feeds screen to see which"
+                app, "Already fetching — open the feeds tab to see which"
             ).waitForExistence(timeout: 10),
             "⌘R while a pass was in flight never reached the home refusal"
         )
@@ -421,13 +423,11 @@ final class CommandsFlowTests: XCTestCase {
             waitSeen(directory, atLeast: 1), 1,
             "a refused pass fired a request of its own (the busy guard leaked)"
         )
-        // Alive and key-driven: the search chord still moves the screen.
+        // Alive and key-driven: the search chord still moves the main window.
+        // The feeds tab lives in the Settings window now — a separate window —
+        // so it stays up beside it rather than being replaced.
         try TomAppSession.chord(app, "F")
         try TomAppSession.wait(app, identifier: "search")
-        XCTAssertFalse(
-            TomAppSession.element(app, identifier: "feeds").exists,
-            "the feeds detail stayed under the search screen"
-        )
     }
 
     /// The old app's ⌘N beat on the chord door: the same handler the menu leaf fires
@@ -567,10 +567,13 @@ final class CommandsFlowTests: XCTestCase {
     func testSecondFeedsChordKeepsTheLabelAndTakesTheCaret() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "commands-feeds"),
-            seed: "{}",
-            section: "feeds"
+            seed: "{}"
         )
         defer { app.terminate() }
+        // The feeds tab lives in the Settings window now; open it through the
+        // menu leaf before the chord — the chord's claim only answers while
+        // the tab is up.
+        try TomAppSession.menu(app, "View", "Calendar Feeds…")
         try TomAppSession.wait(app, identifier: "feeds")
         try TomAppSession.chord(app, "⇧F")
         try TomAppSession.wait(app, identifier: "feed-label")

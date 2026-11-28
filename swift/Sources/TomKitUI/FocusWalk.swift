@@ -45,10 +45,20 @@ import TomKit
 @MainActor
 struct FocusWalkModifier<Stop: Hashable>: ViewModifier {
     let model: AppModel
+    /// The window this walk belongs to — the main window's screens claim
+    /// for the main window, the Settings window's claim for the Settings
+    /// window — so a walk in one window never shadows the walk in the
+    /// other. A sheet claims for the window it sits in.
+    let scope: AppModel.TestFocusScope
     let stops: () -> [Stop]
     @Binding var walked: Stop?
+    /// The claim this view took on the model's walk router, written here —
+    /// not kept in a private `@State` — so the view's own report line can
+    /// know whether it is the topmost claimer and hide itself when another
+    /// view's walk owns the pointer (the main window's screen while the
+    /// Settings window's Feeds tab is up, or a sheet over a screen).
+    @Binding var token: UUID?
     let activate: (Stop) -> Void
-    @State private var token: UUID?
 
     func body(content: Content) -> some View {
         content
@@ -58,7 +68,7 @@ struct FocusWalkModifier<Stop: Hashable>: ViewModifier {
                 // PeopleView), this park reads the loaded list, as the old
                 // in-`onAppear` park did.
                 walked = stops().first
-                token = model.claimTestFocus()
+                token = model.claimTestFocus(scope)
             }
             .onDisappear {
                 if let token { model.releaseTestFocus(token) }
@@ -83,18 +93,28 @@ extension View {
     /// and the two tick answers of `FocusWalkModifier`. Call sites are
     /// themselves `#if DEBUG`, because in release there is no walk to host,
     /// and pass their stops as a call — `{ walkStops }` — so every hop and
-    /// the park derive them fresh.
+    /// the park derive them fresh. The `scope` names the window the walk
+    /// belongs to (`.main` for the main window's screens, `.settings` for
+    /// the Settings window's, including the Add Feed sheet that sits in it):
+    /// the router honors a walk only while its window is the window the test
+    /// is driving. The `token` binding is the view's own record of the claim
+    /// it took, so the view can gate its report line on being the walk's
+    /// topmost claimer.
     @MainActor
     func focusWalk<Stop: Hashable>(
         model: AppModel,
+        scope: AppModel.TestFocusScope,
         stops: @escaping () -> [Stop],
         walked: Binding<Stop?>,
+        token: Binding<UUID?>,
         activate: @escaping (Stop) -> Void
     ) -> some View {
         modifier(FocusWalkModifier(
             model: model,
+            scope: scope,
             stops: stops,
             walked: walked,
+            token: token,
             activate: activate
         ))
     }

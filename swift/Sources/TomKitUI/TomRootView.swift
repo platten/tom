@@ -3,11 +3,13 @@ import SwiftUI
 import TomKit
 
 /// The shell: a sidebar of destinations over a detail that shows the selected
-/// one — Due / Calendar / People / Feeds — and a search field in the window
-/// toolbar, always there. Selection lives in `AppModel.selection`, not in a navigation
+/// one — Due / Calendar / People — and a search field in the window
+/// toolbar, always there. The feeds screen is not one of these destinations:
+/// it lives in the Settings window's Feeds tab (the View menu's
+/// "Calendar Feeds…" opens that window there, and the shell only hears the
+/// tick). Selection lives in `AppModel.selection`, not in a navigation
 /// stack: a row click *selects*, and the commands deep-link by setting the
-/// same property (which is why `View → Calendar Feeds…` moves this detail
-/// without any row being touched).
+/// same property.
 ///
 /// The first beat has no selection — `AppModel`'s doc calls nil the honest
 /// answer — and the detail shows the due queue anyway: it is the screen that
@@ -21,6 +23,11 @@ public struct TomRootView: View {
     /// Unlike a detail's fields, the toolbar field takes these writes after
     /// a programmatic navigation too (the Batch 0 spike witnessed both).
     @FocusState private var searchFocused: Bool
+    /// The door that opens the Settings window. Only the shell can reach it
+    /// — the floor claim runs in the app entry point, outside any view — so
+    /// the claim's `settingsOpenTick` rides this onChange, the same shape as
+    /// `searchFocusTick`.
+    @Environment(\.openSettings) private var openSettings
 
     public init(model: AppModel) {
         self._model = Bindable(model)
@@ -36,8 +43,6 @@ public struct TomRootView: View {
                         identifier: TomIdentifiers.sectionCalendar)
                     row(.people, title: "People", icon: "person.2",
                         identifier: TomIdentifiers.sectionPeople)
-                    row(.feeds, title: "Feeds", icon: "cloud",
-                        identifier: TomIdentifiers.sectionFeeds)
                 }
             }
             // The rail keeps its 180-point floor; this SDK's modifier
@@ -48,7 +53,6 @@ public struct TomRootView: View {
             switch model.selection {
             case nil, .due: DueView(model: model)
             case .people: PeopleView(model: model)
-            case .feeds: FeedsView(model: model)
             case .calendar: CalendarView(model: model)
             case .search: SearchView(model: model)
             }
@@ -77,6 +81,14 @@ public struct TomRootView: View {
         }
         .onChange(of: model.searchFocusTick) { _, _ in
             searchFocused = true
+        }
+        // The feeds doors' one request: the floor claim behind ⌘⇧F and the
+        // feed-problem card both set the Feeds tab on the model and bump
+        // this tick; this onChange is the only door that opens the Settings
+        // window from in-process code (the tab is already set, so the window
+        // opens at the Feeds tab).
+        .onChange(of: model.settingsOpenTick) { _, _ in
+            openSettings()
         }
         .onAppear {
             if model.selection == .search {

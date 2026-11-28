@@ -61,6 +61,17 @@ struct MeetingEditView: View {
     /// Where the walk stands; the claim itself — park above the detail,
     /// release, tick answers — lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops in body order: toolbar delete first, then the date,
@@ -115,7 +126,7 @@ struct MeetingEditView: View {
             // panes: while *this* sheet's confirm is up, its report hides and
             // the confirm's speaks — two reports on screen would leave a
             // walk-reading test polling whichever match lands first.
-            if !confirmPresented {
+            if !confirmPresented, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -165,7 +176,7 @@ struct MeetingEditView: View {
             load()
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif
@@ -285,6 +296,17 @@ private struct MeetingDeleteConfirmView: View {
     /// Where the walk stands; the claim itself — park above the editor,
     /// release, tick answers — lives in `FocusWalkModifier`.
     @State private var walkedStop: FocusedStop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     private enum FocusedStop: Hashable {
@@ -313,9 +335,11 @@ private struct MeetingDeleteConfirmView: View {
             message: "“\(meetingSummary)” goes away. Action items it spawned stay on \(personName)’s list."
         ) {
             #if DEBUG
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -344,7 +368,7 @@ private struct MeetingDeleteConfirmView: View {
         #if DEBUG
         // The walk parks on the sheet's first declared stop — the logical
         // twin of the real Cancel focus the line above asks AppKit for.
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

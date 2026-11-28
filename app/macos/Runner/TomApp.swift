@@ -93,13 +93,15 @@ struct TomApp: App {
                 // claim. The router's last-claim-wins rule means a view that
                 // claims a command answers it instead — and hands it back
                 // when it goes away. The destination commands deep-link by
-                // selecting their sidebar row — the same move a row click
+                // selecting their destination — the same move a row click
                 // makes, because selection is the model's, not a route
                 // pushed on top of it. Search's floor handler still selects
                 // its row while any other screen is up; once the search
                 // screen is up its own claim answers ⌘F with the caret
                 // instead — exactly what the last-claim rule makes a swap
-                // rather than a rewrite. Every command is wired here, and
+                // rather than a rewrite. Calendar Feeds deep-links the same
+                // way — to the Settings window's Feeds tab — rather than to
+                // a screen of its own. Every command is wired here, and
                 // the floor answers ⌘R
                 // with the home screen's own handler when no screen has
                 // claimed the command. The claim
@@ -114,7 +116,7 @@ struct TomApp: App {
                         model.selection = .search
                         model.requestSearchFocus()
                     },
-                    .calendarFeeds: { model.selection = .feeds },
+                    .calendarFeeds: { model.openFeedsSettings() },
                     .refreshFeeds: { await model.refreshFeedsFromHome() },
                 ])
                 // Started last: everything its first tick can touch is in place.
@@ -139,8 +141,8 @@ struct TomApp: App {
             }
         }
         .windowResizability(.contentMinSize)
-        // The month grid earns a bigger opening window than the old three
-        // screens did; the 720×560 content minimum (on TomRootView) stands —
+        // The month grid earns a bigger opening window than the smaller
+        // screens do; the 720×560 content minimum (on TomRootView) stands —
         // the grid reflows within it.
         .defaultSize(width: 1024, height: 768)
         .commands {
@@ -180,18 +182,35 @@ struct TomApp: App {
                     // An app taking its own window is the move a user makes by
                     // clicking the window, and the only actor that reliably
                     // holds that lever is the app itself: `NSApp.activate`
-                    // in-process plus `makeKeyAndOrderFront` on the visible
+                    // in-process plus `makeKeyAndOrderFront` on the window
+                    // the test is driving — the Settings window while it is
+                    // up (the feeds screen lives there), else the visible
                     // main window. The runner cannot reach it any other way —
                     // synthesized mouse events never enter window contents on
                     // this machine, and the menu leaf is the one press that
                     // does.
                     Button("Take Key Window") {
                         NSApp.activate(ignoringOtherApps: true)
+                        // A sheet is up: the window that keys it is the sheet's
+                        // parent — the sheet's content is the surface the test
+                        // drives, and a form inside the sheet only holds
+                        // keyboard focus while that parent is key (the pattern
+                        // the single-window flow always used).
+                        let sheetParent = NSApp.windows.first(where: {
+                            $0.isVisible && $0.attachedSheet != nil
+                        })
                         // Found by its scene id, not its title: the title
-                        // follows the screen ("Due", "Feeds", a person's
-                        // name). SwiftUI may suffix the id it hands AppKit,
-                        // so the match is on the prefix.
-                        if let window = NSApp.windows.first(where: {
+                        // follows the screen ("Due", a person's name). The
+                        // Settings window has no declared id (the Settings scene
+                        // carries none), so it is found by the system's own
+                        // scene identifier — the window the feeds tests drive —
+                        // and takes the key when a sheet is not up, else the
+                        // main window.
+                        let settings = NSApp.windows.first(where: {
+                            $0.isVisible
+                                && $0.identifier?.rawValue.hasPrefix("com_apple_SwiftUI_Settings") == true
+                        })
+                        if let window = sheetParent ?? settings ?? NSApp.windows.first(where: {
                             $0.isVisible
                                 && $0.identifier?.rawValue.hasPrefix("tom-main") == true
                         }) {
@@ -202,14 +221,19 @@ struct TomApp: App {
             }
             #endif
         }
-        // The app's preferences — today the one feed-check interval — in the
-        // standard Settings window: the app menu's "Settings…" and ⌘, open
-        // it, and SwiftUI owns both.
+        // The app's preferences — the feed-check interval — and the feeds
+        // screen, in the standard Settings window: the app menu's
+        // "Settings…" and ⌘, open it, and SwiftUI owns both. Sized for the
+        // Feeds tab — the picker alone never needed this room — and
+        // resizable for a machine whose screen gives the list more than a
+        // default can promise.
         Settings {
             if let model {
                 SettingsView(model: model)
             }
         }
+        .defaultSize(width: 700, height: 520)
+        .windowResizability(.contentMinSize)
     }
 }
 

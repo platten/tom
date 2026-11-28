@@ -339,7 +339,7 @@ final class AppModelTests: XCTestCase {
         await model.refreshFeedsFromHome()
         XCTAssertEqual(
             model.reports.visible.map(\.text),
-            ["Already fetching — open the feeds screen to see which"]
+            ["Already fetching — open the feeds tab to see which"]
         )
         // The first pass finishes and reports its own line beside the refusal.
         await gate.openNow()
@@ -347,7 +347,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(
             model.reports.visible.map(\.text),
             [
-                "Already fetching — open the feeds screen to see which",
+                "Already fetching — open the feeds tab to see which",
                 "Work: up to date",
             ]
         )
@@ -459,14 +459,45 @@ final class AppModelTests: XCTestCase {
         let (bridge, service) = try TestSupport.makeInMemoryPair()
         defer { service.close() }
         let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
-        let list = model.claimTestFocus()
-        let sheet = model.claimTestFocus()
+        let list = model.claimTestFocus(.main)
+        let sheet = model.claimTestFocus(.main)
         XCTAssertTrue(model.isTestFocusOwner(sheet))
         XCTAssertFalse(model.isTestFocusOwner(list))
         model.releaseTestFocus(sheet)
         XCTAssertTrue(model.isTestFocusOwner(list))
         model.releaseTestFocus(list)
         XCTAssertFalse(model.isTestFocusOwner(list))
+    }
+
+    /// The same claim stack, across windows: a walk in one window never
+    /// shadows the walk in the other. Claims in the Settings window (scope
+    /// `.settings`) own the router while its tab is up; a navigation back
+    /// to a main-window section hands the walk to the main window even —
+    /// and deliberately — while the Settings window is still up, and the
+    /// settings claim stays on the stack so it can still answer if the
+    /// harness switches back.
+    func testTestFocusClaimsAreWindowScoped() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let main = model.claimTestFocus(.main)
+        let feeds = model.claimTestFocus(.settings)
+        // The newest claim took the router, and the claims record that.
+        XCTAssertTrue(model.isTestFocusOwner(feeds))
+        XCTAssertFalse(model.isTestFocusOwner(main))
+        // A navigation back to the main window hands the walk back to it,
+        // with the Settings claim left in the stack.
+        model.setTestFocusScope(.main)
+        XCTAssertTrue(model.isTestFocusOwner(main))
+        XCTAssertFalse(model.isTestFocusOwner(feeds))
+        // And the main window can be owned again by claiming a fresh screen
+        // — the scope follows the surface the harness is driving.
+        let settings = model.claimTestFocus(.settings)
+        XCTAssertTrue(model.isTestFocusOwner(settings))
+        XCTAssertFalse(model.isTestFocusOwner(main))
+        model.setTestFocusScope(.main)
+        XCTAssertTrue(model.isTestFocusOwner(main))
     }
 
     /// Every hop is one bump of the counter the screens observe — and a hop
@@ -481,7 +512,7 @@ final class AppModelTests: XCTestCase {
         let before = model.testFocusTick
         model.advanceTestFocus()
         XCTAssertEqual(model.testFocusTick, before + 1)
-        let token = model.claimTestFocus()
+        let token = model.claimTestFocus(.main)
         model.releaseTestFocus(token)
         model.advanceTestFocus()
         XCTAssertEqual(model.testFocusTick, before + 2)
@@ -503,7 +534,7 @@ final class AppModelTests: XCTestCase {
         let before = model.testActivateTick
         model.advanceTestActivation()
         XCTAssertEqual(model.testActivateTick, before + 1)
-        let token = model.claimTestFocus()
+        let token = model.claimTestFocus(.main)
         model.releaseTestFocus(token)
         model.advanceTestActivation()
         XCTAssertEqual(model.testActivateTick, before + 2)

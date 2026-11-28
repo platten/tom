@@ -73,6 +73,17 @@ public struct PeopleView: View {
     /// screen's claim rides `FocusWalkModifier`; a sheet that claimed later
     /// owns the walk until it dismisses.
     @State private var walkedStop: FocusStop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The loop's stops, in the order the body declares them.
@@ -202,14 +213,14 @@ public struct PeopleView: View {
                 // presented, or the person form the shell hosts over the
                 // whole pane: the sheet owns the walk meanwhile and carries
                 // its own report.
-                if archiveTarget == nil && !model.personFormPresented {
+                if archiveTarget == nil && !model.personFormPresented, isWalkOwner {
                     Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
                 }
             }
             .allowsHitTesting(false)
-            .focusWalk(model: model, stops: { focusStops }, walked: $walkedStop) { stop in
+            .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { focusStops }, walked: $walkedStop, token: $walkToken) { stop in
                 activate(stop)
             }
         }
@@ -522,6 +533,17 @@ struct ArchiveConfirmView: View {
     /// sheet appears later, so its claim is on top, the walk descends into
     /// it, and dismissing releases the walk back to the list.
     @State private var walkedStop: FocusedStop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     private enum FocusedStop: Hashable {
@@ -546,9 +568,11 @@ struct ArchiveConfirmView: View {
             // (`TomIdentifiers.focusReport`, whose comment tells why clear
             // and not opacity), and it replaces the list's because the list
             // hides its own while a sheet it presented is open.
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -577,7 +601,7 @@ struct ArchiveConfirmView: View {
         #if DEBUG
         // The walk parks on the sheet's first declared stop — the logical
         // twin of the real Cancel focus the line above asks AppKit for.
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

@@ -148,9 +148,19 @@ final class FeedsFlowTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "feed-interval")
     }
 
-    /// Opens the Add Feed sheet: the walk's first stop on the feeds screen is
-    /// the toolbar's `+`, and firing it presents the sheet, whose label takes
-    /// real focus on its first frame.
+    /// Opens the Settings window at the Feeds tab through the View menu's
+    /// own leaf — the door the user presses — and waits for the screen.
+    /// The feeds screen lives in that window now, so the launch hook that
+    /// used to select it at the first frame is gone; the menu leaf is the
+    /// honest route.
+    private func openFeeds(_ app: XCUIApplication) throws {
+        try TomAppSession.menu(app, "View", "Calendar Feeds…")
+        try TomAppSession.wait(app, identifier: "feeds")
+    }
+
+    /// Opens the Add Feed sheet: the walk's first stop on the feeds tab is
+    /// its Add Feed button, and firing it presents the sheet, whose label
+    /// takes real focus on its first frame.
     private func openAddFeed(_ app: XCUIApplication) throws {
         try TomAppSession.focus(app, identifier: "add-feed", maxHops: 24)
         try TomAppSession.activate(app)
@@ -180,11 +190,10 @@ final class FeedsFlowTests: XCTestCase {
                     "cadence": "weekly", "anchorDaysAgo": 20,
                 ]],
                 "never": true,
-            ]),
-            section: "feeds"
+            ])
         )
         defer { app.terminate() }
-        try TomAppSession.wait(app, identifier: "feeds")
+        try openFeeds(app)
 
         // The add sheet's label holds real focus from the sheet's first
         // frame — the old app's ⌘⇧F landing on it.
@@ -281,9 +290,8 @@ final class FeedsFlowTests: XCTestCase {
     /// `chooseFeedInterval` unit tests' assertion — the ledger's ruling.
     func testCheckIntervalSticksStoresAndNeverIsChosen() throws {
         let directory = TomAppSession.scratch(prefix: "feeds-interval")
-        var app = TomAppSession.launch(dbDirectory: directory, seed: "{}", section: "feeds")
+        var app = TomAppSession.launch(dbDirectory: directory, seed: "{}")
         defer { app.terminate() }
-        try TomAppSession.wait(app, identifier: "feeds")
 
         // Untouched answers 60 — the core's default row.
         try openSettings(app)
@@ -296,8 +304,7 @@ final class FeedsFlowTests: XCTestCase {
         // The choice is the STORE's, not the control's: a fresh launch on the
         // same database answers 360. (No feed server and no seed this time —
         // the second launch must not re-apply anything.)
-        app = TomAppSession.launch(dbDirectory: directory, section: "feeds")
-        try TomAppSession.wait(app, identifier: "feeds")
+        app = TomAppSession.launch(dbDirectory: directory)
         try openSettings(app)
         try waitInterval(app, containing: "Every 6 hours")
 
@@ -314,10 +321,9 @@ final class FeedsFlowTests: XCTestCase {
     func testOddballIntervalShowsAsItselfAndStaysStored() throws {
         let directory = TomAppSession.scratch(prefix: "feeds-oddball")
         var app = TomAppSession.launch(
-            dbDirectory: directory, seed: try seed(["minutes": 90]), section: "feeds"
+            dbDirectory: directory, seed: try seed(["minutes": 90])
         )
         defer { app.terminate() }
-        try TomAppSession.wait(app, identifier: "feeds")
         try openSettings(app)
         try waitInterval(app, containing: "Every 90 minutes")
 
@@ -336,8 +342,7 @@ final class FeedsFlowTests: XCTestCase {
         try waitInterval(app, containing: "Every 90 minutes")
         app.terminate()
 
-        app = TomAppSession.launch(dbDirectory: directory, section: "feeds")
-        try TomAppSession.wait(app, identifier: "feeds")
+        app = TomAppSession.launch(dbDirectory: directory)
         try openSettings(app)
         try waitInterval(app, containing: "Every 90 minutes")
     }
@@ -363,10 +368,9 @@ final class FeedsFlowTests: XCTestCase {
                 ]],
                 "never": true,
             ]),
-            section: "feeds"
         )
         defer { app.terminate() }
-        try TomAppSession.wait(app, identifier: "feeds")
+        try openFeeds(app)
 
         try TomAppSession.focus(app, identifier: "refresh-1", maxHops: 24)
         try TomAppSession.activate(app)
@@ -416,10 +420,9 @@ final class FeedsFlowTests: XCTestCase {
                 ]],
                 "never": true,
             ]),
-            section: "feeds"
         )
         defer { app.terminate() }
-        try TomAppSession.wait(app, identifier: "feeds")
+        try openFeeds(app)
 
         try TomAppSession.focus(app, identifier: "refresh-1", maxHops: 24)
         try TomAppSession.activate(app)

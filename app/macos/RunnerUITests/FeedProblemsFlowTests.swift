@@ -216,10 +216,12 @@ final class FeedProblemsFlowTests: XCTestCase {
                     ["label": "Home", "source": "https://x/home.ics", "ics": homeIcs],
                 ],
                 "never": true,
-            ]),
-            section: "feeds"
+            ])
         )
         defer { app.terminate() }
+        // The feeds tab lives in the Settings window now; the menu leaf is
+        // the honest route to it.
+        try TomAppSession.menu(app, "View", "Calendar Feeds…")
         try TomAppSession.wait(app, identifier: "feeds")
         try TomAppSession.wait(app, identifier: "refresh-all")
 
@@ -304,21 +306,21 @@ final class FeedProblemsFlowTests: XCTestCase {
     }
 
     /// Both halves of "there is nothing to fetch" with no URL feed stored:
-    /// the toolbar control is not drawn at all (the old app's `if (_feeds.any(url))`
+    /// the fetch-all control is not drawn at all (the old app's `if (_feeds.any(url))`
     /// — a sync icon over an empty list is a lie), and the menu command
     /// answers with the refusal sentence instead — as an ordinary report:
     /// a refusal is not a problem, and nothing pressed into a failure.
     func testToolbarRefusesAndButtonHidesWithoutUrlFeeds() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "feed-problems-no-url"),
-            seed: try seed(["never": true]),
-            section: "feeds"
+            seed: try seed(["never": true])
         )
         defer { app.terminate() }
+        try TomAppSession.menu(app, "View", "Calendar Feeds…")
         try TomAppSession.wait(app, identifier: "feeds")
         XCTAssertFalse(
             TomAppSession.element(app, identifier: "refresh-all").exists,
-            "the toolbar drew a fetch-all button over a screen with no URL feeds"
+            "the actions row drew a fetch-all button over a tab with no URL feeds"
         )
 
         try TomAppSession.menu(app, "View", "Refresh Feeds Now")

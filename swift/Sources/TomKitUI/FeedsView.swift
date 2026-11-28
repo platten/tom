@@ -1,19 +1,22 @@
 import SwiftUI
 import TomKit
 
-/// The calendar feeds screen: the feeds TOM keeps and what landed from them
-/// in the next fourteen days, as one list in two sections. Adding a feed is
-/// a sheet (`AddFeedView`, from the toolbar `+` or ⌘⇧F while this screen is
-/// up) and the check interval is the Settings window's (`SettingsView`);
-/// both used to be drawn above the list they serve. The sentences are
-/// long-standing tested prose — the empty lines "Nothing synced yet." and
-/// "Nothing on the calendar soon.", and the subtitle segments joined by
+/// The calendar feeds screen — the Settings window's Feeds tab: the feeds
+/// TOM keeps and what landed from them in the next fourteen days, as one
+/// list in two sections. It lives in the Settings window rather than the
+/// main window's sidebar, because it is a window-sized list, not a screen
+/// the shell's rail row points at. Adding a feed is a sheet
+/// (`AddFeedView`, from the Add Feed button or ⌘⇧F while this tab is up)
+/// and the check interval is the General tab (`SettingsView`). The sentences
+/// are long-standing tested prose — the empty lines "Nothing synced yet."
+/// and "Nothing on the calendar soon.", and the subtitle segments joined by
 /// " · " with both stamps ("synced" and "checked", because they answer
 /// different questions).
 ///
-/// The toolbar holds the screen's two actions: Add Feed, and "Fetch all URL
-/// feeds" — disabled while a pass runs, drawn only when a URL feed exists,
-/// because a fetch-all over a list with nothing fetchable is a lie.
+/// The actions row above the list holds the screen's two actions: Add Feed,
+/// and "Fetch all URL feeds" — disabled while a pass runs, drawn only when
+/// a URL feed exists, because a fetch-all over a list with nothing fetchable
+/// is a lie.
 ///
 /// Identifier placement follows the container-promotion ruling that an
 /// identifier on a content container promotes it to one AX element whose
@@ -30,7 +33,7 @@ import TomKit
 /// edits the identity instead of retyping it. ⌘⇧F while this screen is up
 /// opens the sheet, or — when it is already open — puts the caret back on
 /// its label (`feedsFocusTick`, heard by both). The debug walk visits the
-/// toolbar's controls, then each URL feed's refresh control as feeds arrive;
+/// tab's actions row, then each URL feed's refresh control as feeds arrive;
 /// each activation is the stop's real action.
 @MainActor
 public struct FeedsView: View {
@@ -52,11 +55,24 @@ public struct FeedsView: View {
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
     #endif
 
-    /// The walk's stops: the toolbar's Add Feed, its fetch-all while any URL
-    /// feed exists, then each URL feed's fetch — rebuilt each hop, because a
-    /// sync adds a row and a fetchable toolbar control, and a walk that
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself. The same gate
+    /// the tick handlers run; the report yields while a sheet or another
+    /// window's screen owns the pointer.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
+    #endif
+
+    /// The walk's stops: the actions row's Add Feed, its fetch-all while any
+    /// URL feed exists, then each URL feed's fetch — rebuilt each hop,
+    /// because a sync adds a row and a fetchable control, and a walk that
     /// remembered the old count would be walking a lie.
     private enum Stop: Hashable {
         case add, refreshAll
@@ -71,50 +87,89 @@ public struct FeedsView: View {
         feeds.contains(where: { $0.sourceKind == .url })
     }
 
-    public var body: some View {
-        // Each section keys its rows by kind as well as id: feed 1 and event
-        // 1 share a number, and one List keyed on the bare ids drew event 1
-        // as a second copy of feed 1's row (watched on this screen's AX
-        // dump, the event's summary nowhere in it).
-        List {
-            Section {
-                // The section's title is its first row, not a List section
-                // header: a header bridges as an AX heading that vends
-                // neither value nor label on this SDK (the Batch 3 dump — an
-                // accessibilityLabel and the built-in Section title both
-                // left it nameless), so VoiceOver would have read nothing.
-                // As a row it reads its words, and the screen's id rides it.
-                SectionHeader("Feeds")
-                    .accessibilityIdentifier(TomIdentifiers.feeds)
-                    .listRowSeparator(.hidden)
-                if feeds.isEmpty {
-                    Text("Nothing synced yet.")
-                        .foregroundStyle(.secondary)
+    /// The tab's two actions, in the row above the list — the toolbar's
+    /// buttons, drawn in the content now that the Settings window has no
+    /// toolbar. Add Feed always rides; Fetch all URL feeds is drawn only
+    /// when a URL feed exists, and is disabled while a pass runs — the
+    /// same gating the toolbar carried.
+    private var actionsRow: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button {
+                    addPresented = true
+                } label: {
+                    Label("Add Feed", systemImage: "plus")
                 }
-                ForEach(feeds, id: \.listKey) { feed in
-                    feedRow(feed)
+                .buttonStyle(.borderless)
+                .help("Add a calendar feed")
+                .accessibilityIdentifier(TomIdentifiers.addFeed)
+                if hasUrlFeed {
+                    Button {
+                        fetchAll()
+                    } label: {
+                        Label("Fetch all URL feeds", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Fetch all URL feeds")
+                    .disabled(model.refresher.running)
+                    .accessibilityIdentifier(TomIdentifiers.refreshAll)
                 }
+                Spacer()
             }
-            Section {
-                SectionHeader("Next 14 days")
-                    .listRowSeparator(.hidden)
-                if events.isEmpty {
-                    Text("Nothing on the calendar soon.")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(events, id: \.listKey) { event in
-                    eventRow(event)
-                }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
         }
-        .listStyle(.inset)
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            actionsRow
+            // Each section keys its rows by kind as well as id: feed 1 and event
+            // 1 share a number, and one List keyed on the bare ids drew event 1
+            // as a second copy of feed 1's row (watched on this screen's AX
+            // dump, the event's summary nowhere in it).
+            List {
+                Section {
+                    // The section's title is its first row, not a List section
+                    // header: a header bridges as an AX heading that vends
+                    // neither value nor label on this SDK (the Batch 3 dump — an
+                    // accessibilityLabel and the built-in Section title both
+                    // left it nameless), so VoiceOver would have read nothing.
+                    // As a row it reads its words, and the screen's id rides it.
+                    SectionHeader("Feeds")
+                        .accessibilityIdentifier(TomIdentifiers.feeds)
+                        .listRowSeparator(.hidden)
+                    if feeds.isEmpty {
+                        Text("Nothing synced yet.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(feeds, id: \.listKey) { feed in
+                        feedRow(feed)
+                    }
+                }
+                Section {
+                    SectionHeader("Next 14 days")
+                        .listRowSeparator(.hidden)
+                    if events.isEmpty {
+                        Text("Nothing on the calendar soon.")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(events, id: \.listKey) { event in
+                        eventRow(event)
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         #if DEBUG
         // The report rides over the list rather than in it, so it is never a
         // row. It yields while a sheet stacks above this screen — the person
         // form the shell hosts, or this screen's own add sheet — so only one
         // report is visible at a time.
         .overlay(alignment: .topLeading) {
-            if !model.personFormPresented && !addPresented {
+            if !model.personFormPresented && !addPresented, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -122,28 +177,6 @@ public struct FeedsView: View {
             }
         }
         #endif
-        .navigationTitle("Feeds")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                if hasUrlFeed {
-                    Button {
-                        fetchAll()
-                    } label: {
-                        Label("Fetch all URL feeds", systemImage: "arrow.clockwise")
-                    }
-                    .help("Fetch all URL feeds")
-                    .disabled(model.refresher.running)
-                    .accessibilityIdentifier(TomIdentifiers.refreshAll)
-                }
-                Button {
-                    addPresented = true
-                } label: {
-                    Label("Add Feed", systemImage: "plus")
-                }
-                .help("Add a calendar feed")
-                .accessibilityIdentifier(TomIdentifiers.addFeed)
-            }
-        }
         .sheet(isPresented: $addPresented) {
             AddFeedView(
                 model: model,
@@ -184,7 +217,7 @@ public struct FeedsView: View {
             if !running { reload() }
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.settings, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

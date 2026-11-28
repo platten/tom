@@ -34,8 +34,9 @@ hand-written JSON-over-C `ffi/` surface.
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
   launched behavior). `Navigation.swift` holds `TomSection` — the
-  destinations: Due, Calendar, People and Feeds (the sidebar's rows) and the
-  search results (no row; the toolbar's search field selects them).
+  destinations: Due, Calendar, People (the sidebar's rows) and the
+  search results (no row; the toolbar's search field selects them) — and
+  `SettingsTab`, the Settings window's two tabs: General and Feeds.
 - `app/macos/` — the Xcode project. `Runner/TomApp.swift` is the whole shell:
   it opens the database through the production path (`openDefaultTom`), hands
   it to the one `AppModel`, claims the shell's floor commands (the router's
@@ -64,14 +65,17 @@ search from the window toolbar's search field, on every screen, with
 `<mark>` highlights rendered (not shown raw), people section first — typing
 into the field shows the results in the detail, a destination with no
 sidebar row of its own; and a calendar-feeds screen that lists the feeds and what is upcoming,
-with an Add Feed sheet (`TomKitUI/AddFeedView.swift`, the toolbar `+`) that
-syncs pasted ICS text (re-syncs update events in place by UID). One person form
+with an Add Feed sheet (`TomKitUI/AddFeedView.swift`, the tab's Add Feed
+button) that syncs pasted ICS text (re-syncs update events in place by UID) —
+the feeds screen lives in the Settings window's Feeds tab, not in the shell's
+rail: it is a window-sized list, and the shell's sidebar keeps the screens a
+person works through. One person form
 (`TomKitUI/PersonFormView.swift`) serves both add and edit — the edit draft
 carries the cadence anchor through, because `update_person` overwrites that
 column. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
 
-The Calendar screen (`TomKitUI/CalendarView.swift`) is the fourth destination:
+The Calendar screen (`TomKitUI/CalendarView.swift`) is the rail's second destination, after Due:
 the month as a Sunday-first grid of whole week-cells drawn by `MonthGrid`
 (`TomKit/MonthGrid.swift`, pure and unit-tested — leap years are Foundation's
 job, asked the right question rather than hand-computed), rows padding to a
@@ -79,7 +83,7 @@ floor of five and growing to six when a month spans six Sunday weeks,
 adjacent-month numbers kept in secondary grey rather than dropped, today ringed
 in the accent. One read drives the screen: the grid's half-open window
 `[rangeStart, rangeEnd)` goes verbatim to `events_between`, and the screen
-re-reads when a feed pass settles — the Feeds screen's rule for the same fact.
+re-reads when a feed pass settles — the Feeds tab's rule for the same fact.
 Each event draws as a chip wearing its person's `personTint` — the one colour
 rule shared with the monogram, so due queue, people list and chips cannot drift
 — and an event whose person is gone or archived stays on the grid as a neutral
@@ -137,11 +141,17 @@ a persistent card on home naming the feed ("{n} feeds did not refresh ·
 {labels}" when several fail) — not a transient banner somebody already
 missed — and clear themselves when a later attempt succeeds; a pass where
 every fetch failed adds "Nothing was fetched — see the card on this screen"
-to the home report. How often that happens is chosen in the Settings window
+to the home report. Tapping the card opens the Settings window at the Feeds
+tab — the one screen where a feed can be fetched by hand — without fetching
+anything itself. How often that happens is chosen in the Settings window's General tab
 (⌘,, `TomKitUI/SettingsView.swift`), because it is the app's one preference
 rather than a property of any screen: one app-wide interval — 15 minutes to a day, or never — rather than a per-feed
 one, since a feed checked more often than the others is not a thing a 1:1
-calendar needs. It lives in a `settings` key/value table (migration
+calendar needs. The window also carries the debug focus walk's window rule: claims are scoped
+to the window the view lives in, so a screen in the main window can never
+shadow the walk the Settings window is driving. Navigation back to a main
+window section (or the feeds tab) moves the scope; closing the Settings window
+hands it back to the main window. It lives in a `settings` key/value table (migration
 `0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
 someone else's data leaves this machine's choice alone, and switching it to
 never stops the ticks without disabling the fetch buttons.
@@ -191,10 +201,11 @@ on the Reduce Motion setting, and turns off with it. Light and dark were
 both checked by screenshot; Increase Contrast and Reduce Transparency were
 not, and rely on the system materials adapting.
 
-Each screen's navigation title is the window's title ("Due", "Feeds", a
+Each screen's navigation title is the main window's title ("Due", a
 person's name), so nothing that needs to find the main window may look for
 it by title: the UI harness and the debug Take Key Window leaf find it by
-its scene id, `tom-main`.
+its scene id, `tom-main`. The Settings window has no navigation title of its
+own — its sidebar carries its tabs and its title follows the selected one.
 
 Every editing sheet is a grouped form under its title (`FormSheet`), Cancel
 and Save in the sheet's standard action slots so Escape and Return behave as
@@ -290,12 +301,14 @@ effect however often it is pressed — from anywhere it shows the results and
 puts the caret in the toolbar's search field, and on the results it only
 moves the caret, never a second results screen pushed on the first (the
 toolbar field, unlike a detail's own fields, takes a focus write after a
-programmatic navigation, so ⌘F reaches it from every screen) — and the same for ⌘R once the feeds screen is open, while ⌘⇧F there
+programmatic navigation, so ⌘F reaches it from every screen) — and the same for ⌘R once the Feeds tab is open, while ⌘⇧F there
 opens the Add Feed sheet, or puts the caret back on its label when the sheet
 is already up. The
-destination commands deep-link by selecting their destination, the same move a
-sidebar row click makes, because the selection is the model's, not a route pushed on
-top of it. SwiftUI items are static and resolve *at invoke* against the claim
+destination commands deep-link by selecting their destination — the same move a
+sidebar row click makes for the shell's rows — because the selection is the
+model's, not a route pushed on top of it; the feeds destination is the
+Settings window's Feeds tab, so ⌘⇧F opens that window at the tab instead of
+selecting a row. SwiftUI items are static and resolve *at invoke* against the claim
 stack — so what gets asserted is "the right handler answers", not "the menu
 redrew".
 
@@ -483,3 +496,55 @@ still refuses to build until the license is accepted). That paragraph is this
 machine's history; `./tool/setup-macos.sh` is the live version of the same
 question on any machine — which of those steps a Mac still owes, which
 toolchains it has, and what each entry point can therefore do today.
+
+## Continuous integration
+
+Two GitHub Actions workflows, both on the macOS 26 arm64 runner the app's
+declared floor and SDK require, and both deliberately small — they wrap the
+same scripts the local loop uses rather than re-implementing it:
+
+- `.github/workflows/ci.yml` (**CI**) — on every pull request and push to
+  `main`, runs `./tool/dev.sh`: `cargo test --workspace`, the debug
+  `libtom_bridge.dylib`, `(cd swift && swift test)`, and the Debug
+  `xcodebuild` of the native app. That is the same loop the README above
+  documents for local runs — one entry point, one behavior, no CI-specific
+  approximation of it. No secrets and no Apple credentials: nothing the loop
+  needs beyond the repo, the runner image and the toolchain. What it does not
+  run is the RunnerUITests suite (it launches the built app for ~35 minutes
+  and needs the screen unlocked — the same position `dev.sh` already takes),
+  so it stays local and manual.
+- `.github/workflows/release.yml` (**Release**) — on a `v*` tag, builds the
+  Release bundle and publishes it as a GitHub Release with the zip attached.
+  It runs the repo's normal pipeline rather than redoing the release by hand:
+  icon regen, the Release build (Embed Rust bridge), the dylib embed check,
+  the `TOM_TEST_*` hook-absence proof (a bundle that names a key fails before
+  it is signed), real signing (hardened runtime + secure timestamp,
+  innermost-first), notarization and stapling via the notarytool keychain
+  profile, and packaging via `ditto` into `dist/tom-<version>.zip` — then
+  uploads the zip as the run artifact and either creates the release with the
+  zip attached or replaces the zip on the existing release for the same tag.
+  The version comes from the bundle's `Info.plist`, so the zip is named for
+  the version in the project, not for whatever tag was pushed.
+
+The release workflow is deliberately unwilling to look like a signed release
+when it is not one: if the credentials are not configured, the job fails early
+with the exact missing pieces instead of uploading an ad-hoc zip labeled
+"ready to ship". The credentials it wants:
+
+- **secrets**
+  - `MACOS_CERT_P12` — base64 of the Developer ID Application `.p12` (certificate + private key). The only secret in the workflow.
+  - `MACOS_CERT_PASSWORD` — the `.p12` password.
+  - `MACOS_NOTARY_KEY` — the full PEM of an App Store Connect API key (`.p8`).
+- **variables** (Settings → Secrets and variables → Actions → Variables)
+  - `TOM_SIGN_IDENTITY` — the full identity name, e.g. `Developer ID Application: Paul Pietkiewicz (XXXX)`
+  - `TOM_TEAM_ID` — the team id the signing step asserts
+  - `TOM_NOTARY_PROFILE` — e.g. `tom-notary` (keychain profile registered on the runner)
+  - `TOM_NOTARY_KEY_ID` / `TOM_NOTARY_ISSUER` — API key id and issuer from App Store Connect
+
+No `signing.env` in the repo, no private key anywhere except the one secret,
+and no release-specific tooling: the workflow decodes the `.p12` into a
+throwaway keychain inside the ephemeral runner, imports the identity into it,
+verifies it is present, registers the notarytool keychain profile, and only
+then builds. Nothing but `dist/tom-<version>.zip` and the release itself is
+left behind. Manual runs are tag pushes, not buttons — after a failed release,
+re-pushing the tag (or deleting and re-creating the release) is the path.

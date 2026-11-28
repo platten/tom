@@ -1,0 +1,169 @@
+# Release for TOM: build, sign, notarize, package, and attach the zip to a
+# GitHub Release — the same shape tool/distribute-macos.sh produces locally,
+# driven by an Apple account rather than this machine.
+#
+# Trigger is a v* tag (the version in app/macos/Runner/Info.plist drives the
+# zip name via the bundle's CFBundleShortVersionString/CFBundleVersion).
+# Tags come from a human or a release process, never from this workflow.
+#
+# The release is not allowed to look like a signed release when it is not one.
+# If the signing/notarization credentials are not configured, the job fails
+# with the exact missing pieces instead of shipping an ad-hoc zip labeled
+# "ready to ship". With real credentials it runs the repo's normal pipeline:
+# release build (Embed Rust bridge), icon regen, dylib embed check, the
+# hook-absence proof (no Mach-O may name a TOM_TEST_* key), real signing
+# (hardened runtime + timestamp, innermost-first), notarization and stapling,
+# and packaging via ditto into dist/tom-<version>.zip — then uploads the zip
+# as the run artifact and creates the GitHub Release with it.
+#
+# Credentials (see README, "Releases"):
+#   secrets:
+#     MACOS_CERT_P12      base64 of the Developer ID Application certificate
+#                         bundle (.p12 with its private key). The only secret.
+#     MACOS_CERT_PASSWORD the .p12 password
+#     MACOS_NOTARY_KEY    full PEM of an App Store Connect API key (.p8),
+#                         or a plain string storing the .p8 contents
+#   variables (Settings → Secrets and variables → Actions → Variables):
+#     TOM_SIGN_IDENTITY    full identity name, e.g.
+#                          "Developer ID Application: Paul Pietkiewicz (XXXX)"
+#     TOM_TEAM_ID          e.g. ABCDE12345
+#     TOM_NOTARY_PROFILE   e.g. tom-notary (keychain profile, created on the runner)
+#     TOM_NOTARY_KEY_ID    API key id from App Store Connect
+#     TOM_NOTARY_ISSUER    API key issuer id from App Store Connect
+# Nothing else is needed: no signing.env in the repo, no private key
+# anywhere except the one secret.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # creating the GitHub Release
+
+env:
+  TOM_SIGN_IDENTITY: ${{ vars.TOM_SIGN_IDENTITY }}
+  TOM_TEAM_ID: ${{ vars.TOM_TEAM_ID }}
+  TOM_NOTARY_PROFILE: ${{ vars.TOM_NOTARY_PROFILE }}
+  TOM_NOTARY_KEY_ID: ${{ vars.TOM_NOTARY_KEY_ID }}
+  TOM_NOTARY_ISSUER: ${{ vars.TOM_NOTARY_ISSUER }}
+
+jobs:
+  release:
+    name: build, sign, notarize, package
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+        with:
+          # --generate-notes reads the history of the tagged commit.
+          fetch-depth: 0
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify release credentials are configured
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for name in TOM_SIGN_IDENTITY TOM_TEAM_ID TOM_NOTARY_PROFILE \
+                      TOM_NOTARY_KEY_ID TOM_NOTARY_ISSUER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::repository variable '$name' is not set"
+              failed=1
+            fi
+          done
+          for name in MACOS_CERT_P12 MACOS_CERT_PASSWORD MACOS_NOTARY_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::repository secret '$name' is not set"
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "release refused: missing the credentials above" >&2
+            echo "see README, 'Releases', for what to configure" >&2
+            exit 1
+          fi
+
+      - name: Import the Developer ID certificate
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/tom-build.keychain-db"
+          keychain_password="$(head -c 24 /dev/urandom | base64)"
+
+          # The base64 is the only thing the workflow knows about the cert;
+          # nothing else is stored, printed or committed.
+          p12="$RUNNER_TEMP/tom.p12"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$p12"
+
+          # A throwaway keychain for this run: the runner is ephemeral, and
+          # the identity never lives in the login keychain of any machine.
+          security create-keychain -p "$keychain_password" "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security import "$p12" -k "$keychain" \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+
+          # Notary credential file, chmod 600 and never logged.
+          # (echo -- the .p8 contents — anything in the secret — is never
+          # echoed to stdout in any step: the secret is read with `$`.)
+          p8="$RUNNER_TEMP/tom-notary.p8"
+          echo "$MACOS_NOTARY_KEY" > "$p8"
+          chmod 600 "$p8"
+
+          # The identity must be present and usable before the build starts —
+          # fail here, not after an icon regen and a release build.
+          security find-identity -v -p codesigning \
+            | grep -qF "$TOM_SIGN_IDENTITY" \
+            || {
+              echo "::error::imported identity not found: $TOM_SIGN_IDENTITY" >&2
+              echo "check the secret's certificate matches the identity name" >&2
+              exit 1
+            }
+
+      - name: Register the notarytool keychain profile
+        run: |
+          set -euo pipefail
+          p8="$RUNNER_TEMP/tom-notary.p8"
+          xcrun notarytool store-credentials "$TOM_NOTARY_PROFILE" \
+            --key "$p8" --key-id "$TOM_NOTARY_KEY_ID" --issuer "$TOM_NOTARY_ISSUER"
+
+      - name: Build, sign, notarize, package
+        run: |
+          # Env wins over any tool/signing.env in the repo (it must not be
+          # needed here, and env is the documented override).
+          ./tool/distribute-macos.sh
+
+      - name: Upload the zip as the run artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: tom-${{ github.ref_name }}
+          path: dist/*.zip
+
+      - name: Create or update the GitHub Release
+        run: |
+          set -euo pipefail
+          zip="$(find dist -maxdepth 1 -name '*.zip' | sort | head -1)"
+          [ -n "$zip" ] || { echo "::error::no zip in dist/" >&2; exit 1; }
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # Existing release for the tag: replace its zip artifact only.
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -30,7 +30,7 @@ import TomKit
 /// the queue's rows, rebuilt each hop because a settled feed pass moves
 /// people in and out from underneath a walk that had counted the old set,
 /// and a stop's activation is that stop's real action: the card's deep link
-/// to the feeds screen, a row's Return handler.
+/// to the feeds tab, a row's Return handler.
 @MainActor
 public struct DueView: View {
     private let model: AppModel
@@ -51,6 +51,19 @@ public struct DueView: View {
     /// answers — lives in `FocusWalkModifier`, whose park reads the queue
     /// after this screen's `onAppear` reload has filled it.
     @State private var walkedStop: DueStop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself. The same gate
+    /// the tick handlers run; the report yields while a sheet or another
+    /// window's screen owns the pointer.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The screen's focus vocabulary and the walk's stops, together: the
@@ -126,7 +139,7 @@ public struct DueView: View {
         // report at a time. Over the page rather than in it, so it takes no
         // line of the layout.
         .overlay(alignment: .topLeading) {
-            if !model.personFormPresented, model.restorePrompt == nil {
+            if !model.personFormPresented, model.restorePrompt == nil, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -169,7 +182,7 @@ public struct DueView: View {
         // honestly when there is neither — through `FocusWalkModifier`,
         // whose park runs after this `onAppear`'s reload, as the old
         // in-`onAppear` park did.
-        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif
@@ -302,9 +315,9 @@ public struct DueView: View {
     /// "tap to try again" subtitle; plural headline naming the count and
     /// every label, subtitle one `label: message` line each. Red stays red —
     /// a feed that could not be fetched tints the queue itself, not a banner
-    /// that times out. The tap selects the feeds screen, choosing no row —
-    /// the card deep-links to the schedule, it does not fetch anything
-    /// itself. A
+    /// that times out. The tap opens the Settings window at the Feeds tab,
+    /// choosing no row — the card deep-links to the schedule, it does not
+    /// fetch anything itself. A
     /// Button folds its nested Text into one AX element on macOS — the two
     /// sentences live nowhere below it — so the label is named explicitly:
     /// a screen reader reads both lines as spoken, and the flow tests read
@@ -313,7 +326,7 @@ public struct DueView: View {
     @ViewBuilder
     private var problemCard: some View {
         Button {
-            model.selection = .feeds
+            model.openFeedsSettings()
         } label: {
             NoticeCard(
                 systemImage: "exclamationmark.triangle.fill",
@@ -328,7 +341,7 @@ public struct DueView: View {
         .focusable()
         .focused($focusedStop, equals: .problemCard)
         .onKeyPress(.return) {
-            model.selection = .feeds
+            model.openFeedsSettings()
             return .handled
         }
     }
@@ -382,7 +395,7 @@ public struct DueView: View {
     }
 
     #if DEBUG
-    /// The stop's real action: the card's deep link to the feeds screen, a
+    /// The stop's real action: the card's deep link to the feeds tab, a
     /// row's Return handler — each re-checked against what is on screen now,
     /// so a walk racing a heal (the card vanishing) or a reload (the person
     /// leaving the queue) finds nothing and does nothing (FeedsView's
@@ -392,7 +405,7 @@ public struct DueView: View {
         switch stop {
         case .problemCard:
             guard !model.refresher.problems.isEmpty else { return }
-            model.selection = .feeds
+            model.openFeedsSettings()
         case .undoCard:
             guard model.undoBackupPath != nil else { return }
             TomRootView.runUndoRestore(model: model)

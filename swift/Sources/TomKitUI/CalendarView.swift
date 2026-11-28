@@ -69,6 +69,17 @@ public struct CalendarView: View {
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops: the header's prev, then next, then the create door,
@@ -145,7 +156,7 @@ public struct CalendarView: View {
         // the shell's person form stacks above this screen, and while one of
         // this screen's own sheets is up — the sheet carries its own report.
         .overlay(alignment: .topLeading) {
-            if !model.personFormPresented, sheet == nil {
+            if !model.personFormPresented, sheet == nil, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -188,7 +199,7 @@ public struct CalendarView: View {
             }
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

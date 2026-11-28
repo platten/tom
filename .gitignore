@@ -21,6 +21,7 @@ tool/AuthKey*.p8
 # and the release scripts hand to xcodebuild; /.build/ is SPM scratch from
 # running swift at the workspace root.
 swift/.build/
+swift/.swiftpm/
 /.build/
 app/build/
 app/macos/build/

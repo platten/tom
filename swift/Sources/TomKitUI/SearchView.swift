@@ -43,6 +43,19 @@ public struct SearchView: View {
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
     @State private var walkedStop: Stop?
+    /// The walk claim this screen took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this screen owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself. The same gate
+    /// the tick handlers run; the report yields while a sheet or another
+    /// window's screen owns the pointer.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops: the toolbar field (named `query`, the word the
@@ -119,7 +132,7 @@ public struct SearchView: View {
                 // hosts it), so the report yields while that sheet is open —
                 // PeopleView's gate shape, without its archive sheet, which
                 // this screen does not own. One visible report at a time.
-                if !model.personFormPresented {
+                if !model.personFormPresented, isWalkOwner {
                     Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                         .foregroundStyle(.clear)
                         .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -145,7 +158,7 @@ public struct SearchView: View {
             claim = nil
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif

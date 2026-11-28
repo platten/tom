@@ -1,0 +1,53 @@
+# CI for TOM: build and test every pull request and every push to main.
+#
+# The one job is ./tool/dev.sh — the exact loop the README tells local
+# developers to run: cargo test --workspace (Rust + FFI), the debug bridge
+# dylib, (cd swift && swift test) (TomKit + TomKitUI logic), and the Debug
+# xcodebuild of the native app. One entry point, one behavior, locally and
+# in CI.
+#
+# What it deliberately does NOT run: the RunnerUITests suite. It launches
+# the built app for ~35 minutes, needs the screen unlocked and never overlaps
+# another build — the same position dev.sh takes (its header says so). It
+# stays a manual, local command.
+#
+# Runner: macOS 26 arm64 — the app's declared floor and its macOS 26 SDK
+# requirement. The image ships Xcode 26.x as its default; dev.sh falls back
+# to /Applications/Xcode.app only when the active developer directory is
+# unset, so CI points DEVELOPER_DIR at the active one for robustness.
+#
+# Secrets: none. Everything the loop needs (Rust toolchain, Swift, the
+# Xcode builds in dev.sh) comes from the runner image and the repo itself.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    name: build & test
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build & test (dev loop)
+        run: |
+          # Env beats dev.sh's default so CI does not depend on the layout
+          # of the macOS image's /Applications/Xcode.app symlink.
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          ./tool/dev.sh

@@ -57,6 +57,17 @@ struct AddEventSheet: View {
     /// Where the walk stands; the sheet claims above CalendarView and
     /// releases on dismiss, exactly as the feed sheet does.
     @State private var walkedStop: Stop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     /// The walk's stops in body order: the three controls, then the sheet's
@@ -104,9 +115,11 @@ struct AddEventSheet: View {
             #if DEBUG
             // CalendarView gates its own report while this sheet is up, so
             // only one report is ever visible.
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -131,7 +144,7 @@ struct AddEventSheet: View {
             focused = .person
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif
@@ -231,6 +244,17 @@ struct EditEventSheet: View {
     @FocusState private var focused: Stop?
     #if DEBUG
     @State private var walkedStop: Stop?
+    /// The walk claim this sheet took — the report line gates on being the
+    /// topmost claimer, so the line never outlives another screen's walk.
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    /// Whether this sheet owns the walk — its claim is the topmost on the
+    /// model's stack — so its report line can draw itself.
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
     #endif
 
     private enum Stop: Hashable {
@@ -311,9 +335,11 @@ struct EditEventSheet: View {
             }
         } hidden: {
             #if DEBUG
-            Text(focusReport(walkedStop.map { stopIdentifier($0) }))
-                .foregroundStyle(.clear)
-                .accessibilityIdentifier(TomIdentifiers.focusReport)
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
             #endif
         }
         .toolbar {
@@ -338,7 +364,7 @@ struct EditEventSheet: View {
             focused = .person
         }
         #if DEBUG
-        .focusWalk(model: model, stops: { Self.walkStops }, walked: $walkedStop) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif
