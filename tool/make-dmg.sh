@@ -9,7 +9,7 @@
 #
 # The DMG is staged from the bundle (ditto, so the signed/stapled bytes pass
 # through untouched) with the classic /Applications symlink, built with
-# hdiutil, codesigned with the same identity, notarized, stapled and
+# diskutil, codesigned with the same identity, notarized, stapled and
 # validated — a full zip of the app would never pass Gatekeeper's quarantine
 # checks on a recipient's machine the way a notarized DMG does.
 set -euo pipefail
@@ -34,8 +34,10 @@ mkdir -p "$staging"
 tom_run ditto "$app" "$staging/$(basename "$app")"
 tom_run ln -s /Applications "$staging/Applications"
 
-# hdiutil packs the staged folder into a read-only compressed image.
-tom_run hdiutil create -volname TOM -srcfolder "$staging" -format UDZO -ov "$out"
+# diskutil packs the staged folder into a read-only compressed image.
+# Destination must not exist — diskutil has no -ov, so remove it first.
+tom_run rm -f "$out"
+tom_run diskutil image create from --format UDZO --volumeName TOM "$staging" "$out"
 
 if tom_signing_real; then
   tom_run codesign --force --sign "$TOM_SIGN_IDENTITY" --timestamp "$out"
