@@ -17,8 +17,8 @@ struct RecordTarget: Identifiable {
 /// (Ruling C's reasoning about pickers applies unchanged — no test
 /// moves the date), and the same field labels verbatim: Summary,
 /// Duration (minutes), Channel (optional) with its hint, the Markdown notes
-/// under "What did you talk about?" (four lines with no ceiling — so
-/// `4...`, where the editor keeps its own `4...10` because it has always
+/// under "What did you talk about?" (twenty-two lines with no ceiling — so
+/// `22...`, where the editor keeps its own `4...10` because it has always
 /// had a ten-line ceiling), then the *new* section: "Action items" rows with
 /// the "Who does what by when?" prompt, a minus.circle remove button per row
 /// (a tooltip alone used to stand for it — the New id `remove-item-i`
@@ -89,7 +89,7 @@ struct RecordView: View {
     }
 
     var body: some View {
-        FormSheet(title: "1:1 with \(target.personName)") {
+        FormSheet(title: "1:1 with \(target.personName)", idealWidth: 552) {
             Section {
                 DatePicker(
                     "When", selection: $when, displayedComponents: [.date, .hourAndMinute]
@@ -119,7 +119,7 @@ struct RecordView: View {
                     prompt: Text("Markdown notes"), axis: .vertical
                 )
                 .labelsHidden()
-                .lineLimit(4...)
+                .lineLimit(22...)
                 .accessibilityIdentifier(TomIdentifiers.meetingNotes)
                 .focused($focused, equals: .notes)
             }

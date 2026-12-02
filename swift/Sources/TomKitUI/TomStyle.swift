@@ -142,6 +142,9 @@ struct CardButtonStyle: ButtonStyle {
 /// clear text takes no room in the layout and is never a form row.
 struct FormSheet<Content: View, Hidden: View>: View {
     let title: String
+    /// The sheet's opening width. Most sheets keep the shared 460; the record
+    /// sheet opens wider (552) so its notes box has room to grow.
+    var idealWidth: CGFloat = 460
     @ViewBuilder var content: () -> Content
     @ViewBuilder var hidden: () -> Hidden
 
@@ -162,7 +165,7 @@ struct FormSheet<Content: View, Hidden: View>: View {
             }
             .formStyle(.grouped)
         }
-        .frame(minWidth: 460, idealWidth: 460, maxWidth: 640)
+        .frame(minWidth: 460, idealWidth: idealWidth, maxWidth: 640)
     }
 }
 
