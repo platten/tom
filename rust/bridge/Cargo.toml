@@ -14,3 +14,6 @@ chrono = { workspace = true }
 # `{"err": …}` envelopes. Already proven in `tom_core::service::restore`.
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+proptest = "1"

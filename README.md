@@ -348,6 +348,22 @@ DEVELOPER_DIR=… xcodebuild -project app/macos/Runner.xcodeproj -scheme Runner 
   -configuration Debug -derivedDataPath app/build/macos build
 ```
 
+`fuzz/` holds the libFuzzer harnesses for the untrusted-input boundaries:
+the ICS feed parser and the FFI wire, one target each
+(`fuzz/fuzz_targets/`). They build on nightly only and are deliberately
+outside the workspace, so the stable loop never touches them. The stable
+loop carries the same properties as committed proptest suites
+(`rust/core/tests/proptest_ics.rs`, `rust/bridge/tests/proptest_dispatch.rs`)
+instead, and when the fuzzer finds a crash its shrunk input lands there as
+a regression test. To run the fuzzer locally:
+
+```sh
+rustup toolchain install nightly                    # once
+cargo install cargo-fuzz                            # once
+cargo +nightly fuzz run parse_ics                   # until a crash or Ctrl-C
+cargo +nightly fuzz run tom_call -- -max_total_time=60
+```
+
 A fresh clone needs nothing before the first `cargo build`: the committed
 sources are the whole bridge — no codegen step, no generated glue. When it is
 the *machine* that is new rather than the clone, `./tool/setup-macos.sh`
@@ -516,7 +532,10 @@ same scripts the local loop uses rather than re-implementing it:
   needs beyond the repo, the runner image and the toolchain. What it does not
   run is the RunnerUITests suite (it launches the built app for ~35 minutes
   and needs the screen unlocked — the same position `dev.sh` already takes),
-  so it stays local and manual.
+  so it stays local and manual. The same workflow also runs a second job,
+  **fuzz**: a ~60-second time-limited libFuzzer pass over the ICS parser
+  and the FFI wire on the nightly toolchain (see *Dev loop*), so a
+  regression the committed proptest cases would miss still fails the PR.
 - `.github/workflows/release.yml` (**Release**) — on a `v*` tag, builds the
   Release bundle and publishes it as a GitHub Release with the DMG attached.
   It runs the repo's normal pipeline rather than redoing the release by hand:

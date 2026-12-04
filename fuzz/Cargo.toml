@@ -1,0 +1,28 @@
+[package]
+name = "tom-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Stands alone on purpose: the harness builds on nightly only, so it stays
+# out of the workspace — `cargo test --workspace` and dev.sh never touch it.
+[workspace]
+
+# Current cargo no longer auto-detects `fuzz_targets/`, so the targets are
+# declared by hand.
+[[bin]]
+name = "parse_ics"
+path = "fuzz_targets/parse_ics.rs"
+
+[[bin]]
+name = "tom_call"
+path = "fuzz_targets/tom_call.rs"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = "1"
+tom-bridge = { path = "../rust/bridge" }
+tom-core = { path = "../rust/core" }

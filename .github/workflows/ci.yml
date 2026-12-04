@@ -1,10 +1,18 @@
 # CI for TOM: build and test every pull request and every push to main.
 #
-# The one job is ./tool/dev.sh — the exact loop the README tells local
-# developers to run: cargo test --workspace (Rust + FFI), the debug bridge
-# dylib, (cd swift && swift test) (TomKit + TomKitUI logic), and the Debug
-# xcodebuild of the native app. One entry point, one behavior, locally and
-# in CI.
+# Two jobs:
+#
+# 1. build-test — ./tool/dev.sh, the exact loop the README tells local
+#    developers to run: cargo test --workspace (Rust + FFI, including the
+#    proptest injection suites), the debug bridge dylib, (cd swift && swift
+#    test) (TomKit + TomKitUI logic), and the Debug xcodebuild of the native
+#    app. One entry point, one behavior, locally and in CI.
+#
+# 2. fuzz — a time-limited libFuzzer pass over the untrusted-input boundary
+#    (the ICS feed parser and the FFI wire). It needs nightly, so it runs as
+#    its own job off the nightly toolchain and does not disturb the stable
+#    dev loop. Each target runs ~60s: enough to catch a regression the
+#    committed proptest cases might miss, cheap enough to run on every PR.
 #
 # What it deliberately does NOT run: the RunnerUITests suite. It launches
 # the built app for ~35 minutes, needs the screen unlocked and never overlaps
@@ -51,3 +59,25 @@ jobs:
           # of the macOS image's /Applications/Xcode.app symlink.
           export DEVELOPER_DIR="$(xcode-select -p)"
           ./tool/dev.sh
+
+  fuzz:
+    name: fuzz (time-limited)
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Rust toolchain (nightly — libFuzzer needs it)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz
+
+      - name: Run fuzz targets (~60s each)
+        run: |
+          cargo +nightly fuzz run parse_ics -- -max_total_time=60
+          cargo +nightly fuzz run tom_call -- -max_total_time=60
