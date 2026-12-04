@@ -17,7 +17,9 @@ PRODUCT_COPYRIGHT = Copyright © 2026 Paul Pietkiewicz. All rights reserved.
 // it generated the Info.plist values; the native shell pins
 // them here instead. Bump both in lockstep — nothing outside this
 // file writes either value now.
-// 0.1 is the first release: nothing has shipped, so the 1.0 pin had
-// no history to preserve and the build number stays 1.
-MARKETING_VERSION = 0.1
-CURRENT_PROJECT_VERSION = 1
+// 0.1 shipped as the first release. 0.1.1 is the next one: nothing
+// user-facing moved since 0.1 (the change is the fuzz harness and its
+// CI job), so it is a patch bump, and the build number takes the next
+// real build — 2, after 0.1's 1.
+MARKETING_VERSION = 0.1.1
+CURRENT_PROJECT_VERSION = 2
