@@ -26,6 +26,10 @@ codesign --verify "$app" 2>&1 | head -1 >&2
 
 version=$(tom_bundle_version "$app")
 out="$root/dist/tom-$version.dmg"
+# diskutil needs the destination's directory to exist; a clean machine has
+# no dist/ (it is gitignored), so the image creation died on the first run
+# anywhere but a machine with a leftover one.
+mkdir -p "$root/dist"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
