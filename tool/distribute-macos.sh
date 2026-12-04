@@ -29,12 +29,14 @@ if [ "$no_build" = "1" ]; then
   echo "skipping the build; applying signing policy to what is already there"
 fi
 
-app=$(tom_default_app "$root")
-
 if [ "$no_build" = "1" ]; then
+  # Reusing a build means one already exists; tom_default_app is the check.
+  app=$(tom_default_app "$root")
   "$root/tool/sign-macos.sh" "$app"
 else
   "$root/tool/release-macos.sh"   # build, icon, embed check, sign, verify
+  # Only now can the bundle exist: on a clean machine (the CI runner) there
+  # was no Release product before the build ran.
   app=$(tom_default_app "$root")
 fi
 
