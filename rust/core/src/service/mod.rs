@@ -5,6 +5,9 @@
 //! access, and everything user-facing passes through here.
 
 pub mod ics;
+/// Computed, never stored: the series' occurrence generation lives here, and
+/// the event reads below compose its output with the rows.
+pub mod occurrences;
 /// Not `pub mod`: a backup is read and applied only through the two service
 /// calls below, so that "validated before anything is written" cannot be bypassed
 /// by a caller that forgot to check first.
@@ -22,7 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chrono::{DateTime, Duration, Months, NaiveDate, Utc};
+use chrono::{DateTime, Duration, Local, Months, NaiveDate, TimeZone, Utc};
 use rusqlite::Connection;
 
 use serde::{Deserialize, Serialize};
@@ -30,8 +33,8 @@ use serde_json::json;
 
 use crate::db;
 use crate::domain::{
-    fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting,
-    Person,
+    fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, EventKind,
+    FeedSourceKind, Meeting, Person,
 };
 use crate::error::{Result, TomError};
 use crate::repository::{self, calendar, items, meetings, people, search, settings, skips};
@@ -262,11 +265,41 @@ impl Service {
     }
 
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
-        calendar::next_event_for_person(&self.conn(), person_id, Utc::now())
+        let conn = self.conn();
+        let now = Utc::now();
+        let row = calendar::next_event_for_person(&conn, person_id, now)?;
+        // The person's series can meet before any row does: the next 1:1 is
+        // the sooner of the two, and an archived or cadence-less person has no
+        // side of the comparison at all.
+        let person = people::get(&conn, person_id)?;
+        if person.cadence == Cadence::None || person.is_archived {
+            return Ok(row);
+        }
+        let today = now.with_timezone(&Local).date_naive();
+        // The first occurrence on or after today, then the first whose instant
+        // has not passed: a 09:00 series read at 08:00 is due today, not next
+        // week.
+        let Some(mut date) = occurrences::first_on_or_after(&person, today) else {
+            return Ok(row);
+        };
+        let mut occ = occurrences::event_for(&person, date);
+        if occ.start_at <= now {
+            let Some(next) = occurrences::next_after(&person, date) else {
+                return Ok(row);
+            };
+            date = next;
+            occ = occurrences::event_for(&person, date);
+        }
+        match row {
+            Some(row) if row.start_at <= occ.start_at => Ok(Some(row)),
+            Some(_) => Ok(Some(occ)),
+            None => Ok(Some(occ)),
+        }
     }
 
     pub fn upcoming_events(&self, within_days: i64) -> Result<Vec<CalendarEvent>> {
-        calendar::list_upcoming(&self.conn(), Utc::now(), within_days)
+        let now = Utc::now();
+        self.composed_events(now, now + Duration::days(within_days))
     }
 
     /// Schedule a 1:1 by hand: stored under the built-in local feed, created
@@ -295,7 +328,34 @@ impl Service {
         if end <= start {
             return Err(TomError::Validation("start must be before end".into()));
         }
-        calendar::list_between(&self.conn(), start, end)
+        self.composed_events(start, end)
+    }
+
+    /// The window's rows plus every active series' occurrences in it, one
+    /// list, soonest first. Occurrences are generated per person over the
+    /// window's *local* day range — the month grid's cells are local days —
+    /// and the composed instants are filtered back into the half-open UTC
+    /// window, which is what keeps an occurrence at the window's first instant
+    /// in and one at its last out, whatever the offset says.
+    fn composed_events(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<CalendarEvent>> {
+        let conn = self.conn();
+        let mut events = calendar::list_between(&conn, start, end)?;
+        let first_day = start.with_timezone(&Local).date_naive();
+        let last_day = (end - Duration::microseconds(1)).with_timezone(&Local).date_naive();
+        for p in people::list(&conn, false)? {
+            if p.cadence == Cadence::None {
+                continue;
+            }
+            let skipped = skips::dates_for(&conn, p.id)?;
+            for d in occurrences::dates_in_window(&p, &skipped, first_day, last_day) {
+                let occ = occurrences::event_for(&p, d);
+                if occ.start_at >= start && occ.start_at < end {
+                    events.push(occ);
+                }
+            }
+        }
+        events.sort_by(|a, b| a.start_at.cmp(&b.start_at).then(a.id.cmp(&b.id)));
+        Ok(events)
     }
 
     /// Retime or re-assign an event; each `None` leaves its field alone and
@@ -308,6 +368,13 @@ impl Service {
         start_at: Option<DateTime<Utc>>,
         end_at: Option<DateTime<Utc>>,
     ) -> Result<CalendarEvent> {
+        // Negative ids are occurrences, not rows: editing one means editing
+        // the series it came from, and the sentence says so.
+        if id < 0 {
+            return Err(TomError::Validation(
+                "This 1:1 repeats — cancel the day or edit the series instead.".into(),
+            ));
+        }
         calendar::edit_event(&self.conn(), id, person_id, start_at, end_at)
     }
 
@@ -759,6 +826,133 @@ mod tests {
             .map(|r| r.unwrap())
             .collect();
         assert_eq!(dates, vec!["2026-07-09".to_string(), "2026-07-16".to_string()]);
+    }
+
+    // --- Composed reads: occurrences and real events ------------------------
+
+    #[test]
+    fn events_between_includes_occurrences_with_recurring_kind() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2027, 6, 2));
+        d.series_time = Some("12:00".into());
+        let ada = svc.create_person(&d).unwrap();
+
+        let start = Utc.with_ymd_and_hms(2027, 6, 1, 0, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2027, 7, 1, 0, 0, 0).unwrap();
+        let events = svc.events_between(start, end).unwrap();
+
+        let days: Vec<String> = events
+            .iter()
+            .map(|e| e.start_at.format("%Y-%m-%d").to_string())
+            .collect();
+        assert_eq!(
+            days,
+            vec!["2027-06-02", "2027-06-09", "2027-06-16", "2027-06-23", "2027-06-30"]
+        );
+        for e in &events {
+            assert_eq!(e.kind, EventKind::Recurring, "{days:?}");
+            assert_eq!(e.person_id, Some(ada.id));
+            assert_eq!(e.feed_id, 0);
+            assert!(e.uid.starts_with(&format!("rec-{}-", ada.id)), "{}", e.uid);
+            assert_eq!(e.summary, "1:1 with Ada");
+            assert_eq!(e.end_at, None);
+        }
+    }
+
+    #[test]
+    fn composed_reads_merge_occurrences_and_events() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2027, 6, 2));
+        d.series_time = Some("12:00".into());
+        let ada = svc.create_person(&d).unwrap();
+
+        // A hand-scheduled 1:1 on the 9th, half an hour after the occurrence's
+        // own instant (composed locally — a fixed UTC time would sit on the
+        // other side of it in half the world's time zones): both draw, in
+        // effective-time order, one never hiding the other.
+        let occ_at = crate::service::occurrences::compose(date(2027, 6, 9), Some("12:00"));
+        svc.create_event(
+            ada.id,
+            "extra",
+            occ_at + chrono::Duration::minutes(30),
+            None,
+        )
+        .unwrap();
+
+        let start = Utc.with_ymd_and_hms(2027, 6, 9, 0, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2027, 6, 10, 0, 0, 0).unwrap();
+        let events = svc.events_between(start, end).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, EventKind::Recurring);
+        assert_eq!(events[1].kind, EventKind::Local);
+    }
+
+    #[test]
+    fn upcoming_and_next_event_see_occurrences() {
+        let svc = Service::open_in_memory().unwrap();
+        let now = Utc::now();
+        let today = now.with_timezone(&Local).date_naive();
+        let mut d = draft("Ada", Cadence::Weekly);
+        // Anchor two days out: the first occurrence is ahead of now, so it is
+        // the person's next meeting whether a row exists or not.
+        d.cadence_anchor = Some(today + Duration::days(2));
+        let ada = svc.create_person(&d).unwrap();
+
+        let next = svc.next_event_for_person(ada.id).unwrap().unwrap();
+        assert_eq!(next.kind, EventKind::Recurring);
+        assert_eq!(
+            next.start_at.with_timezone(&Local).date_naive(),
+            today + Duration::days(2)
+        );
+        assert!(
+            svc.upcoming_events(7)
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == EventKind::Recurring),
+            "upcoming_events carries the occurrence"
+        );
+    }
+
+    #[test]
+    fn real_events_carry_their_kind() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        let local = svc
+            .create_event(ada.id, "hand", Utc.with_ymd_and_hms(2027, 6, 1, 9, 0, 0).unwrap(), None)
+            .unwrap();
+        assert_eq!(local.kind, EventKind::Local);
+
+        let ics = vcalendar(&[
+            "BEGIN:VEVENT",
+            "UID:kind@feed",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270601T140000Z",
+            "ATTENDEE:mailto:ada@example.com",
+            "END:VEVENT",
+        ]);
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://kind/feed.ics", &ics, None)
+            .unwrap();
+        let feed_event = svc
+            .events_between(
+                Utc.with_ymd_and_hms(2027, 6, 1, 0, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2027, 6, 2, 0, 0, 0).unwrap(),
+            )
+            .unwrap()
+            .into_iter()
+            .find(|e| e.uid == "kind@feed")
+            .unwrap();
+        assert_eq!(feed_event.kind, EventKind::Feed);
+    }
+
+    #[test]
+    fn edit_event_refuses_a_synthetic_id() {
+        let svc = Service::open_in_memory().unwrap();
+        let synthetic = crate::service::occurrences::event_id(1, date(2027, 6, 9));
+        let err = svc.edit_event(synthetic, None, None, None).unwrap_err();
+        assert!(matches!(err, TomError::Validation(_)), "{err:?}");
+        assert!(err.to_string().contains("repeats"), "{err}");
     }
 
     // --- next_due_date (pure) ---------------------------------------------

@@ -202,6 +202,42 @@ pub struct CalendarFeed {
     pub last_checked_at: Option<DateTime<Utc>>,
 }
 
+/// What an event is: a feed's row, a hand-scheduled local row, or a computed
+/// occurrence of a series. The app's doors branch on it — a recurring 1:1 is
+/// not editable (edit the series), not deletable (skip the day), and a feed's
+/// row is not deletable here (cancel it in that calendar) — so the kind is
+/// part of the row the reads hand up, never a second lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EventKind {
+    Feed,
+    Local,
+    Recurring,
+}
+
+impl EventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventKind::Feed => "feed",
+            EventKind::Local => "local",
+            EventKind::Recurring => "recurring",
+        }
+    }
+}
+
+impl FromStr for EventKind {
+    type Err = TomError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "feed" => Ok(EventKind::Feed),
+            "local" => Ok(EventKind::Local),
+            "recurring" => Ok(EventKind::Recurring),
+            other => Err(TomError::Validation(format!("unknown event kind: {other}"))),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarEvent {
     pub id: i64,
@@ -213,6 +249,7 @@ pub struct CalendarEvent {
     pub attendees: Vec<String>,
     pub start_at: DateTime<Utc>,
     pub end_at: Option<DateTime<Utc>>,
+    pub kind: EventKind,
 }
 
 /// An event as produced by the ICS parser, before persistence and person matching.

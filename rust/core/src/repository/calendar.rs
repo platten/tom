@@ -7,7 +7,9 @@ use std::str::FromStr;
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{Connection, params};
 
-use crate::domain::{CalendarEvent, CalendarFeed, FeedSourceKind, ParsedEvent, fmt_dt, parse_dt};
+use crate::domain::{
+    CalendarEvent, CalendarFeed, EventKind, FeedSourceKind, ParsedEvent, fmt_dt, parse_dt,
+};
 use crate::error::{Result, TomError};
 use crate::repository::required_text;
 use serde::{Deserialize, Serialize};
@@ -27,7 +29,14 @@ pub struct ImportReport {
 const EVENT_COLS: &str = "id, feed_id, uid, \
     COALESCE(person_override_id, person_id) AS person_id, summary, attendees, \
     COALESCE(start_override_at, start_at) AS start_at, \
-    COALESCE(end_override_at, end_at) AS end_at";
+    COALESCE(end_override_at, end_at) AS end_at, \
+    (SELECT source FROM calendar_feeds WHERE id = calendar_events.feed_id) AS feed_source";
+
+/// The feed source whose rows are the app's own: a hand-scheduled 1:1 is a
+/// row in the built-in local feed, and "local" is that membership, not a
+/// column. Composed in the select so every read sharing `EVENT_COLS` learns
+/// the kind with no per-query change.
+const LOCAL_FEED_SOURCE: &str = "tom-local";
 
 /// The effective-start expression, spelled out wherever a query filters or
 /// orders on it — the same value `EVENT_COLS` reports, so a window never
@@ -66,6 +75,10 @@ fn row_to_event(r: &rusqlite::Row) -> Result<CalendarEvent> {
         attendees: attendees_from_db(&r.get::<_, String>("attendees")?),
         start_at: parse_dt(&r.get::<_, String>("start_at")?)?,
         end_at: r.get::<_, Option<String>>("end_at")?.as_deref().map(parse_dt).transpose()?,
+        kind: match r.get::<_, Option<String>>("feed_source")? {
+            Some(source) if source == LOCAL_FEED_SOURCE => EventKind::Local,
+            _ => EventKind::Feed,
+        },
     })
 }
 

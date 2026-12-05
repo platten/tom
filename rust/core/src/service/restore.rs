@@ -24,8 +24,8 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::{
-    parse_date, parse_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind,
-    ItemStatus, Meeting, Person,
+    parse_date, parse_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, EventKind,
+    FeedSourceKind, ItemStatus, Meeting, Person,
 };
 use crate::error::{Result, TomError};
 use crate::repository::{self, calendar, items, meetings, people, skips, TableCounts};
@@ -310,6 +310,11 @@ impl EventRow {
             attendees: self.attendees,
             start_at: parse_dt(&self.start_at)?,
             end_at: self.end_at.as_deref().map(parse_dt).transpose()?,
+            // The file carries no kind: a restored row's kind is whatever its
+            // feed makes it at read time (the local feed's rows read back as
+            // local), so the write path's placeholder is never a lie that
+            // survives a read.
+            kind: EventKind::Feed,
         })
     }
 }
@@ -705,12 +710,18 @@ mod tests {
         assert_eq!(restored.last_sync_at, source_feed.last_sync_at);
         assert_eq!(restored.last_checked_at, None);
         let ada = target.find_person_by_name("Ada").unwrap().unwrap();
-        let events = target.upcoming_events(3650).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].person_id, Some(ada));
+        // The window now carries the seeded weekly series' occurrences as
+        // well; the row under test is the one that is not computed.
+        let event = target
+            .upcoming_events(3650)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.kind != EventKind::Recurring)
+            .unwrap();
+        assert_eq!(event.person_id, Some(ada));
         // The parser strips the `mailto:` before storing, so what the file holds
         // is what comes back — the round trip copies, it does not re-parse.
-        assert_eq!(events[0].attendees, vec!["ada@example.com".to_string()]);
+        assert_eq!(event.attendees, vec!["ada@example.com".to_string()]);
     }
 
     #[test]
