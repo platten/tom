@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 
 use tom_bridge::ffi::dispatch::{self, SyncOutcome};
 use tom_core::domain::{
-    ActionItem, Cadence, CalendarEvent, CalendarFeed, FeedSourceKind, ItemStatus, Meeting, Person,
+    ActionItem, Cadence, CalendarEvent, CalendarFeed, EventKind, FeedSourceKind, ItemStatus,
+    Meeting, Person,
 };
 use tom_core::service::{
     DueEntry, ImportReport, ItemHit, MeetingHit, PersonHit, RestorePreview, RestoreReport,
@@ -306,17 +307,19 @@ fn people_meetings_and_items_round_trip() {
         Value::Null
     );
 
-    // The due report is pure math on the wire dates: Ada is *biweekly* by
-    // now (the update above), so from the 2026-11-02 meeting she comes due
-    // exactly on 2026-11-16 — absent a day earlier, and Bob (cadence none,
-    // never met) absent regardless.
-    assert!(
-        array(ok(
-            &service,
-            json!({"method": "due_report", "params": {"today": "2026-11-09"}})
-        ))
-        .is_empty()
-    );
+    // The due report reads the fixed series: Ada is *biweekly* by now (the
+    // update above), so her slots land on …, 10-24, 11-07, 11-21. The 11-02
+    // meeting settles the 10-24 slot (the one it fell into) and nothing
+    // after it — so on 11-09 she nags for the missed 11-07 slot, still on
+    // 11-16, and the 11-21 slot replaces it exactly on its day. Bob
+    // (cadence none, never met) is absent throughout.
+    let due = array(ok(
+        &service,
+        json!({"method": "due_report", "params": {"today": "2026-11-09"}}),
+    ));
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0]["person_id"], json!(1));
+    assert_eq!(due[0]["due_on"], "2026-11-07");
     let due = array(ok(
         &service,
         json!({"method": "due_report", "params": {"today": "2026-11-16"}}),
@@ -325,7 +328,7 @@ fn people_meetings_and_items_round_trip() {
     assert_eq!(due[0]["person_id"], json!(1));
     assert_eq!(due[0]["name"], "Ada Lovelace");
     assert_eq!(due[0]["last_met"], "2026-11-02");
-    assert_eq!(due[0]["due_on"], "2026-11-16");
+    assert_eq!(due[0]["due_on"], "2026-11-07");
 
     // Action items — the meeting pulled two of them, and a third arrives
     // without a source meeting (the optional field simply absent).
@@ -451,6 +454,17 @@ fn people_meetings_and_items_round_trip() {
 fn calendar_feeds_and_schedule_round_trip() {
     let service = Service::open_in_memory().unwrap();
     create_ada(&service);
+    // This test is about feed and schedule reads: switch the series off so
+    // the schedule answers rows only, not composed occurrences.
+    ok(
+        &service,
+        json!({"method": "set_person_series", "params": {
+            "person_id": 1,
+            "cadence": "none",
+            "start_date": "2026-02-28",
+            "series_time": "09:00"
+        }}),
+    );
 
     let outcome = ok(
         &service,
@@ -559,6 +573,16 @@ fn calendar_feeds_and_schedule_round_trip() {
 fn manual_events_round_trip() {
     let service = Service::open_in_memory().unwrap();
     create_ada(&service);
+    // Rows only, not composed occurrences: the series is off for this test.
+    ok(
+        &service,
+        json!({"method": "set_person_series", "params": {
+            "person_id": 1,
+            "cadence": "none",
+            "start_date": "2026-02-28",
+            "series_time": "09:00"
+        }}),
+    );
 
     // A hand-scheduled 1:1 lands on the built-in local feed with a tom- uid;
     // a null end is an event with no declared end, and the wire response
@@ -651,6 +675,131 @@ fn manual_events_round_trip() {
             }})
         )
         .contains("person with id 404 not found")
+    );
+}
+
+#[test]
+fn series_doors_round_trip() {
+    let service = Service::open_in_memory().unwrap();
+    create_ada(&service);
+
+    // The series as a whole: the person's reply carries the hour, and the
+    // anchor travels as a wire date.
+    let set = ok(
+        &service,
+        json!({"method": "set_person_series", "params": {
+            "person_id": 1,
+            "cadence": "weekly",
+            "start_date": "2026-12-02",
+            "series_time": "09:30"
+        }}),
+    );
+    assert_eq!(set["cadence"], "weekly");
+    assert_eq!(set["cadence_anchor"], "2026-12-02");
+    assert_eq!(set["series_time"], "09:30");
+
+    // Cancelling a day and moving one act on the days the series stands on.
+    assert_eq!(
+        ok(
+            &service,
+            json!({"method": "skip_occurrence", "params": {
+                "person_id": 1,
+                "date": "2026-12-02"
+            }})
+        ),
+        Value::Null
+    );
+
+    // Moving the 9th to the 11th answers the new local event.
+    let moved = ok(
+        &service,
+        json!({"method": "move_occurrence", "params": {
+            "person_id": 1,
+            "from_date": "2026-12-09",
+            "to_date": "2026-12-11"
+        }}),
+    );
+    assert_eq!(moved["kind"], "local");
+    assert_eq!(moved["summary"], "1:1 with Ada");
+    assert!(moved["uid"].as_str().unwrap().starts_with("tom-"));
+
+    // A day that is not the series' refuses, with the sentence.
+    assert!(
+        err(
+            &service,
+            json!({"method": "move_occurrence", "params": {
+                "person_id": 1,
+                "from_date": "2026-12-10",
+                "to_date": "2026-12-11"
+            }})
+        )
+        .contains("not part of this 1:1's schedule")
+    );
+
+    // `none` clears the day and the hour in the same write.
+    let cleared = ok(
+        &service,
+        json!({"method": "set_person_series", "params": {
+            "person_id": 1,
+            "cadence": "none",
+            "start_date": "2026-12-02",
+            "series_time": "09:30"
+        }}),
+    );
+    assert_eq!(cleared["cadence_anchor"], Value::Null);
+    assert_eq!(cleared["series_time"], Value::Null);
+
+    // delete_event: a local row goes, a feed row refuses, an occurrence
+    // points at its own doors.
+    let local = ok(
+        &service,
+        json!({"method": "create_event", "params": {
+            "person_id": 1,
+            "summary": "extra",
+            "start_at": "2027-01-05T09:00:00Z"
+        }}),
+    );
+    assert_eq!(
+        ok(
+            &service,
+            json!({"method": "delete_event", "params": {"id": local["id"]}})
+        ),
+        Value::Null
+    );
+
+    let ics = ics("del", "1:1 with Ada", "ada@example.com");
+    ok(
+        &service,
+        json!({"method": "sync_feed", "params": {
+            "label": "Work",
+            "kind": "url",
+            "source": "https://del/feed.ics",
+            "ics_text": ics
+        }}),
+    );
+    let feed_event = array(ok(
+        &service,
+        json!({"method": "events_between", "params": {
+            "start": "2027-06-01T00:00:00Z",
+            "end": "2027-06-02T00:00:00Z"
+        }}),
+    ))
+    .into_iter()
+    .find(|e| e["uid"] == "del@feed")
+    .unwrap();
+    assert!(
+        err(
+            &service,
+            json!({"method": "delete_event", "params": {"id": feed_event["id"]}})
+        )
+        .contains("synced feed")
+    );
+    assert!(
+        err(
+            &service,
+            json!({"method": "delete_event", "params": {"id": -1}})
+        )
+        .contains("repeats")
     );
 }
 
@@ -856,6 +1005,7 @@ fn fixtures_pin_the_wire_shapes() {
         team: Some("Analytical Engines".into()),
         cadence: Cadence::Biweekly,
         cadence_anchor: Some(date(2026, 2, 28)),
+        series_time: Some("10:30".into()),
         color_seed: 7,
         notes: "Analytical engine review".into(),
         is_archived: false,
@@ -904,6 +1054,7 @@ fn fixtures_pin_the_wire_shapes() {
         attendees: vec!["ada@example.com".into(), "bob@example.com".into()],
         start_at: ts(2027, 6, 1, 14, 0, 0),
         end_at: Some(ts(2027, 6, 1, 14, 30, 0)),
+        kind: EventKind::Feed,
     };
     let report = ImportReport {
         inserted: 3,

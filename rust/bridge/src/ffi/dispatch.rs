@@ -31,7 +31,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use tom_core::domain::{FeedSourceKind, Meeting};
+use tom_core::domain::{Cadence, FeedSourceKind, Meeting};
 use tom_core::error::Result;
 use tom_core::service::{ImportReport, MeetingDraft, PersonDraft, Service};
 
@@ -68,6 +68,15 @@ pub enum Request {
     SetPersonArchived {
         id: i64,
         archived: bool,
+    },
+    /// The series as a whole: one cadence, one start day, one hour. The
+    /// person's cadence fields are the series, so this writes all of them —
+    /// a `none` cadence takes the day and the hour with it.
+    SetPersonSeries {
+        person_id: i64,
+        cadence: Cadence,
+        start_date: NaiveDate,
+        series_time: String,
     },
 
     // Meetings ----------------------------------------------------------------
@@ -191,6 +200,25 @@ pub enum Request {
         start: DateTime<Utc>,
         end: DateTime<Utc>,
     },
+    /// Cancel one occurrence of a series: the day is marked, the generation
+    /// leaves it out, and nothing stored is touched.
+    SkipOccurrence {
+        person_id: i64,
+        date: NaiveDate,
+    },
+    /// Reschedule one occurrence: the old day is skipped and a single
+    /// hand-scheduled 1:1 stands in on the new day, at the series' hour.
+    MoveOccurrence {
+        person_id: i64,
+        from_date: NaiveDate,
+        to_date: NaiveDate,
+    },
+    /// Cancel a hand-scheduled 1:1. A feed's row is refused (cancel it in
+    /// its calendar); an occurrence is refused (skip the day or edit the
+    /// series).
+    DeleteEvent {
+        id: i64,
+    },
 
     // Search ------------------------------------------------------------------
     Search {
@@ -278,6 +306,14 @@ fn call(service: &Service, request: Request) -> Result<Value> {
             service.set_person_archived(id, archived)?;
             Ok(Value::Null)
         }
+        SetPersonSeries {
+            person_id,
+            cadence,
+            start_date,
+            series_time,
+        } => wire(
+            service.set_person_series(person_id, cadence, start_date, series_time)?,
+        ),
 
         CreateMeeting { draft } => wire(service.create_meeting(&draft)?),
         GetMeeting { id } => wire(service.get_meeting(id)?),
@@ -351,6 +387,19 @@ fn call(service: &Service, request: Request) -> Result<Value> {
             end_at,
         } => wire(service.edit_event(id, person_id, start_at, end_at)?),
         EventsBetween { start, end } => wire(service.events_between(start, end)?),
+        SkipOccurrence { person_id, date } => {
+            service.skip_occurrence(person_id, date)?;
+            Ok(Value::Null)
+        }
+        MoveOccurrence {
+            person_id,
+            from_date,
+            to_date,
+        } => wire(service.move_occurrence(person_id, from_date, to_date)?),
+        DeleteEvent { id } => {
+            service.delete_event(id)?;
+            Ok(Value::Null)
+        }
 
         Search { query, limit } => wire(service.search(&query, limit)?),
 
