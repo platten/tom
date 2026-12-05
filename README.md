@@ -550,6 +550,24 @@ same scripts the local loop uses rather than re-implementing it:
   the DMG on the existing release for the same tag. The version comes from
   the bundle's `Info.plist`, so the DMG is named for the version in the
   project, not for whatever tag was pushed.
+   The release job's last sibling, **update-tap**, then sends the Homebrew tap
+   (`platten/homebrew-cask`) a `repository_dispatch` carrying the tag. The
+   tap is public, so the dispatch needs no auth, and it carries no secrets:
+   the release job's `GITHUB_TOKEN` is scoped to this repository and could
+   never push there, so the tap's own workflow
+   (`.github/workflows/update-cask.yml`) does the work with its own token —
+   it reads the just-published release, takes the exact DMG asset name and
+   the DMG's real sha256, regenerates its single file `Casks/tom.rb` and
+   pushes. The cask's `url` interpolates `#{version}` rather than spelling
+   the version: a literal URL reads as unversioned to `brew audit` and would
+   lose its checksum. The tap update never gates the release — it runs after
+   it and a failure leaves the DMG published with the cask simply stale until
+   the next tag. Install through it:
+
+   ```sh
+   brew trust platten/cask        # once; Homebrew 7 gates third-party taps
+   brew install --cask platten/cask/tom
+   ```
 
 The release workflow is deliberately unwilling to look like a signed release
 when it is not one: if the credentials are not configured, the job fails early
