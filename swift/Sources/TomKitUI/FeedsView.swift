@@ -100,7 +100,7 @@ public struct FeedsView: View {
                 } label: {
                     Label("Add Feed", systemImage: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.glass)
                 .help("Add a calendar feed")
                 .accessibilityIdentifier(TomIdentifiers.addFeed)
                 if hasUrlFeed {
@@ -109,7 +109,7 @@ public struct FeedsView: View {
                     } label: {
                         Label("Fetch all URL feeds", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.glass)
                     .help("Fetch all URL feeds")
                     .disabled(model.refresher.running)
                     .accessibilityIdentifier(TomIdentifiers.refreshAll)
@@ -257,7 +257,7 @@ public struct FeedsView: View {
                     } label: {
                         Image(systemName: "arrow.down.circle")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.glass)
                     .help("Fetch \(feed.source)")
                     .accessibilityIdentifier(TomIdentifiers.refresh(feedId: feed.id))
                     .focusable()

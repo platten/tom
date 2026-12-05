@@ -167,7 +167,7 @@ public struct PeopleView: View {
                 } label: {
                     Label("Add person", systemImage: "plus")
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.glass)
                 .accessibilityIdentifier(TomIdentifiers.addPerson)
                 .focused($focused, equals: .add)
                 .onKeyPress(.return) {
@@ -344,7 +344,7 @@ public struct PeopleView: View {
             } label: {
                 Image(systemName: "archivebox")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.glass)
             .help("Archive")
             .accessibilityIdentifier(TomIdentifiers.archivePerson)
             .focused($focused, equals: .archive(person.id))
@@ -375,7 +375,7 @@ public struct PeopleView: View {
             } label: {
                 Image(systemName: showArchived ? "chevron.up" : "chevron.down")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.glass)
             .help(showArchived ? "Hide archived" : "Show archived")
             .accessibilityIdentifier(TomIdentifiers.toggleArchived)
             .focused($focused, equals: .toggle)
@@ -446,6 +446,7 @@ public struct PeopleView: View {
                     model.publish("\(error)")
                 }
             }
+            .buttonStyle(.glass)
             .accessibilityIdentifier(TomIdentifiers.restore(personId: person.id))
             .focused($focused, equals: .restore(person.id))
             .onKeyPress(.return) {

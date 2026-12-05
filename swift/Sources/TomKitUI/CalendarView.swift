@@ -379,6 +379,7 @@ public struct CalendarView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Button("Edit…") { editRequested(event) }
+                .buttonStyle(.glass)
                 .accessibilityIdentifier(TomIdentifiers.eventEdit)
         }
         .padding(12)
