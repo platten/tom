@@ -318,6 +318,51 @@ public final class TomService: @unchecked Sendable {
         try call("events_between", params(("start", start), ("end", end)))
     }
 
+    /// The series as a whole: one cadence, one start day, one hour. The
+    /// person's cadence fields are the series, so this writes all of them; a
+    /// `.none` cadence takes the day and the hour with it.
+    public func setPersonSeries(
+        personId: Int64,
+        cadence: Cadence,
+        startDate: CalendarDay,
+        seriesTime: String
+    ) throws -> Person {
+        try call(
+            "set_person_series",
+            params(
+                ("person_id", personId), ("cadence", cadence),
+                ("start_date", startDate), ("series_time", seriesTime)
+            )
+        )
+    }
+
+    /// Cancel one occurrence: the day is marked and the generation leaves it
+    /// out; nothing stored is touched. Idempotent.
+    public func skipOccurrence(personId: Int64, date: CalendarDay) throws {
+        try callVoid("skip_occurrence", params(("person_id", personId), ("date", date)))
+    }
+
+    /// Reschedule one occurrence: the old day is skipped and a single
+    /// hand-scheduled 1:1 stands in on the new day, at the series' hour.
+    public func moveOccurrence(
+        personId: Int64,
+        fromDate: CalendarDay,
+        toDate: CalendarDay
+    ) throws -> CalendarEvent {
+        try call(
+            "move_occurrence",
+            params(
+                ("person_id", personId), ("from_date", fromDate), ("to_date", toDate)
+            )
+        )
+    }
+
+    /// Cancel a hand-scheduled 1:1. A feed's row is refused (cancel it in its
+    /// calendar); an occurrence is refused (skip the day or edit the series).
+    public func deleteEvent(id: Int64) throws {
+        try callVoid("delete_event", params(("id", id)))
+    }
+
     public func search(query: String, limit: Int64) throws -> SearchResults {
         try call("search", params(("query", query), ("limit", limit)))
     }

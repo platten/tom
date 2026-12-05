@@ -425,19 +425,15 @@ public final class AppModel: @unchecked Sendable {
     /// whichever way it went — the sheet always goes away and the screens
     /// always re-read.
     ///
-    /// The anchor rides with the *stored* person, not the draft: the form has
-    /// no anchor control (a shape it has always had — neither did its
-    /// predecessor), so whatever the draft claims about its anchor day is
-    /// overwritten with what is on
-    /// the row. `update_person` needs a whole draft and would otherwise
-    /// re-anchor on whatever default the form happened to carry — this is the
-    /// one line that makes "the update carries the anchor through" a
-    /// guarantee instead of good manners.
+    /// The draft's series fields — start day and hour — are the form's own:
+    /// the form prefills them from the stored person and the pickers edit
+    /// them, so a save carries exactly what the form shows. `update_person`
+    /// overwrites every field the draft names, which is why the form must
+    /// load them first; an untouched form re-sends what it read, which is a
+    /// no-op by construction.
     public func submitPerson(draft: PersonDraft) throws {
         if let id = personFormPersonId {
-            var carried = draft
-            carried.cadenceAnchor = try service.getPerson(id: id).cadenceAnchor
-            _ = try service.updatePerson(id: id, draft: carried)
+            _ = try service.updatePerson(id: id, draft: draft)
         } else {
             let created = try service.createPerson(draft: draft)
             publish("Added \(created.name)")

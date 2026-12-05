@@ -206,18 +206,19 @@ final class AppModelTests: XCTestCase {
     }
 
     /// Editing updates in place and reports nothing — live's save returned to
-    /// the list silently; only the add half ever said a word. And the anchor
-    /// is untouchable through the form (there is no anchor control, ledgered
-    /// ruling), so the *stored* day survives however wildly the submitted
-    /// draft claims otherwise: the carry-through is a model guarantee, not a
-    /// view's manners.
-    func testEditingAPersonKeepsTheAnchorAndReportsNothing() throws {
+    /// the list silently; only the add half ever said a word. And the form now
+    /// *owns* the series: the draft's start day and hour are the form's, so
+    /// they ride the wire as-is. A form that prefillles from the stored
+    /// person and leaves them untouched is a no-op by construction; one that
+    /// changed them has said what it means.
+    func testEditingAPersonCarriesTheDraftsAnchorAndTime() throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
         defer { service.close() }
         let alice = try service.createPerson(
             draft: PersonDraft(name: "Alice", email: "alice@example.com", team: "Platform",
                                cadence: .weekly, cadenceAnchor: CalendarDay(year: 2026, month: 6, day: 1)!,
+                               seriesTime: "09:00",
                                notes: "Prefers mornings")
         )
         let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
@@ -226,18 +227,17 @@ final class AppModelTests: XCTestCase {
 
         try model.submitPerson(
             draft: PersonDraft(name: "Alice Two", cadence: .monthly,
-                               cadenceAnchor: CalendarDay(year: 2030, month: 1, day: 2)!)
+                               cadenceAnchor: CalendarDay(year: 2030, month: 1, day: 2)!,
+                               seriesTime: "14:30")
         )
 
         let saved = try service.getPerson(id: alice.id)
         XCTAssertEqual(saved.name, "Alice Two")
         XCTAssertEqual(saved.cadence, .monthly)
-        XCTAssertEqual(saved.cadenceAnchor, alice.cadenceAnchor)
-        // The whole form updates at once — fields the draft left out keep
-        // their values only because the form loads them; here the draft names
-        // no email, so the wire's update writes what the draft carries. The
-        // promise this test pins is the two the form cannot see: the name
-        // moved, the anchor did not.
+        // The draft's day and hour are what the form said, not what the row
+        // used to carry.
+        XCTAssertEqual(saved.cadenceAnchor, CalendarDay(year: 2030, month: 1, day: 2))
+        XCTAssertEqual(saved.seriesTime, "14:30")
         XCTAssertEqual(saved.id, alice.id)
         XCTAssertTrue(model.reports.visible.isEmpty)
     }

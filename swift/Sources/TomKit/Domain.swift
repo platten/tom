@@ -35,6 +35,17 @@ public enum FeedSourceKind: String, Codable, CaseIterable, Sendable {
     case file
 }
 
+/// What an event is: a synced feed's row, a hand-scheduled local row, or a
+/// computed occurrence of a person's series. The popover's doors branch on
+/// this — a recurring 1:1 is neither editable nor deletable, it is skipped by
+/// the day or edited as a series; a feed's row is canceled in its own
+/// calendar.
+public enum EventKind: String, Codable, CaseIterable, Sendable {
+    case feed
+    case local
+    case recurring
+}
+
 // MARK: - Dates on the wire
 //
 // Two kinds cross the boundary, and they are not the same thing:
@@ -137,6 +148,10 @@ public struct Person: Codable, Equatable, Sendable {
     public var team: String?
     public var cadence: Cadence
     public var cadenceAnchor: CalendarDay?
+    /// The series' wall-clock hour, "HH:MM". `nil` means the default, applied
+    /// at read time when the core composes occurrences — the wire carries the
+    /// absence, not a guessed hour.
+    public var seriesTime: String?
     public var colorSeed: Int64
     public var notes: String
     public var isArchived: Bool
@@ -209,6 +224,7 @@ public struct CalendarEvent: Codable, Equatable, Sendable {
     public var attendees: [String]
     public var startAt: Date
     public var endAt: Date?
+    public var kind: EventKind
 }
 
 /// One person whose 1:1 is owed, as `due_report` answers it.
@@ -232,6 +248,9 @@ public struct PersonDraft: Codable, Equatable, Sendable {
     public var team: String?
     public var cadence: Cadence
     public var cadenceAnchor: CalendarDay?
+    /// The series' wall-clock hour, "HH:MM"; `nil` leaves the core's default.
+    /// May be sent as null or omitted, exactly like the other optionals.
+    public var seriesTime: String?
     public var notes: String
 
     public init(
@@ -240,6 +259,7 @@ public struct PersonDraft: Codable, Equatable, Sendable {
         team: String? = nil,
         cadence: Cadence,
         cadenceAnchor: CalendarDay? = nil,
+        seriesTime: String? = nil,
         notes: String = ""
     ) {
         self.name = name
@@ -247,6 +267,7 @@ public struct PersonDraft: Codable, Equatable, Sendable {
         self.team = team
         self.cadence = cadence
         self.cadenceAnchor = cadenceAnchor
+        self.seriesTime = seriesTime
         self.notes = notes
     }
 }

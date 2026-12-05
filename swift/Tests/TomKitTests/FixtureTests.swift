@@ -16,6 +16,9 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(person.team, "Analytical Engines")
         XCTAssertEqual(person.cadence, .biweekly)
         XCTAssertEqual(person.cadenceAnchor, CalendarDay(year: 2026, month: 2, day: 28))
+        // The series' wall-clock hour travels as a plain string, the picker's
+        // own shape — the core owns the 09:00 default, not the wire.
+        XCTAssertEqual(person.seriesTime, "10:30")
         XCTAssertEqual(person.colorSeed, 7)
         XCTAssertEqual(person.notes, "Analytical engine review")
         XCTAssertFalse(person.isArchived)
@@ -73,6 +76,9 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(event.attendees, ["ada@example.com", "bob@example.com"])
         XCTAssertEqual(event.startAt, TomTimestamp.parse("2027-06-01T14:00:00Z"))
         XCTAssertEqual(event.endAt, TomTimestamp.parse("2027-06-01T14:30:00Z"))
+        // A feed's row is a feed: the kind is the doors' branch, and the
+        // fixture's event comes off a synced source.
+        XCTAssertEqual(event.kind, .feed)
     }
 
     func testDueEntry() throws {

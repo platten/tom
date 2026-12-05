@@ -71,13 +71,15 @@ final class BridgeAndServiceTests: XCTestCase {
             CalendarDay(year: 2026, month: 11, day: 1)
         )
 
-        // Weekly, last met 2026-11-01: due 2026-11-08, owed as of 2026-11-09.
+        // Weekly from 2026-10-01: the 11-01 meeting settles the slot it fell
+        // into, 10-29 — and nothing after, so on 11-09 the missed 11-05 slot
+        // is the one owed.
         let due = try service.dueReport(today: CalendarDay(year: 2026, month: 11, day: 9)!)
         XCTAssertEqual(due.count, 1)
         XCTAssertEqual(due[0].personId, 1)
         XCTAssertEqual(due[0].name, "Alice")
         XCTAssertEqual(due[0].lastMet, CalendarDay(year: 2026, month: 11, day: 1))
-        XCTAssertEqual(due[0].dueOn, CalendarDay(year: 2026, month: 11, day: 8))
+        XCTAssertEqual(due[0].dueOn, CalendarDay(year: 2026, month: 11, day: 5))
     }
 
     func testItemLifecycle() throws {

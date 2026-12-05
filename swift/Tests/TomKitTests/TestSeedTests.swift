@@ -31,8 +31,11 @@ final class TestSeedTests: XCTestCase {
 
     /// (a) Seeded people land through `create_person` with their cadence and
     /// an anchor `anchorDaysAgo` days back — and the due report agrees, which
-    /// is the property the queue ports stand on (Alice weekly 20 days back is
-    /// due; Bob monthly 5 days back is not).
+    /// is the property the queue ports stand on. The queue reads the fixed
+    /// series: a missed slot is due from its own day, so Alice (weekly,
+    /// anchored 20 days back) nags for her missed -6 slot and Bob (monthly,
+    /// anchored 5 days back) nags for his -5 slot — neither has met since the
+    /// series began.
     func testSeededPeopleLandWithTheirCadenceAndRelativeAnchor() throws {
         try skipUnlessBridgeBuilt()
         let service = try TestSupport.makeInMemoryService()
@@ -51,9 +54,12 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(alice.email, "alice@example.com")
         XCTAssertEqual(alice.cadence, .weekly)
         XCTAssertEqual(alice.cadenceAnchor, dayMinus(20))
-        // The due report agrees with the anchor: exactly Alice is queued.
+        // The due report reads the fixed series: both are queued, each for
+        // their most recent unsettled slot.
         let due = try service.dueReport(today: utcToday())
-        XCTAssertEqual(due.map(\.name), ["Alice"])
+        XCTAssertEqual(due.map(\.name), ["Alice", "Bob"])
+        XCTAssertEqual(due[0].dueOn, dayMinus(6))
+        XCTAssertEqual(due[1].dueOn, dayMinus(5))
     }
 
     /// (b) A seeded meeting lands on the person named in it, and moving the
@@ -104,8 +110,16 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(feeds.map(\.label), ["Work"])
         XCTAssertEqual(feeds[0].sourceKind, .url)
         let alice = try service.listPeople()[0]
-        let booked = try service.nextEventForPerson(personId: alice.id)
+        // The seed also gave Alice a weekly series, whose occurrences now sit
+        // ahead of the 2027 feed row in every composed read — so the booking
+        // is checked by uid in the day the event lands on, not by "next".
+        let day = try service.eventsBetween(
+            start: utcDate(year: 2027, month: 6, day: 1, hour: 0),
+            end: utcDate(year: 2027, month: 6, day: 2, hour: 0)
+        )
+        let booked = day.first { $0.uid == "seed@booked" }
         XCTAssertEqual(booked?.summary, "1:1 Alice")
+        XCTAssertEqual(booked?.personId, alice.id)
         XCTAssertEqual(booked?.startAt, utcDate(year: 2027, month: 6, day: 1, hour: 9))
     }
 
@@ -166,9 +180,13 @@ final class TestSeedTests: XCTestCase {
         try TestSeed.apply(json, to: service)
 
         // The active list never sees her, and neither does the queue — an
-        // anchored-20 weekly is exactly the person who *would* be due.
+        // anchored-20 weekly is exactly the person who *would* be due. Bob's
+        // own anchor (5 days back) is an unsettled slot, so he is the one the
+        // queue carries; hers stays hidden behind the flag.
         XCTAssertEqual(try service.listPeople().map(\.name), ["Bob"])
-        XCTAssertEqual(try service.dueReport(today: utcToday()).map(\.name), [])
+        let due = try service.dueReport(today: utcToday())
+        XCTAssertEqual(due.map(\.name), ["Bob"])
+        XCTAssertEqual(due[0].dueOn, dayMinus(5))
         let everyone = try service.listPeople(includeArchived: true)
         XCTAssertEqual(everyone.map(\.name), ["Alice", "Bob"])
         XCTAssertTrue(everyone[0].isArchived)
