@@ -115,4 +115,53 @@ final class CalendarSheetRulesTests: XCTestCase {
         )
         XCTAssertEqual(AddEventSheet.prefilledRepeats(for: nil), .none)
     }
+
+    // MARK: The move sheet's prefill
+
+    /// The move sheet opens on the day after the one being moved — the
+    /// answer a person means when they say "move it" without saying where.
+    /// Calendar arithmetic, never a day offset: the month edge rolls.
+    func testMovePrefillIsTheDayAfter() {
+        XCTAssertEqual(
+            MoveEventSheet.movePrefill(event: CalendarDay(year: 2026, month: 7, day: 9)!),
+            CalendarDay(year: 2026, month: 7, day: 10)!
+        )
+        XCTAssertEqual(
+            MoveEventSheet.movePrefill(event: CalendarDay(year: 2026, month: 7, day: 31)!),
+            CalendarDay(year: 2026, month: 8, day: 1)!
+        )
+    }
+
+    // MARK: The series sheet's prefill
+
+    /// The series sheet greets itself with the person's stored series — the
+    /// stored cadence, day and hour — and where the store is silent it reads
+    /// the way the rest of the app does: the creation day is the effective
+    /// start, 09:00 is the default hour.
+    func testSeriesPrefillReadsThePerson() {
+        let stored = Person(
+            id: 1, name: "Ada", email: nil, team: nil,
+            cadence: .weekly, cadenceAnchor: CalendarDay(year: 2026, month: 3, day: 2)!,
+            seriesTime: "10:15", colorSeed: 1,
+            notes: "", isArchived: false,
+            createdAt: local(year: 2026, month: 1, day: 1), updatedAt: local(year: 2026, month: 1, day: 1)
+        )
+        let storedPrefill = SeriesEditSheet.seriesPrefill(person: stored)
+        XCTAssertEqual(storedPrefill.cadence, .weekly)
+        XCTAssertEqual(storedPrefill.start, CalendarDay(year: 2026, month: 3, day: 2)!)
+        XCTAssertEqual(storedPrefill.time.hour, 10)
+        XCTAssertEqual(storedPrefill.time.minute, 15)
+
+        let silent = Person(
+            id: 2, name: "Bob", email: nil, team: nil,
+            cadence: .monthly, cadenceAnchor: nil, seriesTime: nil,
+            colorSeed: 1, notes: "", isArchived: false,
+            createdAt: local(year: 2026, month: 4, day: 5), updatedAt: local(year: 2026, month: 4, day: 5)
+        )
+        let silentPrefill = SeriesEditSheet.seriesPrefill(person: silent)
+        XCTAssertEqual(silentPrefill.cadence, .monthly)
+        XCTAssertEqual(silentPrefill.start, CalendarDay(year: 2026, month: 4, day: 5)!)
+        XCTAssertEqual(silentPrefill.time.hour, 9)
+        XCTAssertEqual(silentPrefill.time.minute, 0)
+    }
 }

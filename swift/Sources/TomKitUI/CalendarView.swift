@@ -91,7 +91,13 @@ public struct CalendarView: View {
     private enum Stop: Hashable {
         case prev, next, addToday
         case details(eventId: Int64)
+        // The popover's doors, by kind: recurring gets the three per-day
+        // doors, local gets edit plus cancel, feed gets edit only.
         case edit(eventId: Int64)
+        case cancelDay(eventId: Int64)
+        case moveEvent(eventId: Int64)
+        case editSeries(eventId: Int64)
+        case cancelEvent(eventId: Int64)
     }
 
     /// The screen's two sheets, presented one at a time (`item:` replaces the
@@ -102,11 +108,15 @@ public struct CalendarView: View {
     private enum Sheet: Identifiable {
         case add(day: Date)
         case edit(event: CalendarEvent)
+        case move(event: CalendarEvent)
+        case series(personId: Int64)
 
         var id: String {
             switch self {
             case .add(let day): "add-\(day.timeIntervalSince1970)"
             case .edit(let event): "edit-\(event.id)"
+            case .move(let event): "move-\(event.id)"
+            case .series(let personId): "series-\(personId)"
             }
         }
     }
@@ -196,6 +206,16 @@ public struct CalendarView: View {
                 AddEventSheet(model: model, day: day, people: people) { reload() }
             case .edit(let event):
                 EditEventSheet(model: model, event: event, people: people) { reload() }
+            case .move(let event):
+                MoveEventSheet(model: model, event: event, people: people) { reload() }
+            case .series(let personId):
+                // The active list first, the store behind it: an archived
+                // person's series still stands, and this door edits it.
+                let person = people.first { $0.id == personId }
+                    ?? (try? model.service.getPerson(id: personId))
+                if let person {
+                    SeriesEditSheet(model: model, person: person, people: people) { reload() }
+                }
             }
         }
         #if DEBUG
@@ -346,8 +366,13 @@ public struct CalendarView: View {
 
     /// The details popover: what the event is, who it is with (or the picker
     /// that fixes its missing person — Review Focus 4's answer lives inside
-    /// the problem's own door), when it runs in local time, and the Edit…
-    /// door onto the edit sheet.
+    /// the problem's own door), when it runs in local time — and the doors,
+    /// by kind. A recurring occurrence is neither a row nor a day's row: it
+    /// cannot be edited (the core refuses) and is not cancelled by deletion —
+    /// its doors are the day's: cancel the day, move the occurrence, edit the
+    /// series. A local 1:1 is the row itself: edit it, or cancel it. A feed's
+    /// row is edited here and canceled in its own calendar, so it gets the
+    /// edit door alone.
     @ViewBuilder
     private func detailsContent(_ event: CalendarEvent) -> some View {
         let assigned = person(for: event)
@@ -363,10 +388,18 @@ public struct CalendarView: View {
             Text(event.summary)
                 .font(.headline)
                 .accessibilityIdentifier(TomIdentifiers.eventDetails)
+            if event.kind == .recurring, let assigned {
+                // In words, what the chip's doors act on: the series this
+                // day belongs to.
+                Text("Repeats \(cadenceWord(assigned.cadence))")
+                    .foregroundStyle(.secondary)
+            }
             if let assigned {
                 Text(assigned.name)
                     .foregroundStyle(.secondary)
-            } else {
+            } else if event.kind != .recurring {
+                // An occurrence cannot be re-assigned — its person is the
+                // series' person — so the picker is the row kinds' door.
                 Picker("Assign person…", selection: $assignPick) {
                     Text("Choose…").tag(Optional<Int64>.none)
                     ForEach(people, id: \.id) { candidate in
@@ -378,12 +411,90 @@ public struct CalendarView: View {
             Text(timeRange(of: event))
                 .font(.callout)
                 .foregroundStyle(.secondary)
+            doors(for: event)
+        }
+        .padding(12)
+        .frame(width: 240, alignment: .leading)
+    }
+
+    /// The cadence in the one lowercase voice the Repeats line speaks — the
+    /// picker's capitalized literals are button words, this is a sentence.
+    private func cadenceWord(_ cadence: Cadence) -> String {
+        switch cadence {
+        case .none: "no cadence"
+        case .weekly: "weekly"
+        case .biweekly: "biweekly"
+        case .monthly: "monthly"
+        }
+    }
+
+    @ViewBuilder
+    private func doors(for event: CalendarEvent) -> some View {
+        switch event.kind {
+        case .recurring:
+            // The occurrence's doors: the day is the unit, and each door
+            // acts on the series, never on a stored row.
+            Button("Cancel this day") { cancelDay(of: event) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(TomIdentifiers.eventCancelDay)
+            Button("Move…") { moveRequested(event) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(TomIdentifiers.eventMove)
+            Button("Edit series…") { editSeriesRequested(event) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(TomIdentifiers.eventEditSeries)
+        case .local:
+            Button("Edit…") { editRequested(event) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(TomIdentifiers.eventEdit)
+            Button("Cancel 1:1") { cancelEvent(event) }
+                .buttonStyle(.glass)
+                .accessibilityIdentifier(TomIdentifiers.eventCancel)
+        case .feed:
             Button("Edit…") { editRequested(event) }
                 .buttonStyle(.glass)
                 .accessibilityIdentifier(TomIdentifiers.eventEdit)
         }
-        .padding(12)
-        .frame(width: 240, alignment: .leading)
+    }
+
+    /// The popover's Cancel this day door: the day is marked, the generation
+    /// leaves it out, and the grid reloads with the chip gone — the popover
+    /// follows its row out (see `reload`'s popover rule).
+    private func cancelDay(of event: CalendarEvent) {
+        guard let personId = event.personId else { return }
+        do {
+            try model.service.skipOccurrence(personId: personId, date: event.localDay)
+            reload()
+        } catch {
+            model.publishProblem("\(error)")
+        }
+    }
+
+    /// The popover's Move… door: the popover closes as the sheet presents,
+    /// the same coexistence rule as Edit…'s.
+    private func moveRequested(_ event: CalendarEvent) {
+        detailsEvent = nil
+        assignPick = nil
+        sheet = .move(event: event)
+    }
+
+    /// The popover's Edit series… door, onto the person's whole cadence.
+    private func editSeriesRequested(_ event: CalendarEvent) {
+        guard let personId = event.personId else { return }
+        detailsEvent = nil
+        assignPick = nil
+        sheet = .series(personId: personId)
+    }
+
+    /// The popover's Cancel 1:1 door for a local row: the row goes, the grid
+    /// reloads, the popover follows its row out.
+    private func cancelEvent(_ event: CalendarEvent) {
+        do {
+            try model.service.deleteEvent(id: event.id)
+            reload()
+        } catch {
+            model.publishProblem("\(error)")
+        }
     }
 
     /// One popover on screen is the invariant, so each chip's presentation is
@@ -507,14 +618,33 @@ public struct CalendarView: View {
 
     /// The stops the walk visits: prev, next and the create door — fixed, so
     /// never empty — then each visible chip's details stop followed by that
-    /// event's edit-sheet entry, in window order. The chips are exactly the
-    /// ones drawn (three to a cell at most): a walk stop must name what a
-    /// person can actually click. The Edit… door really lives behind an open
-    /// popover, but its stop opens the sheet directly — a stop names the
-    /// door, not the number of clicks to reach it.
+    /// event's doors, in kind order: recurring gets cancel-day, move and
+    /// edit-series; local gets edit and cancel; feed gets edit alone. The
+    /// chips are exactly the ones drawn (three to a cell at most): a walk
+    /// stop must name what a person can actually click. The doors really live
+    /// behind an open popover, but their stops act directly — a stop names
+    /// the door, not the number of clicks to reach it.
     private var walkStops: [Stop] {
         [.prev, .next, .addToday]
-            + visibleEvents.flatMap { [.details(eventId: $0.id), .edit(eventId: $0.id)] }
+            + visibleEvents.flatMap { event -> [Stop] in
+                switch event.kind {
+                case .recurring:
+                    [
+                        .details(eventId: event.id),
+                        .cancelDay(eventId: event.id),
+                        .moveEvent(eventId: event.id),
+                        .editSeries(eventId: event.id),
+                    ]
+                case .local:
+                    [
+                        .details(eventId: event.id),
+                        .edit(eventId: event.id),
+                        .cancelEvent(eventId: event.id),
+                    ]
+                case .feed:
+                    [.details(eventId: event.id), .edit(eventId: event.id)]
+                }
+            }
     }
 
     /// The chips with room on screen: per local day, the first three in
@@ -539,6 +669,10 @@ public struct CalendarView: View {
         case .addToday: TomIdentifiers.addToday
         case .details(let eventId): TomIdentifiers.calendarEvent(eventId)
         case .edit(let eventId): TomIdentifiers.eventEditEntry(eventId)
+        case .cancelDay(let eventId): TomIdentifiers.eventCancelDayEntry(eventId)
+        case .moveEvent(let eventId): TomIdentifiers.eventMoveEntry(eventId)
+        case .editSeries(let eventId): TomIdentifiers.eventEditSeriesEntry(eventId)
+        case .cancelEvent(let eventId): TomIdentifiers.eventCancelEntry(eventId)
         }
     }
 
@@ -558,6 +692,14 @@ public struct CalendarView: View {
             if let event = events.first(where: { $0.id == eventId }) { showDetails(of: event) }
         case .edit(let eventId):
             if let event = events.first(where: { $0.id == eventId }) { editRequested(event) }
+        case .cancelDay(let eventId):
+            if let event = events.first(where: { $0.id == eventId }) { cancelDay(of: event) }
+        case .moveEvent(let eventId):
+            if let event = events.first(where: { $0.id == eventId }) { moveRequested(event) }
+        case .editSeries(let eventId):
+            if let event = events.first(where: { $0.id == eventId }) { editSeriesRequested(event) }
+        case .cancelEvent(let eventId):
+            if let event = events.first(where: { $0.id == eventId }) { cancelEvent(event) }
         }
     }
     #endif

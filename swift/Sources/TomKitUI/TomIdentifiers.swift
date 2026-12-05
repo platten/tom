@@ -105,6 +105,26 @@ internal enum TomIdentifiers {
     /// The add sheet's Repeats picker — Never saves one event, the cadences
     /// write the person's series instead.
     static let eventRepeats = "event-repeats"
+
+    /// The chip popover's per-day doors: the recurring kind's three (cancel
+    /// the day, move the occurrence, edit the series) and the local kind's
+    /// cancel. One popover is open at a time, so plain keys — the walk
+    /// report is where the per-event ids live.
+    static let eventCancelDay = "event-cancel-day"
+    static let eventMove = "event-move"
+    static let eventEditSeries = "event-edit-series"
+    static let eventCancel = "event-cancel"
+
+    /// The move sheet's date picker and its Save.
+    static let moveEventDate = "move-event-date"
+    static let moveEventSave = "move-event-save"
+
+    /// The series sheet's pickers and its Save. Its cadence picker is not a
+    /// walk stop, and carries no key, on the pickers' long-standing ruling.
+    static let seriesStart = "series-start"
+    static let seriesTime = "series-time"
+    static let seriesSave = "series-save"
+
     static let addEventSave = "add-event-save"
     static let editEventPerson = "edit-event-person"
     static let editEventDate = "edit-event-date"
@@ -120,6 +140,13 @@ internal enum TomIdentifiers {
     // for two different stops would let `focus` stop at the wrong one.
     static let addToday = "add-today"
     static func eventEditEntry(_ eventId: Int64) -> String { "event-edit-\(eventId)" }
+
+    /// The per-day doors' walk-report ids, one per event — the walk report
+    /// must name each stop uniquely, the `eventEditEntry` precedent.
+    static func eventCancelDayEntry(_ eventId: Int64) -> String { "cancel-day-\(eventId)" }
+    static func eventMoveEntry(_ eventId: Int64) -> String { "move-\(eventId)" }
+    static func eventEditSeriesEntry(_ eventId: Int64) -> String { "edit-series-\(eventId)" }
+    static func eventCancelEntry(_ eventId: Int64) -> String { "cancel-event-\(eventId)" }
 
     // Search, and the backup commands. `search` is New — the search
     // screen historically carried only `query` (there was no screen-level key);

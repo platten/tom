@@ -1,6 +1,15 @@
 import SwiftUI
 import TomKit
 
+/// The local calendar day an event stands on — the unit the per-day doors
+/// (cancel the day, move the occurrence) address it by, and the day the
+/// skip and move services ask for.
+extension CalendarEvent {
+    var localDay: CalendarDay {
+        CalendarDay(localDate: startAt)
+    }
+}
+
 /// The calendar's two sheets: putting a 1:1 on the grid, and retimeing or
 /// reassigning one already on it. Both share the shell every editing sheet
 /// keeps — `FormSheet` body, Cancel and Save in the standard toolbar slots,
@@ -448,6 +457,292 @@ struct EditEventSheet: View {
         case .date: focused = .date
         case .start: focused = .start
         case .end: focused = .end
+        case .cancel: dismiss()
+        case .save: save()
+        }
+    }
+    #endif
+}
+
+/// The move sheet a recurring chip's Move… door opens: one date picker,
+/// prefilled to the day after the occurrence's own. Saving skips the old day
+/// and stands a single hand-scheduled 1:1 in on the new one, at the series'
+/// hour — the core's one-occurrence reschedule, whole. House order as always:
+/// service, reload, close; a throw keeps the sheet open with the sentence.
+@MainActor
+struct MoveEventSheet: View {
+    private let model: AppModel
+    private let event: CalendarEvent
+    private let people: [Person]
+    private let saved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    /// The day the 1:1 moves to — the day after the one it leaves, because
+    /// "move it" unqualified means "the next day".
+    @State private var day: Date
+    @FocusState private var focused: Stop?
+    #if DEBUG
+    @State private var walkedStop: Stop?
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
+    #endif
+
+    private enum Stop: Hashable {
+        case date, cancel, save
+    }
+
+    init(model: AppModel, event: CalendarEvent, people: [Person], saved: @escaping () -> Void) {
+        self.model = model
+        self.event = event
+        self.people = people
+        self.saved = saved
+        self.day = Self.movePrefill(event: event.localDay).localDate
+    }
+
+    /// The prefill: the day after the occurrence's own, by calendar
+    /// arithmetic — a month edge rolls, a day offset never would.
+    static func movePrefill(event day: CalendarDay) -> CalendarDay {
+        CalendarDay(localDate: Calendar.current.date(byAdding: .day, value: 1, to: day.localDate)!)
+    }
+
+    var body: some View {
+        FormSheet(title: "Move 1:1") {
+            Section {
+                DatePicker("Move to", selection: $day, displayedComponents: .date)
+                    .accessibilityIdentifier(TomIdentifiers.moveEventDate)
+                    .focusable()
+                    .focused($focused, equals: .date)
+            }
+        } hidden: {
+            #if DEBUG
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
+            #endif
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .focused($focused, equals: .cancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Move") {
+                    save()
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(TomIdentifiers.moveEventSave)
+                .focused($focused, equals: .save)
+            }
+        }
+        .onAppear {
+            focused = .date
+        }
+        #if DEBUG
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
+            activate(stop)
+        }
+        #endif
+    }
+
+    private func save() {
+        guard let personId = event.personId else { return }
+        do {
+            _ = try model.service.moveOccurrence(
+                personId: personId,
+                fromDate: event.localDay,
+                toDate: CalendarDay(localDate: day)
+            )
+            saved()
+            dismiss()
+        } catch {
+            model.publishProblem("\(error)")
+        }
+    }
+
+    #if DEBUG
+    private static let walkStops: [Stop] = [.date, .cancel, .save]
+
+    private func stopIdentifier(_ stop: Stop) -> String {
+        switch stop {
+        case .date: TomIdentifiers.moveEventDate
+        case .cancel: "cancel"
+        case .save: TomIdentifiers.moveEventSave
+        }
+    }
+
+    private func activate(_ stop: Stop) {
+        switch stop {
+        case .date: focused = .date
+        case .cancel: dismiss()
+        case .save: save()
+        }
+    }
+    #endif
+}
+
+/// The series sheet a recurring chip's Edit series… door opens: the person's
+/// whole cadence — the day it starts, the hour it runs, how often. Prefilled
+/// from the stored person (the effective start, the stored hour or 09:00,
+/// the stored cadence), saved as one `set_person_series` write. The cadence
+/// picker has no "none" — this sheet edits a series that stands; taking one
+/// down is the person form's door.
+@MainActor
+struct SeriesEditSheet: View {
+    private let model: AppModel
+    private let person: Person
+    private let people: [Person]
+    private let saved: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var cadence: Cadence
+    /// The series' start day — the anchor, full instant held for the picker.
+    @State private var start: Date
+    /// The series' hour, held as an instant whose day part is ignored.
+    @State private var time: Date
+    @FocusState private var focused: Stop?
+    #if DEBUG
+    @State private var walkedStop: Stop?
+    @State private var walkToken: UUID?
+    #endif
+
+    #if DEBUG
+    private var isWalkOwner: Bool {
+        walkToken != nil && model.isTestFocusOwner(walkToken!)
+    }
+    #endif
+
+    /// The cadence picker is deliberately not a walk stop, on the pickers'
+    /// long-standing ruling.
+    private enum Stop: Hashable {
+        case start, time, cancel, save
+    }
+
+    init(model: AppModel, person: Person, people: [Person], saved: @escaping () -> Void) {
+        self.model = model
+        self.person = person
+        self.people = people
+        self.saved = saved
+        let prefill = Self.seriesPrefill(person: person)
+        self.cadence = prefill.cadence
+        self.start = prefill.start.localDate
+        self.time = Calendar.current.date(
+            bySettingHour: prefill.time.hour, minute: prefill.time.minute, second: 0, of: Date()
+        )!
+    }
+
+    /// The prefill, read the way the detail line and the form read it: the
+    /// stored day or the creation day (the core's effective start), the
+    /// stored "HH:MM" or the core's 09:00 default, the stored cadence.
+    static func seriesPrefill(
+        person: Person
+    ) -> (cadence: Cadence, start: CalendarDay, time: (hour: Int, minute: Int)) {
+        let start = person.cadenceAnchor ?? CalendarDay(localDate: person.createdAt)
+        var hour = 9
+        var minute = 0
+        if let stored = person.seriesTime, let colon = stored.firstIndex(of: ":"),
+           let parsedHour = Int(stored[stored.startIndex..<colon]),
+           let parsedMinute = Int(stored[stored.index(after: colon)...]) {
+            hour = parsedHour
+            minute = parsedMinute
+        }
+        return (person.cadence, start, (hour, minute))
+    }
+
+    var body: some View {
+        FormSheet(title: "Edit series") {
+            Section {
+                Picker("Cadence", selection: $cadence) {
+                    Text("Weekly").tag(Cadence.weekly)
+                    Text("Biweekly").tag(Cadence.biweekly)
+                    Text("Monthly").tag(Cadence.monthly)
+                }
+                DatePicker("Starts", selection: $start, displayedComponents: .date)
+                    .accessibilityIdentifier(TomIdentifiers.seriesStart)
+                    .focusable()
+                    .focused($focused, equals: .start)
+                DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
+                    .accessibilityIdentifier(TomIdentifiers.seriesTime)
+                    .focusable()
+                    .focused($focused, equals: .time)
+            }
+        } hidden: {
+            #if DEBUG
+            if isWalkOwner {
+                Text(focusReport(walkedStop.map { stopIdentifier($0) }))
+                    .foregroundStyle(.clear)
+                    .accessibilityIdentifier(TomIdentifiers.focusReport)
+            }
+            #endif
+        }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .focused($focused, equals: .cancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save") {
+                    save()
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier(TomIdentifiers.seriesSave)
+                .focused($focused, equals: .save)
+            }
+        }
+        .onAppear {
+            focused = .start
+        }
+        #if DEBUG
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
+            activate(stop)
+        }
+        #endif
+    }
+
+    private func save() {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
+        do {
+            _ = try model.service.setPersonSeries(
+                personId: person.id,
+                cadence: cadence,
+                startDate: CalendarDay(localDate: start),
+                seriesTime: String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+            )
+            saved()
+            dismiss()
+        } catch {
+            model.publishProblem("\(error)")
+        }
+    }
+
+    #if DEBUG
+    private static let walkStops: [Stop] = [.start, .time, .cancel, .save]
+
+    private func stopIdentifier(_ stop: Stop) -> String {
+        switch stop {
+        case .start: TomIdentifiers.seriesStart
+        case .time: TomIdentifiers.seriesTime
+        case .cancel: "cancel"
+        case .save: TomIdentifiers.seriesSave
+        }
+    }
+
+    private func activate(_ stop: Stop) {
+        switch stop {
+        case .start: focused = .start
+        case .time: focused = .time
         case .cancel: dismiss()
         case .save: save()
         }
