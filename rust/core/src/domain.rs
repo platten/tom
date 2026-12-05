@@ -148,6 +148,9 @@ pub struct Person {
     pub team: Option<String>,
     pub cadence: Cadence,
     pub cadence_anchor: Option<NaiveDate>,
+    /// The series' wall-clock hour, "HH:MM". `None` means the default,
+    /// applied at read time when occurrences are generated.
+    pub series_time: Option<String>,
     pub color_seed: i64,
     pub notes: String,
     pub is_archived: bool,
@@ -296,6 +299,7 @@ mod tests {
             team: None,
             cadence: Cadence::Biweekly,
             cadence_anchor: chrono::NaiveDate::from_ymd_opt(2026, 2, 28),
+            series_time: Some("10:30".into()),
             color_seed: 7,
             notes: String::new(),
             is_archived: false,

@@ -34,7 +34,7 @@ use crate::domain::{
     Person,
 };
 use crate::error::{Result, TomError};
-use crate::repository::{self, calendar, items, meetings, people, search, settings};
+use crate::repository::{self, calendar, items, meetings, people, search, settings, skips};
 
 /// What a restore did: the rows it wrote, and where the copy of what it replaced
 /// went. `None` for an in-memory database, which has no directory to keep one in
@@ -371,6 +371,7 @@ impl Service {
                     "team": p.team,
                     "cadence": p.cadence.as_str(),
                     "cadence_anchor": p.cadence_anchor.map(fmt_date),
+                    "series_time": p.series_time,
                     "color_seed": p.color_seed,
                     "notes": p.notes,
                     "is_archived": p.is_archived,
@@ -447,6 +448,13 @@ impl Service {
                 })
             })
             .collect();
+        // The days a person chose not to meet, one row per (person, day) — the
+        // table's own shape, in its own order, so a restore writes back exactly
+        // what was read.
+        let skipped_rows: Vec<_> = skips::all(&conn)?
+            .into_iter()
+            .map(|(person_id, d)| json!({ "person_id": person_id, "date": fmt_date(d) }))
+            .collect();
         let doc = json!({
             // One number governs both directions: `restore` refuses any other.
             "version": BACKUP_VERSION,
@@ -455,6 +463,7 @@ impl Service {
             "meetings": meeting_rows,
             "action_items": item_rows,
             "calendar_feeds": feed_rows,
+            "skipped_dates": skipped_rows,
             "calendar_events": event_rows,
         });
         Ok(serde_json::to_string_pretty(&doc)?)
@@ -622,6 +631,7 @@ mod tests {
             team: None,
             cadence,
             cadence_anchor: None,
+            series_time: None,
             notes: String::new(),
         }
     }
@@ -651,6 +661,104 @@ mod tests {
         lines.extend_from_slice(event_lines);
         lines.push("END:VCALENDAR");
         lines.join("\r\n")
+    }
+
+    // --- Series fields and skips -------------------------------------------
+
+    #[test]
+    fn series_time_round_trips_and_validates() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2026, 7, 9));
+        d.series_time = Some("09:00".into());
+        let p = svc.create_person(&d).unwrap();
+        assert_eq!(p.series_time.as_deref(), Some("09:00"));
+
+        // The strict shape is what keeps the wire and the wall clock honest:
+        // a one-digit hour is a refusal, not a repair.
+        let mut bad = draft("Bob", Cadence::Weekly);
+        bad.series_time = Some("9:00".into());
+        assert!(matches!(svc.create_person(&bad), Err(TomError::Validation(_))));
+
+        // A blanked time is nothing, like every other optional field.
+        let mut blank = draft("Cal", Cadence::None);
+        blank.series_time = Some("   ".into());
+        assert_eq!(svc.create_person(&blank).unwrap().series_time, None);
+
+        // The update path writes it through.
+        let mut u = draft("Ada", Cadence::Weekly);
+        u.series_time = Some("14:30".into());
+        u.cadence_anchor = Some(date(2026, 7, 9));
+        assert_eq!(
+            svc.update_person(p.id, &u).unwrap().series_time.as_deref(),
+            Some("14:30")
+        );
+    }
+
+    #[test]
+    fn set_series_none_clears_anchor_and_time() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2026, 7, 9));
+        d.series_time = Some("09:00".into());
+        let p = svc.create_person(&d).unwrap();
+
+        let p = crate::repository::people::set_series(
+            &svc.conn(),
+            p.id,
+            Cadence::Biweekly,
+            Some(date(2026, 7, 12)),
+            Some("10:15".into()),
+        )
+        .unwrap();
+        assert_eq!(p.cadence, Cadence::Biweekly);
+        assert_eq!(p.cadence_anchor, Some(date(2026, 7, 12)));
+        assert_eq!(p.series_time.as_deref(), Some("10:15"));
+
+        // No cadence is no series: the day and the time go with it.
+        let p = crate::repository::people::set_series(
+            &svc.conn(),
+            p.id,
+            Cadence::None,
+            Some(date(2026, 7, 12)),
+            Some("10:15".into()),
+        )
+        .unwrap();
+        assert_eq!(p.cadence, Cadence::None);
+        assert_eq!(p.cadence_anchor, None);
+        assert_eq!(p.series_time, None);
+
+        // Unknown person is a refusal that writes nothing.
+        assert!(matches!(
+            crate::repository::people::set_series(
+                &svc.conn(),
+                4242,
+                Cadence::Weekly,
+                Some(date(2026, 7, 1)),
+                Some("09:00".into())
+            ),
+            Err(TomError::NotFound { .. })
+        ));
+    }
+
+    #[test]
+    fn skips_are_idempotent_and_listable() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+        crate::repository::skips::skip(&svc.conn(), p.id, date(2026, 7, 9)).unwrap();
+        crate::repository::skips::skip(&svc.conn(), p.id, date(2026, 7, 9)).unwrap();
+        crate::repository::skips::skip(&svc.conn(), p.id, date(2026, 7, 16)).unwrap();
+
+        let conn = svc.conn();
+        let mut stmt = conn
+            .prepare("SELECT date FROM person_skipped_dates WHERE person_id = ?1 ORDER BY date")
+            .unwrap();
+        let dates: Vec<String> = stmt
+            .query_map(rusqlite::params![p.id], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(dates, vec!["2026-07-09".to_string(), "2026-07-16".to_string()]);
     }
 
     // --- next_due_date (pure) ---------------------------------------------
@@ -1465,5 +1573,43 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["attendees"][0], "ada@example.com");
         assert_eq!(events[0]["person_id"], ada.id);
+    }
+
+    #[test]
+    fn export_restore_round_trips_series_time_and_skips() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2026, 7, 9));
+        d.series_time = Some("10:30".into());
+        let ada = svc.create_person(&d).unwrap();
+        crate::repository::skips::skip(&svc.conn(), ada.id, date(2026, 7, 16)).unwrap();
+        crate::repository::skips::skip(&svc.conn(), ada.id, date(2026, 7, 23)).unwrap();
+
+        let exported = svc.export_json().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        let ada_row = v["people"].as_array().unwrap().iter().find(|p| p["name"] == "Ada").unwrap();
+        assert_eq!(ada_row["series_time"], "10:30");
+        let skipped = v["skipped_dates"].as_array().unwrap();
+        assert_eq!(skipped.len(), 2);
+        assert_eq!(skipped[0]["person_id"], ada.id);
+        assert_eq!(skipped[0]["date"], "2026-07-16");
+        assert_eq!(skipped[1]["date"], "2026-07-23");
+
+        let fresh = Service::open_in_memory().unwrap();
+        fresh.restore_json(&exported).unwrap();
+        let p = fresh.get_person(ada.id).unwrap();
+        assert_eq!(p.cadence, Cadence::Weekly);
+        assert_eq!(p.cadence_anchor, Some(date(2026, 7, 9)));
+        assert_eq!(p.series_time.as_deref(), Some("10:30"));
+        let conn = fresh.conn();
+        let mut stmt = conn
+            .prepare("SELECT date FROM person_skipped_dates WHERE person_id = ?1 ORDER BY date")
+            .unwrap();
+        let dates: Vec<String> = stmt
+            .query_map(rusqlite::params![ada.id], |r| r.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(dates, vec!["2026-07-16".to_string(), "2026-07-23".to_string()]);
     }
 }

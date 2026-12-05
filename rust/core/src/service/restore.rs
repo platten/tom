@@ -19,6 +19,7 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
+use chrono::NaiveDate;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +28,7 @@ use crate::domain::{
     ItemStatus, Meeting, Person,
 };
 use crate::error::{Result, TomError};
-use crate::repository::{self, calendar, items, meetings, people, TableCounts};
+use crate::repository::{self, calendar, items, meetings, people, skips, TableCounts};
 
 /// The backup format this build understands. `export_json` stamps it, so one
 /// number governs both directions.
@@ -61,6 +62,17 @@ struct Doc {
     action_items: Vec<ItemRow>,
     calendar_feeds: Vec<FeedRow>,
     calendar_events: Vec<EventRow>,
+    /// A version-1 file has no such key: nothing was ever skipped, and
+    /// `#[serde(default)]` says so without the file having to.
+    #[serde(default)]
+    skipped_dates: Vec<SkipRow>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkipRow {
+    person_id: i64,
+    date: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,6 +84,10 @@ struct PersonRow {
     team: Option<String>,
     cadence: String,
     cadence_anchor: Option<String>,
+    /// A version-1 file has no such field: the series' hour then reads as the
+    /// default, exactly as a NULL column does, so old files restore untouched.
+    #[serde(default)]
+    series_time: Option<String>,
     color_seed: i64,
     notes: String,
     is_archived: bool,
@@ -142,6 +158,7 @@ pub(crate) struct Backup {
     pub items: Vec<ActionItem>,
     pub feeds: Vec<CalendarFeed>,
     pub events: Vec<CalendarEvent>,
+    pub skips: Vec<(i64, NaiveDate)>,
 }
 
 impl Backup {
@@ -200,6 +217,7 @@ pub(crate) fn parse(text: &str) -> Result<Backup> {
         items: map_rows("action_items", doc.action_items, |r| r.into_item())?,
         feeds: map_rows("calendar_feeds", doc.calendar_feeds, |r| r.into_feed())?,
         events: map_rows("calendar_events", doc.calendar_events, |r| r.into_event())?,
+        skips: map_rows("skipped_dates", doc.skipped_dates, SkipRow::into_skip)?,
     };
     backup.check()?;
     Ok(backup)
@@ -214,12 +232,19 @@ impl PersonRow {
             team: self.team,
             cadence: Cadence::from_str(&self.cadence)?,
             cadence_anchor: self.cadence_anchor.as_deref().map(parse_date).transpose()?,
+            series_time: people::clean_series_time(self.series_time.as_deref())?,
             color_seed: self.color_seed,
             notes: self.notes,
             is_archived: self.is_archived,
             created_at: parse_dt(&self.created_at)?,
             updated_at: parse_dt(&self.updated_at)?,
         })
+    }
+}
+
+impl SkipRow {
+    fn into_skip(self) -> Result<(i64, NaiveDate)> {
+        Ok((self.person_id, parse_date(&self.date)?))
     }
 }
 
@@ -418,6 +443,11 @@ impl Backup {
                 return Err(dangling("calendar_events", i, "person", id));
             }
         }
+        for (i, (person_id, _)) in self.skips.iter().enumerate() {
+            if !people_ids.contains(person_id) {
+                return Err(dangling("skipped_dates", i, "person", *person_id));
+            }
+        }
         Ok(())
     }
 }
@@ -452,6 +482,9 @@ pub(crate) fn apply(conn: &Connection, backup: &Backup) -> Result<TableCounts> {
     for e in &backup.events {
         calendar::restore_event(&tx, e)?;
     }
+    // `clear_all` already emptied the table; this is the file's turns, and only
+    // the file's turns.
+    skips::restore_rows(&tx, &backup.skips)?;
     // Both the deletes and the inserts went through the FTS triggers, so the
     // index should already be right — and "search works on whatever was just
     // restored" is the promise worth making outright rather than inferring, so
@@ -481,6 +514,7 @@ mod tests {
             team: None,
             cadence: Cadence::None,
             cadence_anchor: None,
+            series_time: None,
             notes: String::new(),
         }
     }
@@ -829,6 +863,34 @@ mod tests {
     }
 
     #[test]
+    fn v1_file_without_new_keys_restores() {
+        let svc = seeded();
+        // A version-1 document: no `series_time` on the person row, no
+        // `skipped_dates` key at all. The new build must read it, default the
+        // new fields, and write nothing it cannot see.
+        let v1 = json!({"version": 1,
+            "people": [{
+                "id": 1, "name": "Ada", "email": "ada@example.com", "team": null,
+                "cadence": "weekly", "cadence_anchor": "2026-07-09", "color_seed": 3,
+                "notes": "", "is_archived": false,
+                "created_at": "2026-01-05T09:00:00Z",
+                "updated_at": "2026-01-05T09:00:00Z"}],
+            "meetings": [], "action_items": [], "calendar_feeds": [], "calendar_events": []})
+            .to_string();
+
+        svc.restore_json(&v1).unwrap();
+        let p = svc.get_person(1).unwrap();
+        assert_eq!(p.cadence, Cadence::Weekly);
+        assert_eq!(p.cadence_anchor, Some(NaiveDate::from_ymd_opt(2026, 7, 9).unwrap()));
+        assert_eq!(p.series_time, None);
+        let count: i64 = svc
+            .conn()
+            .query_row("SELECT COUNT(*) FROM person_skipped_dates", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
     fn a_duplicated_feed_or_event_uid_is_refused() {
         let svc = seeded();
         let before = exported(&svc);
@@ -936,9 +998,11 @@ mod tests {
 
     #[test]
     fn an_export_carries_content_and_no_preferences() {
-        // Seven keys and no eighth. `settings` has no section, so this build still
+        // Eight keys and no ninth. `settings` has no section, so this build still
         // writes the document an older build can read — the only way a preference
         // could break existing backups would be by becoming a required field.
+        // `skipped_dates` is content (a day the user chose not to meet), so it
+        // travels like every other recorded row.
         let doc = export_doc(&seeded());
         let mut keys: Vec<&str> = doc.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();
@@ -951,6 +1015,7 @@ mod tests {
                 "exported_at",
                 "meetings",
                 "people",
+                "skipped_dates",
                 "version",
             ]
         );

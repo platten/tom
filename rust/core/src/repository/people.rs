@@ -20,12 +20,19 @@ pub struct PersonDraft {
     pub cadence: Cadence,
     #[serde(default)]
     pub cadence_anchor: Option<NaiveDate>,
+    /// The series' wall-clock hour, "HH:MM" (the calendar grid and the
+    /// 1:1-time alert both read it). `None` on the wire and in the
+    /// database means "use the default" — the default is read-time, in
+    /// occurrence generation, so an old file and a new one agree without
+    /// rewriting history.
+    #[serde(default)]
+    pub series_time: Option<String>,
     #[serde(default)]
     pub notes: String,
 }
 
-pub(crate) const COLS: &str = "id, name, email, team, cadence, cadence_anchor, color_seed, notes, \
-                    is_archived, created_at, updated_at";
+pub(crate) const COLS: &str = "id, name, email, team, cadence, cadence_anchor, series_time, \
+                    color_seed, notes, is_archived, created_at, updated_at";
 
 /// One row of `COLS` read into a `Person`, by column name. Qualified selects
 /// report bare column names, so `search.rs`'s joined query shares this
@@ -43,6 +50,7 @@ pub(crate) fn row_to_person(r: &rusqlite::Row) -> Result<Person> {
             .as_deref()
             .map(parse_date)
             .transpose()?,
+        series_time: r.get("series_time")?,
         color_seed: r.get("color_seed")?,
         notes: r.get("notes")?,
         is_archived: r.get("is_archived")?,
@@ -76,8 +84,41 @@ pub fn get(conn: &Connection, id: i64) -> Result<Person> {
         .ok_or(TomError::NotFound { entity: "person", id })
 }
 
-/// Name, email, team, and cadence anchor, ready to store.
-type Normalized = (String, Option<String>, Option<String>, Option<String>);
+/// Name, email, team, cadence anchor, and series time, ready to store.
+type Normalized = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The series time's strict shape: "HH:MM", hour 00–23, minute 00–59.
+/// Whitespace is nothing (like every other optional text field); anything
+/// else is a refusal, not a repair — a half-read "9:00" is a guess about
+/// whether the user meant 09:00 or 19:00, and the wall clock cannot
+/// guess for them.
+pub fn clean_series_time(text: Option<&str>) -> Result<Option<String>> {
+    let Some(text) = text.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Ok(None);
+    };
+    let (h, m) = text
+        .split_once(':')
+        .ok_or_else(|| TomError::Validation("the series time must look like HH:MM".into()))?;
+    if h.len() != 2 || m.len() != 2 {
+        return Err(TomError::Validation("the series time must look like HH:MM".into()));
+    }
+    let h: u32 = h
+        .parse()
+        .map_err(|_| TomError::Validation("the series time must look like HH:MM".into()))?;
+    let m: u32 = m
+        .parse()
+        .map_err(|_| TomError::Validation("the series time must look like HH:MM".into()))?;
+    if h > 23 || m > 59 {
+        return Err(TomError::Validation("the series time must look like HH:MM".into()));
+    }
+    Ok(Some(text.to_string()))
+}
 
 /// Validate a draft into storable values.
 fn normalize(draft: &PersonDraft) -> Result<Normalized> {
@@ -86,31 +127,32 @@ fn normalize(draft: &PersonDraft) -> Result<Normalized> {
         clean_email(draft.email.as_deref())?,
         clean_opt(draft.team.as_deref()),
         draft.cadence_anchor.map(fmt_date),
+        clean_series_time(draft.series_time.as_deref())?,
     ))
 }
 
 pub fn create(conn: &Connection, draft: &PersonDraft) -> Result<Person> {
-    let (name, email, team, anchor) = normalize(draft)?;
+    let (name, email, team, anchor, series_time) = normalize(draft)?;
     let now = Utc::now();
     conn.execute(
-        "INSERT INTO people (name, email, team, cadence, cadence_anchor, color_seed, notes,
-                             is_archived, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
-        params![name, email, team, draft.cadence.as_str(), anchor, color_seed_for(&name),
-                draft.notes, fmt_dt(now), fmt_dt(now)],
+        "INSERT INTO people (name, email, team, cadence, cadence_anchor, series_time, color_seed,
+                             notes, is_archived, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
+        params![name, email, team, draft.cadence.as_str(), anchor, series_time,
+                color_seed_for(&name), draft.notes, fmt_dt(now), fmt_dt(now)],
     )?;
     get(conn, conn.last_insert_rowid())
 }
 
 pub fn update(conn: &Connection, id: i64, draft: &PersonDraft) -> Result<Person> {
-    let (name, email, team, anchor) = normalize(draft)?;
+    let (name, email, team, anchor, series_time) = normalize(draft)?;
     let now = Utc::now();
     let n = conn.execute(
         "UPDATE people SET name = ?1, email = ?2, team = ?3, cadence = ?4, cadence_anchor = ?5,
-                color_seed = ?6, notes = ?7, updated_at = ?8
-         WHERE id = ?9",
-        params![name, email, team, draft.cadence.as_str(), anchor, color_seed_for(&name),
-                draft.notes, fmt_dt(now), id],
+                series_time = ?6, color_seed = ?7, notes = ?8, updated_at = ?9
+         WHERE id = ?10",
+        params![name, email, team, draft.cadence.as_str(), anchor, series_time,
+                color_seed_for(&name), draft.notes, fmt_dt(now), id],
     )?;
     if n == 0 {
         return Err(TomError::NotFound { entity: "person", id });
@@ -124,9 +166,9 @@ pub fn update(conn: &Connection, id: i64, draft: &PersonDraft) -> Result<Person>
 /// than creating it. Shape checking is `service::restore`'s job.
 pub fn restore(conn: &Connection, p: &Person) -> Result<()> {
     conn.execute(
-        "INSERT INTO people (id, name, email, team, cadence, cadence_anchor, color_seed, notes,
-                             is_archived, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO people (id, name, email, team, cadence, cadence_anchor, series_time,
+                             color_seed, notes, is_archived, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             p.id,
             p.name,
@@ -134,6 +176,7 @@ pub fn restore(conn: &Connection, p: &Person) -> Result<()> {
             p.team,
             p.cadence.as_str(),
             p.cadence_anchor.map(fmt_date),
+            p.series_time,
             p.color_seed,
             p.notes,
             i64::from(p.is_archived),
@@ -142,6 +185,38 @@ pub fn restore(conn: &Connection, p: &Person) -> Result<()> {
         ],
     )?;
     Ok(())
+}
+
+/// One fixed point of the series: its cadence, its start day, its hour.
+/// `Cadence::None` writes NULL for both the anchor and the time — no cadence
+/// is no series, and leaving stale values behind would schedule a meeting the
+/// person no longer has.
+pub fn set_series(
+    conn: &Connection,
+    person_id: i64,
+    cadence: Cadence,
+    anchor: Option<NaiveDate>,
+    series_time: Option<String>,
+) -> Result<Person> {
+    let (anchor, series_time) = match cadence {
+        Cadence::None => (None, None),
+        _ => (anchor, series_time),
+    };
+    let n = conn.execute(
+        "UPDATE people SET cadence = ?1, cadence_anchor = ?2, series_time = ?3, updated_at = ?4
+         WHERE id = ?5",
+        params![
+            cadence.as_str(),
+            anchor.map(fmt_date),
+            series_time,
+            fmt_dt(Utc::now()),
+            person_id
+        ],
+    )?;
+    if n == 0 {
+        return Err(TomError::NotFound { entity: "person", id: person_id });
+    }
+    get(conn, person_id)
 }
 
 pub fn set_archived(conn: &Connection, id: i64, archived: bool) -> Result<()> {

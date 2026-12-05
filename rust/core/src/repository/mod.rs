@@ -7,6 +7,7 @@ pub mod meetings;
 pub mod people;
 pub mod search;
 pub mod settings;
+pub mod skips;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,7 @@ pub fn counts(conn: &Connection) -> Result<TableCounts> {
 /// rather than replacing it with the exporting machine's.
 pub fn clear_all(conn: &Connection) -> Result<()> {
     for table in [
+        "person_skipped_dates",
         "calendar_events",
         "calendar_feeds",
         "action_items",
@@ -140,6 +142,7 @@ mod tests {
             team: None,
             cadence: crate::domain::Cadence::Weekly,
             cadence_anchor: None,
+            series_time: None,
             notes: String::new(),
         };
         let ada = people::create(&conn, &draft).unwrap();
