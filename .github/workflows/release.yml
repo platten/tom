@@ -167,3 +167,75 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  update-tap:
+    # The homebrew tap's cask is a mirror of whatever the release just
+    # published: same DMG, its real sha256, the tag as the version. Without
+    # this job the cask goes stale and `brew install --cask platten/cask/tom`
+    # keeps handing out the last release forever. It runs after the release
+    # job and never gates it: a failed tap update leaves a good release on
+    # GitHub, just with a stale cask.
+    name: update the homebrew tap
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tap
+        uses: actions/checkout@v5
+        with:
+          repository: platten/homebrew-cask
+          path: tap
+
+      - name: Generate the cask from the published release
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          # The exact asset name the release job just attached (tom-<version>+<build>.dmg).
+          asset="$(curl -sfL -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            | python3 -c 'import json,sys; print([a["name"] for a in json.load(sys.stdin)["assets"] if a["name"].endswith(".dmg")][0])')"
+          build="${asset#tom-$version+}"; build="${build%.dmg}"
+          curl -sfL "https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/$asset" -o /tmp/tom.dmg
+          sha="$(sha256sum /tmp/tom.dmg | cut -d' ' -f1)"
+          # Style-approved shape: version and sha256 lead, the version is
+          # interpolated into the url (a literal url would read as
+          # unversioned and lose its checksum), and the +build suffix is
+          # literal — it is not part of the version. #{...} is Ruby's
+          # interpolation and must survive into the file, so it is single-
+          # quoted; the shell variables are expanded in the double-quoted
+          # lines.
+          printf '%s\n' \
+            'cask "tom" do' \
+            "  version \"$version\"" \
+            "  sha256 \"$sha\"" \
+            '' \
+            "  # The DMG name carries the app's build number (+$build), which is not part of" \
+            '  # #{version} — it is literal, and this file is regenerated per release.' \
+            "  url \"https://github.com/$GITHUB_REPOSITORY/releases/download/v#{version}/tom-#{version}+$build.dmg\"" \
+            '  name "TOM"' \
+            '  desc "Local-first 1:1 meeting recorder"' \
+            "  homepage \"https://github.com/$GITHUB_REPOSITORY\"" \
+            '' \
+            '  livecheck do' \
+            "    url \"https://github.com/$GITHUB_REPOSITORY/releases/latest\"" \
+            '    strategy :github_latest' \
+            '  end' \
+            '' \
+            '  depends_on macos: :tahoe' \
+            '' \
+            '  app "TOM.app"' \
+            'end' > tap/Casks/tom.rb
+
+      - name: Commit and push
+        run: |
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/tom.rb
+          if git diff --cached --quiet; then
+            echo "cask already current — nothing to push"
+          else
+            git commit -m "tom $GITHUB_REF_NAME: the cask mirrors the DMG the release just published"
+            git push
+          fi
