@@ -29,7 +29,7 @@ hand-written JSON-over-C `ffi/` surface.
   development run picks up the freshly built dylib. The wire codecs are
   `CalendarDay` and `TomTimestamp` (`Domain.swift`, `Bridge.swift`).
   `AppModel` is the one lifetime object the shell holds: service, router,
-  feed schedule and report stack — created once at launch, and its
+  feed schedule, 1:1-time notifier and report stack — created once at launch, and its
   `startSchedule()` is called only from that launch, never from a view, a rule
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
@@ -53,8 +53,9 @@ hand-written JSON-over-C `ffi/` surface.
   scripts hand to xcodebuild. Nothing else lives here.
 
 The screens: a due queue (counted header, "13d overdue" severity lines,
-"Last met …", "weekly · N open items" — with a booked calendar event
-*beating* the overdue nag), the feed-problem card and the undo-the-restore
+"Last met …", "weekly · N open items" — a slot is due on its day, a
+recorded 1:1 settles it, a missed day stays overdue until it is settled,
+a skipped day is never due), the feed-problem card and the undo-the-restore
 card at its top; People as a list (all, Archived collapsed at the bottom)
 beside the selected person's screen (open items with
 complete/carry/pin/edit-text, recently-done with reopen, recent meetings
@@ -71,8 +72,9 @@ the feeds screen lives in the Settings window's Feeds tab, not in the shell's
 rail: it is a window-sized list, and the shell's sidebar keeps the screens a
 person works through. One person form
 (`TomKitUI/PersonFormView.swift`) serves both add and edit — the edit draft
-carries the cadence anchor through, because `update_person` overwrites that
-column. People can be archived (with confirmation) from their screen; the
+carries the series through (the effective start day and the stored hour,
+each prefilled from what the detail line shows), because `update_person`
+overwrites both columns. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
 
 The Calendar screen (`TomKitUI/CalendarView.swift`) is the rail's second destination, after Due:
@@ -82,27 +84,46 @@ job, asked the right question rather than hand-computed), rows padding to a
 floor of five and growing to six when a month spans six Sunday weeks,
 adjacent-month numbers kept in secondary grey rather than dropped, today ringed
 in the accent. One read drives the screen: the grid's half-open window
-`[rangeStart, rangeEnd)` goes verbatim to `events_between`, and the screen
-re-reads when a feed pass settles — the Feeds tab's rule for the same fact.
+`[rangeStart, rangeEnd)` goes verbatim to `events_between`, which answers
+the stored rows beside the composed occurrences of every standing series —
+the event's `kind` (feed, local, recurring) is derived at read time, a
+column nowhere — and the screen re-reads when a feed pass settles: the
+Feeds tab's rule for the same fact.
 Each event draws as a chip wearing its person's `personTint` — the one colour
 rule shared with the monogram, so due queue, people list and chips cannot drift
 — and an event whose person is gone or archived stays on the grid as a neutral
 grey chip reading its summary's initial rather than vanishing. One popover at a
 time, and shifting months closes it: details pinned to a day no longer drawn
-is a lie. The two clicks are the screen's contract — a chip opens its details
-(summary, person, local time range) carrying an Edit… door and, for an
-unassigned event, an Assign-person popup whose pick is an immediate edit; a day
+is a lie. The clicks are the screen's contract: a chip opens its details
+(summary, person, local time range; an unassigned event's popover also
+carries an Assign-person popup whose pick is an immediate edit), and the
+doors the details carry depend on the event's kind. The recurring kind's
+doors are Cancel this day (the skip table's one row — the day stops
+generating and is never due), Move… (a one-picker sheet prefilled to the
+day after, whose save skips the day and stands a hand-scheduled 1:1 in on
+the picked one) and Edit series… (the same cadence/start/time form the
+person form shows, because editing the series is editing the person's
+three values), under a `Repeats weekly`-shaped line. The local kind's are
+Edit… and Cancel 1:1 — the wire's only delete door, and local only: a feed
+event's cancel would be undone by the next re-sync, so the feed kind's are
+Edit… alone, the door kept out by construction rather than greyed. A day
 cell opens the create sheet prefilled for that day at 09:00 with the first
-person already chosen. The sheets (`TomKitUI/CalendarSheets.swift`) enforce the
+person already chosen; its Repeats picker (Never / Weekly / Biweekly /
+Monthly, prefilled with the person's cadence) decides what Save writes —
+Never creates the event, anything else writes the person's series with the
+picked day as its start and creates no event at all, because a series is
+not an event: the day's chip is the series' first occurrence. The sheets (`TomKitUI/CalendarSheets.swift`) enforce the
 core's rule by construction — neither save can run without a person, and an
 empty database says so out loud — and an event with no declared end shows its
 edit sheet's end one hour on, because this wire can leave an end alone but
 never clear it: saving such an event gives it the end on screen, said rather
-than hidden. The UI suite reaches both sheet doors through the debug walk
-(`add-today`, `event-edit-<id>`) and drives nothing through the time pickers —
+than hidden. The UI suite reaches the sheets through the debug walk
+(`add-today`, and the chip's doors in popover order — `event-edit-<id>`,
+`cancel-day-<id>`, `move-<id>`, `edit-series-<id>`, `cancel-event-<id>`,
+each per its kind) and drives nothing through the date or time pickers —
 an NSDatePicker is a read-only accessibility mirror to synthesized input on
-this machine — so the sheets' time contract is pinned by identity instead: an
-untouched save preserves the stored times exactly (`CalendarFlowTests`).
+this machine — so the sheets' time contract is pinned by identity instead:
+an untouched save preserves the stored times exactly (`CalendarFlowTests`).
 
 People reads as three columns — sidebar, the people list, the selected
 person — with nothing pushed and no back arrow: the list stays on screen and
@@ -156,10 +177,52 @@ hands it back to the main window. It lives in a `settings` key/value table (migr
 someone else's data leaves this machine's choice alone, and switching it to
 never stops the ticks without disabling the fetch buttons.
 
+A recurring 1:1 is a property of the person, not a row: at most one series
+per person — a cadence, a start day and a time — and its occurrences are
+computed, never stored. A stored occurrence would be a second source of
+truth that could drift from the person it was generated from; the same
+three values, run again, say the same thing. The start day is the person's
+anchor column — migration `0006_recurring_series.sql` backfills it to the
+creation day for everyone, because a pre-anchor person's series already
+meant to start when the person did — and the time column is defaulted at
+read time instead: a null `series_time` reads as 09:00, so a person who
+never sets an hour rings at nine without a backfill touching their row.
+Occurrence generation walks forward from the start only — there is nothing
+before the series' first day, and a series has no end: weekly adds seven
+days, biweekly fourteen, monthly the same day of the next month clamped to
+its length (a 31st meets on the 28th of February, not the 31st of nothing).
+Each occurrence is the series' hour on its day, composed in the machine's
+local zone — a 09:00 1:1 is 09:00 on the user's clock, whatever the UTC
+offset says — and the composition is what `Service::composed` answers into
+the ordinary event reads, so the due queue, the calendar grid and
+next-meeting see occurrences with no special cases. Their ids
+are stable negatives — rows count up from 1, these count down — a pure
+function of the person and the day, which is what lets a notification
+armed for a date survive a refresh; `edit_event` refuses one with a
+sentence rather than pretend to write a row that does not exist.
+
+What *is* stored per day is a skip: `skipped_dates`, one row per
+(person, date) pair, is what "cancel this day" writes, and a skipped day
+never generates an occurrence, is never due, and stands again when its row
+is deleted — the series' history, not an edit of the series. The
+occurrence's doors are the wire's four series methods: `set_person_series`
+(the three values; the edit-series sheet's save), `skip_occurrence`
+(cancel the day), `move_occurrence` (the skip plus a hand-scheduled
+stand-in event on the picked day) and `delete_event` (a local row only —
+the cancel-1:1 door). The due queue reads the same fixed series: a slot is
+due on its day, and it is *settled* the moment a meeting exists whose date
+falls in the slot's window — the slot's day up to, not including, the next
+occurrence — so a late meeting forgives the slot it covers, a missed slot
+nags from the day after until the next slot's day (never longer than one
+interval), and a skipped day is nobody's slot at all. The old rolling
+`next_due_date` is retired for that: an upgrade nags an existing person at
+most the current interval's slot, then clears — no one is nagged about a
+miss from before the series existed.
+
 A 1:1 scheduled by hand is an ordinary event row, not a second kind of thing:
 the first `create_event` gets-or-creates a built-in local feed (label "TOM",
 source `tom-local`) and its events carry `tom-`-prefixed uids beside the
-synced ones, so the due queue, next-meeting and search see them with no special
+synced ones, so the calendar grid and next-meeting see them with no special
 cases. A hand-made event shares the same re-sync story as a synced one, because
 a person's correction never lives inside the values a fetch owns: `edit_event`
 writes provided times to the override columns `start_override_at` /
@@ -217,7 +280,12 @@ and a bare Return once archived a person that way. `PersonFlowTests` types
 that Return at the open archive sheet and requires nothing to happen.
 
 The shell also exports the whole database as one pretty-printed JSON document
-(`Service::export_json` — archived people and done items included), through a
+(`Service::export_json` — archived people and done items included), person
+rows carrying the series' `series_time` and the skip table riding a
+top-level `skipped_dates` array in the other tables' shape; the backup
+version stays 1, because both keys are optional with defaults — a v1 file
+restores cleanly into a new build (a null time reads as 09:00, no skips) —
+and restoring forward is the supported direction. The export leaves through a
 real `NSSavePanel` it runs itself with a `suggestedName` (`TomRootView.runExportBackup`);
 success names the chosen path and cancel says "Export cancelled" and writes
 nothing. (The shell owns its panels outright, so no reply can be mistaken.)
@@ -327,6 +395,28 @@ even though driving *another* application's menus is refused on this machine
 (`-1719`, and `screencapture` denied) and a widget-style test never mounts a
 bar at all. The bar is built by SwiftUI from `TomApp`'s scene and `.commands`
 alone: no nib loads at launch (`NSMainNibFile` is empty).
+
+## 1:1-time alerts
+
+When a 1:1 is due to start, the app announces it: a system notification —
+banner plus the default sound — at the exact start instant of every event
+on the calendar, composed series occurrences, local ad-hoc 1:1s and
+feed-synced events alike. The mechanism is one read, one diff, a
+sixty-second tick: every pass takes the events in the next seven days and
+leaves exactly one pending notification per event that has not started —
+an occurrence armed under `tom.<its uid>`, a stored row under
+`tom.evt-<id>` — then cancels whatever it had armed that the new read no
+longer wants. The whole `tom.` namespace is replaced per pass, so a
+skipped day, a moved series and a deleted 1:1 each lose their notification
+without a separate code path, and a live one is never re-armed. The
+arming's pending set is its own ledger rather than a query of the
+notification center, because the center's ask is completion-based and its
+pending requests die with the process — a ledger that resets at launch
+agrees with the system's own state. The app must be running for a 1:1 to
+ring — nothing is armed in the background, and the tick's sixty seconds is
+the alert's resolution — and the banner-and-sound permission is asked once
+at launch; a denial degrades to silence, because an app that re-asks for
+permission it does not have spends attention it cannot spend.
 
 ## Dates
 
