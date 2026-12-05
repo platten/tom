@@ -61,11 +61,11 @@ final class CalendarSheetRulesTests: XCTestCase {
 
     // MARK: Fix B — the prefilled person
 
-    private func person(id: Int64, name: String = "Ada") -> Person {
+    private func person(id: Int64, cadence: Cadence = .none, name: String = "Ada") -> Person {
         let now = local(year: 2026, month: 1, day: 1)
         return Person(
             id: id, name: name, email: nil, team: nil,
-            cadence: .none, cadenceAnchor: nil, colorSeed: 1,
+            cadence: cadence, cadenceAnchor: nil, colorSeed: 1,
             notes: "", isArchived: false, createdAt: now, updatedAt: now
         )
     }
@@ -92,5 +92,27 @@ final class CalendarSheetRulesTests: XCTestCase {
             EditEventSheet.prefilledPerson(eventPersonId: nil, offering: [person(id: 3)]),
             nil
         )
+    }
+
+    // MARK: The add sheet's Repeats prefill
+
+    /// The picker greets the sheet with the person's own cadence: a weekly
+    /// person's add sheet opens ready to make the next one recurring, a
+    /// cadence-less person's opens on Never, and a sheet with no person at
+    /// all cannot offer a series either.
+    func testPrefilledRepeatsFollowThePersonsCadence() {
+        XCTAssertEqual(
+            AddEventSheet.prefilledRepeats(for: person(id: 1, cadence: .weekly)),
+            .weekly
+        )
+        XCTAssertEqual(
+            AddEventSheet.prefilledRepeats(for: person(id: 2, cadence: .monthly)),
+            .monthly
+        )
+        XCTAssertEqual(
+            AddEventSheet.prefilledRepeats(for: person(id: 3, cadence: .none)),
+            .none
+        )
+        XCTAssertEqual(AddEventSheet.prefilledRepeats(for: nil), .none)
     }
 }

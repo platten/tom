@@ -102,6 +102,9 @@ internal enum TomIdentifiers {
     static let eventPerson = "event-person"
     static let eventDate = "event-date"
     static let eventTime = "event-time"
+    /// The add sheet's Repeats picker — Never saves one event, the cadences
+    /// write the person's series instead.
+    static let eventRepeats = "event-repeats"
     static let addEventSave = "add-event-save"
     static let editEventPerson = "edit-event-person"
     static let editEventDate = "edit-event-date"

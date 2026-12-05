@@ -13,7 +13,10 @@ import TomKit
 /// tested stand-in) prefilled for that day at 09:00 local with the first
 /// active person already chosen — the fewest keystrokes from open to saved.
 /// The summary is built from that person ("1:1 with Ada"), because the sheet
-/// schedules *who*, and TOM's whole calendar is 1:1s. `EditEventSheet` opens
+/// schedules *who*, and TOM's whole calendar is 1:1s. Its Repeats picker
+/// opens on the person's own cadence: Never saves the one event, anything
+/// else writes the person's series instead — the picked day becomes the
+/// series' start and the picked hour its time. `EditEventSheet` opens
 /// from a chip's popover through its Edit… door, prefilled from the event's
 /// live row; its person picker is Review Focus 4's second door — an event
 /// that matched nobody gains its person here exactly as the popover's assign
@@ -52,6 +55,10 @@ struct AddEventSheet: View {
     /// Held as a full instant whose day part is ignored; the composed start
     /// reads its hour and minute from here. Seeded to 09:00 on the tapped day.
     @State private var time: Date
+    /// What the save does: a single 1:1, or the person's whole series.
+    /// Seeded from the person the sheet opens on — a cadenced person's add
+    /// sheet opens ready to extend the series.
+    @State private var repeats: Cadence
     @FocusState private var focused: Stop?
     #if DEBUG
     /// Where the walk stands; the sheet claims above CalendarView and
@@ -83,6 +90,15 @@ struct AddEventSheet: View {
         self.date = day
         self.time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
         self._personPick = State(initialValue: people.first?.id)
+        self._repeats = State(initialValue: Self.prefilledRepeats(for: people.first))
+    }
+
+    /// The picker's opening choice: the person the sheet opens on, in their
+    /// own cadence — a weekly person's sheet opens on Weekly, so pressing
+    /// straight through extends the series instead of shadowing it with a
+    /// single event. No person, no series to offer.
+    static func prefilledRepeats(for person: Person?) -> Cadence {
+        person?.cadence ?? .none
     }
 
     var body: some View {
@@ -110,6 +126,15 @@ struct AddEventSheet: View {
                     .accessibilityIdentifier(TomIdentifiers.eventTime)
                     .focusable()
                     .focused($focused, equals: .time)
+                // Not a walk stop, on the same ruling as the person picker:
+                // the tests drive it by identifier, and no walk names it.
+                Picker("Repeats", selection: $repeats) {
+                    Text("Never").tag(Cadence.none)
+                    Text("Weekly").tag(Cadence.weekly)
+                    Text("Biweekly").tag(Cadence.biweekly)
+                    Text("Monthly").tag(Cadence.monthly)
+                }
+                .accessibilityIdentifier(TomIdentifiers.eventRepeats)
             }
         } hidden: {
             #if DEBUG
@@ -154,17 +179,32 @@ struct AddEventSheet: View {
     /// the house order: re-read the grid, close. No announcement — a new chip
     /// on the day is the screen's own report of what happened. A throw keeps
     /// the sheet open with the core's sentence published.
+    ///
+    /// A Repeats choice above Never does not create an event: it writes the
+    /// person's series — the picked day as its start, the picked hour as its
+    /// time — and the picked day is the series' first occurrence, so the grid
+    /// still gains exactly one chip for the action.
     private func save() {
         guard let personPick, let person = people.first(where: { $0.id == personPick }) else {
             return  // the disabled button is the only other door; both shut.
         }
         do {
-            _ = try model.service.createEvent(
-                personId: personPick,
-                summary: "1:1 with \(person.name)",
-                startAt: Self.moment(day: date, time: time),
-                endAt: nil  // a hand-scheduled 1:1 with no declared end.
-            )
+            if repeats == .none {
+                _ = try model.service.createEvent(
+                    personId: personPick,
+                    summary: "1:1 with \(person.name)",
+                    startAt: Self.moment(day: date, time: time),
+                    endAt: nil  // a hand-scheduled 1:1 with no declared end.
+                )
+            } else {
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
+                _ = try model.service.setPersonSeries(
+                    personId: personPick,
+                    cadence: repeats,
+                    startDate: CalendarDay(localDate: date),
+                    seriesTime: String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+                )
+            }
             created()
             dismiss()
         } catch {
