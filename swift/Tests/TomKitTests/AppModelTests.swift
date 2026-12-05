@@ -127,7 +127,8 @@ final class AppModelTests: XCTestCase {
 
     /// With no hooks, `startSchedule` hands the refresher the stored choice
     /// and arms it: startup once at the fixed delay, then the chosen minutes
-    /// repeating — the same pair `FeedRefresherTests` drives by hand.
+    /// repeating — the same pair `FeedRefresherTests` drives by hand — and
+    /// arms the notifier's sixty-second alert tick on the same scheduler.
     func testStartScheduleArmsTheStoredChoiceThroughTheScheduler() throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -137,8 +138,8 @@ final class AppModelTests: XCTestCase {
         let model = AppModel(bridge: bridge, service: service, scheduler: scheduler)
         model.startSchedule()
         XCTAssertEqual(model.refresher.policy.storedMinutes, 30)
-        XCTAssertEqual(scheduler.scheduled.map(\.interval), [4, 1_800])
-        XCTAssertEqual(scheduler.scheduled.map(\.repeats), [false, true])
+        XCTAssertEqual(scheduler.scheduled.map(\.interval), [4, 1_800, 60])
+        XCTAssertEqual(scheduler.scheduled.map(\.repeats), [false, true, true])
         XCTAssertTrue(scheduler.scheduled.allSatisfy(\.live))
     }
 
@@ -1108,7 +1109,8 @@ final class AppModelTests: XCTestCase {
     /// live without relaunch" lands here, not in XCUITest, because a UI test
     /// process cannot read `refresher.policy` (the ledger's Task 14 ruling).
     /// 360 minutes arms the fixed startup delay and the 21,600-second repeat,
-    /// and says nothing on the way.
+    /// and the notifier's sixty-second tick rides the same schedule, and it
+    /// says nothing on the way.
     func testChoosingAnIntervalStoresItAndReArmsTheSchedule() throws {
         try skipUnlessBridgeBuilt()
         let (bridge, service) = try TestSupport.makeInMemoryPair()
@@ -1120,8 +1122,8 @@ final class AppModelTests: XCTestCase {
 
         XCTAssertEqual(try service.feedRefreshMinutes(), 360)
         XCTAssertEqual(model.refresher.policy.storedMinutes, 360)
-        XCTAssertEqual(scheduler.scheduled.map(\.interval), [4, 21_600])
-        XCTAssertEqual(scheduler.scheduled.map(\.repeats), [false, true])
+        XCTAssertEqual(scheduler.scheduled.map(\.interval), [4, 21_600, 60])
+        XCTAssertEqual(scheduler.scheduled.map(\.repeats), [false, true, true])
         XCTAssertTrue(model.reports.visible.isEmpty)
     }
 

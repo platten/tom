@@ -25,6 +25,7 @@ public final class AppModel: @unchecked Sendable {
     public let service: TomService
     public let router: CommandRouter
     public let refresher: FeedRefresher
+    public let notifier: OneOnOneNotifier
     public let reports: ReportQueue
 
     /// The section on screen, or nil for nothing in particular — the rail
@@ -186,12 +187,22 @@ public final class AppModel: @unchecked Sendable {
         service: TomService,
         scheduler: any FeedScheduling = SystemFeedScheduler(),
         fetcher: any FeedFetching = FeedFetcher(),
-        now: @escaping @Sendable () -> Date = Date.init
+        now: @escaping @Sendable () -> Date = Date.init,
+        notifierArming: any NotificationArming = SystemNotificationArming()
     ) {
         self.bridge = bridge
         self.service = service
         self.router = CommandRouter()
         self.reports = ReportQueue()
+        // The notifier rides the same scheduler and clock as the refresher:
+        // one seam the tests can freeze, and construction arms nothing —
+        // like the refresher, the first pass happens in `start()`.
+        self.notifier = OneOnOneNotifier(
+            service: service,
+            arming: notifierArming,
+            scheduler: scheduler,
+            now: now
+        )
         // The policy is seeded from the store at construction rather than
         // left at the refresher's default hour: a refused interval change
         // must leave the live policy answering the number the store keeps
@@ -244,6 +255,13 @@ public final class AppModel: @unchecked Sendable {
         let minutes = (try? service.feedRefreshMinutes()) ?? nil
         refresher.setPolicy(FeedRefreshPolicy(storedMinutes: minutes))
         refresher.start()
+        #if DEBUG
+        // A test launch must never arm the system: the authorization prompt
+        // would sit over the UI under test, and the tick would race the
+        // harness's own clock. (The no-feed-base case above already returned.)
+        if TestHooks.enabled { return }
+        #endif
+        notifier.start()
     }
 
     /// Reports one sentence to the user, stacked under anything still up.
