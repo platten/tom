@@ -25,7 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use chrono::{DateTime, Duration, Local, Months, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use serde::{Deserialize, Serialize};
@@ -33,8 +33,8 @@ use serde_json::json;
 
 use crate::db;
 use crate::domain::{
-    fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, EventKind,
-    FeedSourceKind, Meeting, Person,
+    fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting,
+    Person,
 };
 use crate::error::{Result, TomError};
 use crate::repository::{self, calendar, items, meetings, people, search, settings, skips};
@@ -484,19 +484,52 @@ impl Service {
 
     /// People due (or overdue) for their next 1:1 as of `today`, soonest
     /// first. Persons with `Cadence::None` and archived persons are excluded.
+    ///
+    /// The series is fixed, so "due" is a settled-slot question rather than a
+    /// rolling one: each occurrence is a slot, and a slot is settled when a
+    /// meeting landed in it (the day it names up to the day before the next
+    /// one). A person is due for the most recent unsettled slot that has
+    /// arrived; a miss nags until the next slot replaces it, and a meeting
+    /// late for a slot settles that slot — the forgiveness the rolling rule
+    /// never had. Skipped days are not slots at all.
     pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>> {
         let conn = self.conn();
         let mut entries = Vec::new();
         for p in people::list(&conn, false)? {
-            let last_met = meetings::last_meeting_date(&conn, p.id)?;
-            let created = p.created_at.date_naive();
-            if let Some(due_on) = next_due_date(p.cadence, p.cadence_anchor, last_met, created)
-                && due_on <= today
-            {
+            if p.cadence == Cadence::None {
+                continue;
+            }
+            let skipped = skips::dates_for(&conn, p.id)?;
+            let start = occurrences::start_of(&p);
+            if start > today {
+                continue;
+            }
+            // The arrived, unskipped slots, newest first; the first that no
+            // meeting settled is the one the person is due for.
+            let met: Vec<NaiveDate> = meetings::list_for_person(&conn, p.id, 0, i64::MAX)?
+                .iter()
+                .map(|m| m.occurred_at.date_naive())
+                .collect();
+            let slots = occurrences::dates_in_window(&p, &skipped, start, today);
+            let mut due_on = None;
+            for d in slots.iter().rev() {
+                let Some(next) = occurrences::next_after(&p, *d) else {
+                    // The series ends (a cadence that cannot step): the slot
+                    // is settled by nothing, so it is the due one.
+                    due_on = Some(*d);
+                    break;
+                };
+                let settled = met.iter().any(|m| *m >= *d && *m < next);
+                if !settled {
+                    due_on = Some(*d);
+                    break;
+                }
+            }
+            if let Some(due_on) = due_on {
                 entries.push(DueEntry {
                     person_id: p.id,
                     name: p.name,
-                    last_met,
+                    last_met: meetings::last_meeting_date(&conn, p.id)?,
                     due_on,
                 });
             }
@@ -748,35 +781,11 @@ pub struct DueEntry {
     pub due_on: NaiveDate,
 }
 
-/// First day a meeting is due under `cadence`, or `None` for `Cadence::None`.
-/// The baseline is the later of last-meeting and the user-set anchor (an
-/// anchor in the future means "don't nag me before then"), falling back to
-/// last-meeting, then the anchor, then the person's creation day.
-pub(crate) fn next_due_date(
-    cadence: Cadence,
-    anchor: Option<NaiveDate>,
-    last_met: Option<NaiveDate>,
-    created: NaiveDate,
-) -> Option<NaiveDate> {
-    let base = match (last_met, anchor) {
-        (Some(last), Some(anchor)) => last.max(anchor),
-        (Some(last), None) => last,
-        (None, Some(anchor)) => anchor,
-        (None, None) => created,
-    };
-    match cadence {
-        Cadence::None => None,
-        Cadence::Monthly => base.checked_add_months(Months::new(1)),
-        _ => cadence
-            .interval_days()
-            .and_then(|days| base.checked_add_signed(Duration::days(days))),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::Cadence;
+    use crate::domain::{Cadence, EventKind};
+    use chrono::TimeZone;
     use rusqlite::params;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -1192,95 +1201,116 @@ mod tests {
         assert!(err.to_string().contains("repeats"), "{err}");
     }
 
-    // --- next_due_date (pure) ---------------------------------------------
+    // --- The due queue: settled slots ---------------------------------------
 
-    #[test]
-    fn none_cadence_is_never_due() {
-        assert_eq!(
-            next_due_date(Cadence::None, Some(date(2020, 1, 1)), None, date(2020, 1, 1)),
-            None
-        );
+    fn weekly_person(svc: &Service, anchor: NaiveDate) -> Person {
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(anchor);
+        svc.create_person(&d).unwrap()
     }
 
-    #[test]
-    fn never_met_falls_back_to_anchor_then_creation() {
-        assert_eq!(
-            next_due_date(Cadence::Weekly, Some(date(2026, 11, 8)), None, date(2026, 1, 1)),
-            Some(date(2026, 11, 15))
-        );
-        assert_eq!(
-            next_due_date(Cadence::Biweekly, None, None, date(2026, 11, 1)),
-            Some(date(2026, 11, 15))
-        );
-    }
-
-    #[test]
-    fn future_anchor_beats_last_meeting() {
-        // Met on the 1st, but the user said "start counting from the 8th".
-        assert_eq!(
-            next_due_date(
-                Cadence::Weekly,
-                Some(date(2026, 11, 8)),
-                Some(date(2026, 11, 1)),
-                date(2026, 1, 1)
-            ),
-            Some(date(2026, 11, 15))
-        );
-        // A past anchor does not drag the date backwards.
-        assert_eq!(
-            next_due_date(
-                Cadence::Weekly,
-                Some(date(2026, 11, 1)),
-                Some(date(2026, 11, 8)),
-                date(2026, 1, 1)
-            ),
-            Some(date(2026, 11, 15))
-        );
-    }
-
-    #[test]
-    fn monthly_adds_calendar_month_saturating() {
-        assert_eq!(
-            next_due_date(Cadence::Monthly, None, Some(date(2026, 10, 20)), date(2026, 1, 1)),
-            Some(date(2026, 11, 20))
-        );
-        // Jan 31 + 1 month saturates to Feb 28 (2026 is not a leap year).
-        assert_eq!(
-            next_due_date(Cadence::Monthly, None, Some(date(2026, 1, 31)), date(2026, 1, 1)),
-            Some(date(2026, 2, 28))
-        );
-    }
-
-    // --- Service integration ------------------------------------------------
-
-    #[test]
-    fn fresh_weekly_person_is_not_due_yet() {
-        let svc = Service::open_in_memory().unwrap();
-        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
-        let today = Utc::now().date_naive();
-        assert!(svc.due_report(today).unwrap().is_empty());
-        // …and exactly seven days later they are.
-        assert_eq!(svc.due_report(today + Duration::days(7)).unwrap().len(), 1);
-        assert_eq!(svc.last_meeting_date(p.id).unwrap(), None);
-    }
-
-    #[test]
-    fn overdue_person_appears_with_last_met() {
-        let svc = Service::open_in_memory().unwrap();
-        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+    fn meet(svc: &Service, person_id: i64, on: NaiveDate) {
         svc.create_meeting(&MeetingDraft {
-            occurred_at: Utc::now() - Duration::days(10),
+            occurred_at: on.and_hms_opt(10, 0, 0).unwrap().and_utc(),
             duration_min: Some(30),
-            ..meeting(p.id, "check-in")
+            ..meeting(person_id, "check-in")
         })
         .unwrap();
+    }
 
-        let today = Utc::now().date_naive();
-        let report = svc.due_report(today).unwrap();
+    #[test]
+    fn met_on_the_day_settles_the_slot() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = weekly_person(&svc, date(2026, 7, 9));
+        meet(&svc, p.id, date(2026, 7, 9));
+
+        // The 9th is settled, the 16th has not arrived: nothing is due.
+        assert!(svc.due_report(date(2026, 7, 9)).unwrap().is_empty());
+        assert!(svc.due_report(date(2026, 7, 15)).unwrap().is_empty());
+        // The 16th arrives: it is the due slot, exactly.
+        let report = svc.due_report(date(2026, 7, 16)).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].due_on, date(2026, 7, 16));
+    }
+
+    #[test]
+    fn met_late_forgives_the_slot_it_covers() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = weekly_person(&svc, date(2026, 7, 9));
+        // Met on the 12th — late for the 9th's slot, which covers
+        // [9th, 16th): the miss is forgiven, the 16th is next.
+        meet(&svc, p.id, date(2026, 7, 12));
+
+        assert!(svc.due_report(date(2026, 7, 15)).unwrap().is_empty());
+        let report = svc.due_report(date(2026, 7, 16)).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].due_on, date(2026, 7, 16));
+        assert_eq!(report[0].last_met, Some(date(2026, 7, 12)));
+    }
+
+    #[test]
+    fn a_miss_nags_until_the_next_slot() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = weekly_person(&svc, date(2026, 7, 9));
+
+        // Missed the 9th: nag on the 10th, still on the 15th — one entry,
+        // the slot that was missed.
+        for today in [date(2026, 7, 10), date(2026, 7, 15)] {
+            let report = svc.due_report(today).unwrap();
+            assert_eq!(report.len(), 1);
+            assert_eq!(report[0].person_id, p.id);
+            assert_eq!(report[0].due_on, date(2026, 7, 9));
+        }
+        // The 16th is a new slot: the old one is history, forgotten.
+        let report = svc.due_report(date(2026, 7, 16)).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].due_on, date(2026, 7, 16));
+    }
+
+    #[test]
+    fn skipped_days_are_never_due() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = weekly_person(&svc, date(2026, 7, 9));
+        svc.skip_occurrence(p.id, date(2026, 7, 9)).unwrap();
+
+        // The 9th was cancelled: on the 10th nothing is due, and the 16th is
+        // the next slot, not yet due.
+        assert!(svc.due_report(date(2026, 7, 10)).unwrap().is_empty());
+        assert!(svc.due_report(date(2026, 7, 15)).unwrap().is_empty());
+        let report = svc.due_report(date(2026, 7, 16)).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].due_on, date(2026, 7, 16));
+    }
+
+    #[test]
+    fn monthly_clamp_path_due() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Monthly);
+        d.cadence_anchor = Some(date(2026, 1, 31));
+        let p = svc.create_person(&d).unwrap();
+
+        // Missed the 31st: the nag runs until the clamped 28th.
+        let report = svc.due_report(date(2026, 2, 10)).unwrap();
         assert_eq!(report.len(), 1);
         assert_eq!(report[0].person_id, p.id);
-        assert_eq!(report[0].last_met, Some(today - Duration::days(10)));
-        assert_eq!(report[0].due_on, today - Duration::days(3));
+        assert_eq!(report[0].due_on, date(2026, 1, 31));
+        // On the 28th the clamped slot is due, exactly.
+        let report = svc.due_report(date(2026, 2, 28)).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].due_on, date(2026, 2, 28));
+    }
+
+    #[test]
+    fn a_future_series_is_not_due_before_its_first_slot() {
+        let svc = Service::open_in_memory().unwrap();
+        let today = Utc::now().date_naive();
+        let p = weekly_person(&svc, today + Duration::days(7));
+        assert!(svc.due_report(today).unwrap().is_empty());
+        assert!(svc.due_report(today + Duration::days(6)).unwrap().is_empty());
+        let report = svc.due_report(today + Duration::days(7)).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].person_id, p.id);
+        assert_eq!(report[0].due_on, today + Duration::days(7));
     }
 
     #[test]

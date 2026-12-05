@@ -7,7 +7,7 @@
 //! be a second source of truth that could drift from the person it was
 //! generated from. The same three values, run again, say the same thing.
 
-use chrono::{Days, DateTime, Datelike, Local, Months, NaiveDate, TimeZone, Timelike, TimeDelta, Utc};
+use chrono::{Days, DateTime, Datelike, Local, Months, NaiveDate, TimeZone, TimeDelta, Utc};
 
 use crate::domain::{CalendarEvent, Cadence, Person, fmt_date};
 
@@ -165,7 +165,7 @@ pub fn event_for(person: &Person, date: NaiveDate) -> CalendarEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use chrono::Timelike;
 
     fn person(
         cadence: Cadence,
