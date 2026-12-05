@@ -358,6 +358,98 @@ impl Service {
         Ok(events)
     }
 
+    /// The series as a whole: one cadence, one start day, one hour. The
+    /// person's cadence fields *are* the series, so this door writes them —
+    /// and a `none` cadence takes the day and the hour with it, because a
+    /// leftover anchor would schedule a meeting the person no longer has.
+    pub fn set_person_series(
+        &self,
+        person_id: i64,
+        cadence: Cadence,
+        start_date: NaiveDate,
+        series_time: String,
+    ) -> Result<Person> {
+        let time = people::clean_series_time(Some(series_time.as_str()))?;
+        people::set_series(&self.conn(), person_id, cadence, Some(start_date), time)
+    }
+
+    /// Cancel one occurrence: the day is marked, the generation leaves it out,
+    /// and nothing stored is touched, because nothing is stored.
+    pub fn skip_occurrence(&self, person_id: i64, date: NaiveDate) -> Result<()> {
+        skips::skip(&self.conn(), person_id, date)
+    }
+
+    /// Reschedule one occurrence: the old day is skipped and a single
+    /// hand-scheduled 1:1 stands in its place on the new day, at the series'
+    /// hour. One transaction, so a refusal or a crash never leaves a series
+    /// that is both missing its old day and missing its new event.
+    pub fn move_occurrence(
+        &self,
+        person_id: i64,
+        from_date: NaiveDate,
+        to_date: NaiveDate,
+    ) -> Result<CalendarEvent> {
+        let conn = self.conn();
+        let p = people::get(&conn, person_id)?;
+        let skipped = skips::dates_for(&conn, person_id)?;
+        // The day must be the series' and unmarked: moving a day that was
+        // never a meeting would skip nothing and invent an event out of air.
+        if !occurrences::dates_in_window(&p, &skipped, from_date, from_date).contains(&from_date) {
+            return Err(TomError::Validation(
+                "That day is not part of this 1:1's schedule.".into(),
+            ));
+        }
+        let tx = conn.unchecked_transaction()?;
+        skips::skip(&tx, person_id, from_date)?;
+        let start_at = occurrences::compose(to_date, p.series_time.as_deref());
+        let feed_id = calendar::get_or_create_local_feed(&tx)?;
+        let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
+        let event = calendar::create_event(
+            &tx,
+            feed_id,
+            format!("tom-{nanos}"),
+            person_id,
+            format!("1:1 with {}", p.name).as_str(),
+            start_at,
+            None,
+        )?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// Cancel a hand-scheduled 1:1. A feed's row is refused — deleting it
+    /// here would not delete it there, and the next fetch would bring it
+    /// back, so the sentence points at the owning calendar. An occurrence is
+    /// refused with its own doors: the day is skipped, the series is edited.
+    pub fn delete_event(&self, id: i64) -> Result<()> {
+        if id < 0 {
+            return Err(TomError::Validation(
+                "This 1:1 repeats — cancel the day from its chip instead.".into(),
+            ));
+        }
+        let conn = self.conn();
+        let source: String = conn
+            .query_row(
+                "SELECT f.source FROM calendar_events e
+                 JOIN calendar_feeds f ON f.id = e.feed_id WHERE e.id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => TomError::NotFound {
+                    entity: "calendar event",
+                    id,
+                },
+                other => other.into(),
+            })?;
+        if source != calendar::LOCAL_FEED_SOURCE {
+            return Err(TomError::Validation(
+                "That 1:1 comes from a synced feed — cancel it in that calendar.".into(),
+            ));
+        }
+        calendar::delete_event(&conn, id)
+    }
+
     /// Retime or re-assign an event; each `None` leaves its field alone and
     /// times land in the override columns, so a feed re-sync never snaps back
     /// what a person corrected (`calendar::edit_event` carries the rules).
@@ -951,6 +1043,151 @@ mod tests {
         let svc = Service::open_in_memory().unwrap();
         let synthetic = crate::service::occurrences::event_id(1, date(2027, 6, 9));
         let err = svc.edit_event(synthetic, None, None, None).unwrap_err();
+        assert!(matches!(err, TomError::Validation(_)), "{err:?}");
+        assert!(err.to_string().contains("repeats"), "{err}");
+    }
+
+    // --- The series' doors ---------------------------------------------------
+
+    #[test]
+    fn set_person_series_writes_all_three_fields() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+
+        let p = svc
+            .set_person_series(p.id, Cadence::Biweekly, date(2026, 7, 12), "14:15".into())
+            .unwrap();
+        assert_eq!(p.cadence, Cadence::Biweekly);
+        assert_eq!(p.cadence_anchor, Some(date(2026, 7, 12)));
+        assert_eq!(p.series_time.as_deref(), Some("14:15"));
+
+        // No cadence is no series: the day and the time go with it.
+        let p = svc
+            .set_person_series(p.id, Cadence::None, date(2026, 7, 12), "14:15".into())
+            .unwrap();
+        assert_eq!(p.cadence, Cadence::None);
+        assert_eq!(p.cadence_anchor, None);
+        assert_eq!(p.series_time, None);
+
+        // A malformed time is a refusal that writes nothing.
+        let before = svc.get_person(p.id).unwrap();
+        assert!(matches!(
+            svc.set_person_series(p.id, Cadence::Weekly, date(2026, 7, 1), "25:00".into()),
+            Err(TomError::Validation(_))
+        ));
+        assert_eq!(svc.get_person(p.id).unwrap(), before);
+    }
+
+    #[test]
+    fn skip_occurrence_needs_a_person_and_is_idempotent() {
+        let svc = Service::open_in_memory().unwrap();
+        assert!(matches!(
+            svc.skip_occurrence(4242, date(2026, 7, 9)),
+            Err(TomError::NotFound { .. })
+        ));
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+        svc.skip_occurrence(p.id, date(2026, 7, 9)).unwrap();
+        svc.skip_occurrence(p.id, date(2026, 7, 9)).unwrap();
+        let skipped = crate::repository::skips::dates_for(&svc.conn(), p.id).unwrap();
+        assert_eq!(skipped, vec![date(2026, 7, 9)]);
+    }
+
+    #[test]
+    fn move_occurrence_skips_and_creates_one_event() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2026, 7, 9));
+        d.series_time = Some("09:00".into());
+        let ada = svc.create_person(&d).unwrap();
+
+        let moved = svc
+            .move_occurrence(ada.id, date(2026, 7, 9), date(2026, 7, 11))
+            .unwrap();
+        assert_eq!(moved.kind, EventKind::Local);
+        assert_eq!(moved.summary, "1:1 with Ada");
+
+        // The 9th is skipped, the 11th is a real row, and the 16th keeps coming.
+        let events = svc
+            .events_between(
+                Utc.with_ymd_and_hms(2026, 7, 8, 0, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 7, 17, 0, 0, 0).unwrap(),
+            )
+            .unwrap();
+        let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
+        assert_eq!(kinds, vec![EventKind::Local, EventKind::Recurring]);
+        assert_eq!(
+            events[0].start_at.with_timezone(&Local).date_naive(),
+            date(2026, 7, 11)
+        );
+        assert_eq!(
+            events[1].start_at.with_timezone(&Local).date_naive(),
+            date(2026, 7, 16)
+        );
+    }
+
+    #[test]
+    fn move_occurrence_refuses_a_non_occurrence_day() {
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2026, 7, 9));
+        let ada = svc.create_person(&d).unwrap();
+
+        // The 10th is not part of a weekly series that starts on the 9th.
+        let err = svc
+            .move_occurrence(ada.id, date(2026, 7, 10), date(2026, 7, 11))
+            .unwrap_err();
+        assert!(matches!(err, TomError::Validation(_)), "{err:?}");
+        // Nothing was written: no skip, no event.
+        assert!(crate::repository::skips::dates_for(&svc.conn(), ada.id).unwrap().is_empty());
+        assert!(svc
+            .events_between(
+                Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 7, 31, 0, 0, 0).unwrap(),
+            )
+            .unwrap()
+            .iter()
+            .all(|e| e.kind == EventKind::Recurring));
+    }
+
+    #[test]
+    fn delete_event_by_kind() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        let local = svc
+            .create_event(ada.id, "hand", Utc.with_ymd_and_hms(2027, 6, 1, 9, 0, 0).unwrap(), None)
+            .unwrap();
+        svc.delete_event(local.id).unwrap();
+        assert!(matches!(
+            svc.edit_event(local.id, None, None, None),
+            Err(TomError::NotFound { .. })
+        ));
+
+        // A feed's row is not cancelable here: the owning calendar is.
+        let ics = vcalendar(&[
+            "BEGIN:VEVENT",
+            "UID:del@feed",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270601T140000Z",
+            "ATTENDEE:mailto:ada@example.com",
+            "END:VEVENT",
+        ]);
+        svc.sync_feed("Work", FeedSourceKind::Url, "https://del/feed.ics", &ics, None).unwrap();
+        let feed_event = svc
+            .events_between(
+                Utc.with_ymd_and_hms(2027, 6, 1, 0, 0, 0).unwrap(),
+                Utc.with_ymd_and_hms(2027, 6, 2, 0, 0, 0).unwrap(),
+            )
+            .unwrap()
+            .into_iter()
+            .find(|e| e.uid == "del@feed")
+            .unwrap();
+        let err = svc.delete_event(feed_event.id).unwrap_err();
+        assert!(matches!(err, TomError::Validation(_)), "{err:?}");
+        assert!(err.to_string().contains("synced feed"), "{err}");
+
+        // An occurrence is not a row: the sentence points at its real doors.
+        let synthetic = crate::service::occurrences::event_id(1, date(2027, 6, 9));
+        let err = svc.delete_event(synthetic).unwrap_err();
         assert!(matches!(err, TomError::Validation(_)), "{err:?}");
         assert!(err.to_string().contains("repeats"), "{err}");
     }

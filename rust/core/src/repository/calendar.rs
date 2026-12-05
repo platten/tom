@@ -36,7 +36,7 @@ const EVENT_COLS: &str = "id, feed_id, uid, \
 /// row in the built-in local feed, and "local" is that membership, not a
 /// column. Composed in the select so every read sharing `EVENT_COLS` learns
 /// the kind with no per-query change.
-const LOCAL_FEED_SOURCE: &str = "tom-local";
+pub(crate) const LOCAL_FEED_SOURCE: &str = "tom-local";
 
 /// The effective-start expression, spelled out wherever a query filters or
 /// orders on it — the same value `EVENT_COLS` reports, so a window never
@@ -396,6 +396,16 @@ pub fn edit_event(
         .into_iter()
         .next()
         .ok_or(TomError::NotFound { entity: "calendar event", id })
+}
+
+/// Delete one stored event by id. A no-row is a `NotFound`, the same refusal
+/// every other door in this file gives for a missing id.
+pub fn delete_event(conn: &Connection, id: i64) -> Result<()> {
+    let n = conn.execute("DELETE FROM calendar_events WHERE id = ?1", [id])?;
+    if n == 0 {
+        return Err(TomError::NotFound { entity: "calendar event", id });
+    }
+    Ok(())
 }
 
 /// Every stored event — the export path ignores the upcoming window.
