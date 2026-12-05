@@ -100,6 +100,24 @@ public struct CalendarDay: Equatable, Hashable, Comparable, Sendable, CustomStri
         String(format: "%04d-%02d-%02d", year, month, day)
     }
 
+    /// The local midnight of this day — the display-side bridge from a wire
+    /// day onto a `Date` picker. Deliberately the *machine's* calendar: the
+    /// series composes in local time, so the pickers that edit it must read
+    /// and write the same local days.
+    public var localDate: Date {
+        var components = DateComponents()
+        components.year = year
+        components.month = month
+        components.day = day
+        return Calendar.current.date(from: components)!
+    }
+
+    /// The local calendar day that contains this instant.
+    public init(localDate date: Date) {
+        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        self = CalendarDay(year: parts.year!, month: parts.month!, day: parts.day!)!
+    }
+
     public static func < (lhs: CalendarDay, rhs: CalendarDay) -> Bool {
         (lhs.year, lhs.month, lhs.day) < (rhs.year, rhs.month, rhs.day)
     }

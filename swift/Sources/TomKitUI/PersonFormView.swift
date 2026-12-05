@@ -18,10 +18,14 @@ import TomKit
 /// list of drivable stops the tests name, and no test walks a cadence
 /// (Ruling C's reasoning about pickers applies unchanged).
 ///
-/// The draft carries no anchor: the form has no anchor control either, and
-/// on the edit path `AppModel.submitPerson` overwrites whatever the draft
-/// claims with the stored person's anchor anyway. On the add path a nil
-/// anchor is what the core has always accepted.
+/// The form owns the series now: with a cadence chosen, a **Starts** day
+/// picker and a **Time** hour picker follow the cadence section, and the
+/// submit sends the day and hour with the draft (`cadenceAnchor` and
+/// `seriesTime`). A `.none` cadence hides both and clears both — one write
+/// takes the series with the day and the hour. The edit path prefills from
+/// the stored person: the anchor day (falling back to the local day of
+/// `createdAt`, the core's own effective start) and the stored hour
+/// (falling back to 09:00, the core's own default).
 @MainActor
 public struct PersonFormView: View {
     private let model: AppModel
@@ -32,6 +36,11 @@ public struct PersonFormView: View {
     @State private var team = ""
     @State private var notes = ""
     @State private var cadence: Cadence = .weekly
+    @State private var startDate = CalendarDay(localDate: Date()).localDate
+    @State private var startTime: Date = {
+        let calendar = Calendar.current
+        return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!
+    }()
     @State private var nameSelection: TextSelection?
     @State private var emailSelection: TextSelection?
     @State private var teamSelection: TextSelection?
@@ -54,10 +63,11 @@ public struct PersonFormView: View {
     }
     #endif
 
-    /// The walk's stops in body order: the four fields, then the bottom row's
-    /// Cancel and Save.
+    /// The walk's stops in body order: the four fields, the series pickers
+    /// (only while a cadence is chosen), then the bottom row's Cancel and
+    /// Save.
     private enum Stop: Hashable {
-        case name, email, team, notes, cancel, save
+        case name, email, team, notes, starts, time, cancel, save
     }
 
     public init(model: AppModel) {
@@ -93,6 +103,18 @@ public struct PersonFormView: View {
                     .lineLimit(1...3)
                     .focused($focused, equals: .notes)
                     .accessibilityIdentifier(TomIdentifiers.personNotes)
+            }
+            // The series' own shape: only while a cadence stands. A `.none`
+            // cadence removes the controls and clears the fields it clears.
+            if cadence != .none {
+                Section {
+                    DatePicker("Starts", selection: $startDate, displayedComponents: .date)
+                        .focused($focused, equals: .starts)
+                        .accessibilityIdentifier(TomIdentifiers.personStarts)
+                    DatePicker("Time", selection: $startTime, displayedComponents: .hourAndMinute)
+                        .focused($focused, equals: .time)
+                        .accessibilityIdentifier(TomIdentifiers.personTime)
+                }
             }
         } hidden: {
             #if DEBUG
@@ -136,6 +158,12 @@ public struct PersonFormView: View {
                     team = person.team ?? ""
                     notes = person.notes
                     cadence = person.cadence
+                    // The effective start, read the way the detail line and
+                    // the core read it: the stored day, else the local day of
+                    // the creation instant.
+                    startDate = (person.cadenceAnchor ?? CalendarDay(localDate: person.createdAt))
+                        .localDate
+                    startTime = Self.timePickerDate(person.seriesTime)
                 } catch {
                     // A person that cannot be read gets no form at all:
                     // one published sentence, and the sheet closes.
@@ -149,16 +177,24 @@ public struct PersonFormView: View {
             nameSelection = .whole(name)
         }
         #if DEBUG
-        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif
     }
 
     #if DEBUG
-    /// The six stops, in body order — the four fields and the bottom row's
-    /// two buttons; the list is static and never empty.
-    private static let walkStops: [Stop] = [.name, .email, .team, .notes, .cancel, .save]
+    /// The stops in body order — the four fields, the two series pickers
+    /// while a cadence stands, and the bottom row's two buttons; dynamic in
+    /// the cadence, never empty.
+    private var walkStops: [Stop] {
+        var stops: [Stop] = [.name, .email, .team, .notes]
+        if cadence != .none {
+            stops.append(contentsOf: [.starts, .time])
+        }
+        stops.append(contentsOf: [.cancel, .save])
+        return stops
+    }
 
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
@@ -166,6 +202,8 @@ public struct PersonFormView: View {
         case .email: TomIdentifiers.personEmail
         case .team: TomIdentifiers.personTeam
         case .notes: TomIdentifiers.personNotes
+        case .starts: TomIdentifiers.personStarts
+        case .time: TomIdentifiers.personTime
         case .cancel: "cancel"
         case .save: TomIdentifiers.personSave
         }
@@ -185,6 +223,10 @@ public struct PersonFormView: View {
         case .notes:
             focused = .notes
             notesSelection = .whole(notes)
+        case .starts:
+            focused = .starts
+        case .time:
+            focused = .time
         case .cancel: dismiss()
         case .save: submit()
         }
@@ -201,11 +243,27 @@ public struct PersonFormView: View {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
         }
+        // The series fields ride with the draft: a `.none` cadence clears
+        // both (the core takes the day and the hour with the cadence),
+        // anything else sends the pickers' own day and hour.
+        let calendar = Calendar.current
+        let anchor: CalendarDay?
+        let seriesTime: String?
+        if cadence == .none {
+            anchor = nil
+            seriesTime = nil
+        } else {
+            anchor = CalendarDay(localDate: startDate)
+            let parts = calendar.dateComponents([.hour, .minute], from: startTime)
+            seriesTime = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        }
         let draft = PersonDraft(
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
             email: cleaned(email),
             team: cleaned(team),
             cadence: cadence,
+            cadenceAnchor: anchor,
+            seriesTime: seriesTime,
             notes: notes.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         do {
@@ -213,5 +271,20 @@ public struct PersonFormView: View {
         } catch {
             model.publish("\(error)")
         }
+    }
+
+    /// The stored "HH:MM" onto a picker `Date` — the hour on *today*, since
+    /// the picker only keeps the hour/minute. Absent or unreadable, the
+    /// core's own default hour.
+    private static func timePickerDate(_ stored: String?) -> Date {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        if let stored, let colon = stored.firstIndex(of: ":"),
+           let hour = Int(stored[stored.startIndex..<colon]),
+           let minute = Int(stored[stored.index(after: colon)...]) {
+            return calendar.date(byAdding: .hour, value: hour,
+                                 to: calendar.date(byAdding: .minute, value: minute, to: today)!)!
+        }
+        return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: today)!
     }
 }

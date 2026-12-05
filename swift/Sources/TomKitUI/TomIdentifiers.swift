@@ -44,7 +44,11 @@ internal enum TomIdentifiers {
     static let personName = "person-name"
     static let personNotes = "person-notes"
     static let personSave = "person-save"
+    /// The series' start-day picker, visible only when the cadence is not none.
+    static let personStarts = "person-starts"
     static let personTeam = "person-team"
+    /// The series' time picker, visible only when the cadence is not none.
+    static let personTime = "person-time"
     static let toggleArchived = "toggle-archived"
     static let unarchivePerson = "unarchive-person"
 

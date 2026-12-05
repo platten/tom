@@ -296,10 +296,12 @@ public struct PersonDetailView: View {
         }
     }
 
-    /// The info card: the cadence line (`weekly · anchored 2026-…` with
-    /// the team segment when there is one — a `CalendarDay`'s description is
-    /// already the `YYYY-MM-DD` display form), the email line, the next
-    /// booking when a feed has one, and the notes when there are any.
+    /// The info card: the cadence line (`weekly · starts 2026-… · 09:00`
+    /// with the team segment when there is one — a `CalendarDay`'s
+    /// description is already the `YYYY-MM-DD` display form, and the hour
+    /// reads the stored "HH:MM" or the core's 09:00 default), the email
+    /// line, the next booking when a feed has one, and the notes when there
+    /// are any.
     @ViewBuilder
     private var infoCard: some View {
         if let person {
@@ -326,8 +328,11 @@ public struct PersonDetailView: View {
 
     private func cadenceLine(_ person: Person) -> String {
         var line = cadenceLabel(person.cadence)
-        if let anchor = person.cadenceAnchor {
-            line += " · anchored \(anchor)"
+        if person.cadence != .none {
+            // The effective start, read the way the form prefills it: the
+            // stored day, else the local day of the creation instant.
+            let start = person.cadenceAnchor ?? CalendarDay(localDate: person.createdAt)
+            line += " · starts \(start) · \(person.seriesTime ?? "09:00")"
         }
         if let team = person.team {
             line += " · \(team)"
