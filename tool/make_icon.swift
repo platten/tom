@@ -55,19 +55,21 @@ func renderPNG(_ side: Int) -> Data? {
     .draw(in: NSRect(x: 0, y: s / 2, width: s, height: s / 2), angle: -90)
   ctx.restoreGState()
 
-  // Inner edge light.
+  // Inner edge light: 2 units at the 512 reference, scaled with the canvas.
+  let inset = 2.0 / 512.0 * s
   let edge = NSBezierPath(
-    roundedRect: NSRect(x: 2, y: 2, width: s - 4, height: s - 4),
-    xRadius: s * 0.2237 - 2, yRadius: s * 0.2237 - 2)
+    roundedRect: NSRect(x: inset, y: inset,
+                        width: s - 2 * inset, height: s - 2 * inset),
+    xRadius: s * 0.2237 - inset, yRadius: s * 0.2237 - inset)
   color(255, 255, 255, 0.10).setStroke()
-  edge.lineWidth = 2
+  edge.lineWidth = inset
   edge.stroke()
 
   // One glass sphere at a centre (AppKit y, from the bottom): glow, contact
   // shadow, ball, rim light, specular — in that order.
   func sphere(centerY: CGFloat, stops: [(NSColor, CGFloat)], glow: NSColor,
-              glowPeak: CGFloat, rim: NSColor, rimAlpha: CGFloat,
-              specularAlpha: CGFloat) {
+              glowPeak: CGFloat, glowMid: CGFloat, rim: NSColor,
+              rimAlpha: CGFloat, specularAlpha: CGFloat) {
     let cx = s / 2
     let cy = centerY
     let r = 0.12 * s
@@ -78,7 +80,7 @@ func renderPNG(_ side: Int) -> Data? {
       ovalIn: NSRect(x: cx - 1.47 * r, y: cy - 1.47 * r,
                      width: 2.94 * r, height: 2.94 * r))
     NSGradient(colors: [glow.withAlphaComponent(glowPeak),
-                        glow.withAlphaComponent(0.36 * glowPeak),
+                        glow.withAlphaComponent(glowMid),
                         glow.withAlphaComponent(0)],
                atLocations: [0, 0.6, 1],
                colorSpace: NSColorSpace.sRGB)!
@@ -128,12 +130,14 @@ func renderPNG(_ side: Int) -> Data? {
   sphere(centerY: 0.66 * s,
          stops: [(color(255, 255, 255), 0.0), (color(234, 240, 248), 0.40),
                  (color(196, 206, 221), 0.75), (color(140, 153, 174), 1.0)],
-         glow: color(220, 233, 255), glowPeak: 0.45, rim: color(255, 255, 255),
+         glow: color(220, 233, 255), glowPeak: 0.45, glowMid: 0.15,
+         rim: color(255, 255, 255),
          rimAlpha: 0.25, specularAlpha: 0.90)
   sphere(centerY: 0.34 * s,
          stops: [(color(255, 233, 200), 0.0), (color(255, 196, 104), 0.35),
                  (color(238, 148, 48), 0.70), (color(166, 92, 16), 1.0)],
-         glow: color(255, 181, 77), glowPeak: 0.50, rim: color(255, 217, 160),
+         glow: color(255, 181, 77), glowPeak: 0.50, glowMid: 0.18,
+         rim: color(255, 217, 160),
          rimAlpha: 0.20, specularAlpha: 0.85)
 
   NSGraphicsContext.restoreGraphicsState()
