@@ -175,10 +175,13 @@ jobs:
     # release forever. This job only sends the tap a repository_dispatch:
     # GITHUB_TOKEN here is scoped to this repository and could not push to
     # the tap, so the tap regenerates its own cask with its own token
-    # (.github/workflows/update-cask.yml in platten/homebrew-cask). The tap
-    # is public, so the dispatch needs no auth. It runs after the release
-    # job and never gates it: a failed tap update leaves a good release on
-    # GitHub, just with a stale cask.
+    # (.github/workflows/update-cask.yml in platten/homebrew-cask). The
+    # dispatch carries TAP_DISPATCH_TOKEN — a PAT that may create
+    # repository events on the tap — because GitHub now requires a token
+    # for repository_dispatch even on a public repo (the v0.2 release
+    # witnessed the unauthenticated call die 401/exit 22). It runs after
+    # the release job and never gates it: a failed tap update leaves a
+    # good release on GitHub, just with a stale cask.
     name: update the homebrew tap
     needs: release
     runs-on: ubuntu-latest
