@@ -39,15 +39,17 @@ final class WidgetTests: XCTestCase {
         )
         defer { app.terminate() }
 
-        // Alice: the counted header and the one-day severity — last met 8
-        // days ago on a weekly cadence makes the due date yesterday, which is
-        // "1d overdue" whenever this runs. A fresh scratch database numbers
-        // its people from one, so her row is `due-1` by construction.
+        // Alice: the counted header and the six-day severity — her slots are
+        // 20, 13 and 6 days back, and the meeting 8 days ago fell into the
+        // 13-day slot's window ([13 days back, 6 days back)), settling it;
+        // the 6-day slot is the one the queue reads. A fresh scratch
+        // database numbers its people from one, so her row is `due-1` by
+        // construction.
         try TomAppSession.wait(app, identifier: "due-1")
         XCTAssertEqual(TomAppSession.text(app, identifier: "due"), "Due for a 1:1 (1)")
         XCTAssertTrue(
-            TomAppSession.textElement(app, "1d overdue").waitForExistence(timeout: 10),
-            "a weekly person last met 8 days ago never read as one day overdue"
+            TomAppSession.textElement(app, "6d overdue").waitForExistence(timeout: 10),
+            "the settled slot's successor never read as six days overdue"
         )
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Last met \(utcDayString(daysAgo: 8))")

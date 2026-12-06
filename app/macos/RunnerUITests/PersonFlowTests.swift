@@ -219,7 +219,7 @@ final class PersonFlowTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "due-1")
         try TomAppSession.pressFocused(app, identifier: "due-1")
         try TomAppSession.wait(app, identifier: "people")
-        let anchored = "weekly · anchored \(ymd(dayMinus(20))) · Platform"
+        let anchored = "weekly · starts \(ymd(dayMinus(20))) · 09:00 · Platform"
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, anchored).waitForExistence(timeout: 10),
             "the detail never read the seeded anchor and team"

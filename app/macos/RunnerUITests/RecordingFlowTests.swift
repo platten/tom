@@ -4,8 +4,10 @@ import XCTest
 // person detail, spawn two items through the form's own fields, complete one,
 // and watch the due queue answer the meeting. The old app built its fixture through
 // widget callbacks in setup; this port launches into the same state through
-// `TestSeed` (a weekly person anchored twenty days back with no meeting is
-// due by construction), and drives the record sheet through `TomAppSession`'
+// `TestSeed` (a weekly person anchored six days back with no meeting is
+// due by construction — one arrived slot, so a meeting recorded today
+// settles the queue under the settled-slot rule), and drives the record sheet through
+// `TomAppSession`'
 // walk channels exactly as `EditFlowTests` drives the editor's.
 //
 // The save is fired through the walk rather than `tap`: the notes field holds
@@ -28,7 +30,7 @@ final class RecordingFlowTests: XCTestCase {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "recording-flow"),
             seed: try seed([
-                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 20]],
+                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 6]],
             ])
         )
         defer { app.terminate() }
@@ -122,8 +124,9 @@ final class RecordingFlowTests: XCTestCase {
             "the people list never counted the one item left open"
         )
 
-        // And the queue answers the meeting: a 1:1 recorded today moves the
-        // weekly due date out past the horizon — the old app's last beat, verbatim.
+        // And the queue answers the meeting: the 1:1 recorded today falls
+        // into the only arrived slot's window ([6 days back, next week)),
+        // settling it — the queue reads nobody due.
         try TomAppSession.menu(app, "TOM Test", "Go to Due List")
         XCTAssertTrue(
             TomAppSession.textElementContaining(app, "Nobody is due. 🎉")

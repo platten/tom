@@ -16,17 +16,6 @@ import XCTest
 
 @MainActor
 final class DueListTests: XCTestCase {
-    /// The UTC calendar day `days` back, formatted as the app formats a
-    /// `CalendarDay` (`YYYY-MM-DD`) — the string the seed's day arithmetic
-    /// will make the due date display as.
-    private func utcDayString(daysAgo days: Int) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        let shifted = calendar.date(byAdding: .day, value: -days, to: Date())!
-        let parts = calendar.dateComponents([.year, .month, .day], from: shifted)
-        return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
-    }
-
     /// The instant three days out — UTC noon, so no zone's midnight sits
     /// between the seed's day and what a display of it prints.
     private func dayOutNoon(_ days: Int) -> Date {
@@ -50,14 +39,6 @@ final class DueListTests: XCTestCase {
         )
     }
 
-    /// The display string the queue will show for that instant — local
-    /// components, mirroring `ymd` (the old app's `CalendarEvent.startAt` arrived as
-    /// a local `DateTime`, and `Support.ymd` kept the local reading).
-    private func localYmd(_ date: Date) -> String {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%d-%02d-%02d", parts.year!, parts.month!, parts.day!)
-    }
-
     /// The booked event's ICS, built as the old app's test built it — CRLF-joined,
     /// no DTEND, an attendee email as the only booker.
     private func bookedIcs(summary: String, start: Date, attendee: String) -> String {
@@ -74,8 +55,11 @@ final class DueListTests: XCTestCase {
     }
 
     /// The people half of every launch here: Alice weekly anchored 20 days
-    /// ago → due 13 days ago; Bob monthly anchored 5 days ago → due ~25 days
-    /// out, so he stays out of the queue.
+    /// ago → her most recent arrived slot is six days back and unsettled, so
+    /// she is six days overdue; Bob monthly anchored 5 days ago WITH a meeting
+    /// three days ago — his arrived slot is settled by it, so he stays out of
+    /// the queue (the settled-slot rule: a person is due for their most recent
+    /// arrived slot that no meeting fell into).
     private func twoPeople() -> [[String: Any]] {
         [
             ["name": "Alice", "email": "alice@example.com",
@@ -84,20 +68,27 @@ final class DueListTests: XCTestCase {
         ]
     }
 
+    /// Bob's settling meeting: three days ago, inside his slot's window
+    /// ([anchor day, next slot)), so the settled-slot rule reads him as
+    /// not due.
+    private var settledBobMeetings: [[String: Any]] {
+        [["person": "Bob", "occurredDaysAgo": 3, "summary": "Sync"]]
+    }
+
     /// The old app's first beat: the counted header, the overdue severity — and only
     /// Alice in the queue. A fresh scratch database numbers its people from
     /// one, so Alice's row is `due-1` by construction.
     func testOverdueSeverityQueuesOnlyTheOverduePerson() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "due-list"),
-            seed: try seed(["people": twoPeople()])
+            seed: try seed(["people": twoPeople(), "meetings": settledBobMeetings])
         )
         defer { app.terminate() }
 
         try TomAppSession.wait(app, identifier: "due-1")
         XCTAssertEqual(TomAppSession.text(app, identifier: "due"), "Due for a 1:1 (1)")
         XCTAssertTrue(
-            TomAppSession.textElement(app, "13d overdue").waitForExistence(timeout: 10),
+            TomAppSession.textElement(app, "6d overdue").waitForExistence(timeout: 10),
             "the queue never said how overdue Alice is"
         )
         // Bob stays out of the queue. The old app also found him in the home screen's
@@ -115,13 +106,19 @@ final class DueListTests: XCTestCase {
         )
     }
 
-    /// The old app's second beat, staged through the seed instead of the paste form:
-    /// with Alice's next 1:1 booked by a feed, she stays in the queue but the
-    /// red nag becomes "scheduled", and the booking names itself.
+    /// The booked-event beat, staged through the seed instead of the paste
+    /// form: a booked feed event does not settle Alice's missed slot under
+    /// the settled-slot rule — being scheduled does not unqueue her — but the
+    /// row's display still reads "scheduled" rather than the overdue nag,
+    /// because the queue's booked-beats-overdue is a display rule (any next
+    /// event shadows the severity), and the subtitle now names the NEXT
+    /// event, which the composed reads answer as her own occurrence a day
+    /// out rather than the booking three days out.
     func testBookedFeedEventReplacesTheOverdueNag() throws {
         let start = dayOutNoon(3)
         let payload: [String: Any] = [
             "people": twoPeople(),
+            "meetings": settledBobMeetings,
             "feeds": [[
                 "label": "Work",
                 "source": "https://x/work.ics",
@@ -136,17 +133,18 @@ final class DueListTests: XCTestCase {
         defer { app.terminate() }
 
         try TomAppSession.wait(app, identifier: "due-1")
-        // Booked, still owed — being scheduled does not unqueue her.
+        // Booked, still owed — a booking is not a meeting, and a slot is
+        // settled only by a meeting in its window.
         XCTAssertEqual(TomAppSession.text(app, identifier: "due"), "Due for a 1:1 (1)")
-        XCTAssertFalse(TomAppSession.textElement(app, "13d overdue").exists)
+        XCTAssertFalse(TomAppSession.textElement(app, "6d overdue").exists)
         XCTAssertTrue(
             TomAppSession.textElement(app, "scheduled").waitForExistence(timeout: 10),
             "a booked event never replaced the overdue nag"
         )
         XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "1:1 Alice \(localYmd(start))")
+            TomAppSession.textElementContaining(app, "1:1 with Alice")
                 .waitForExistence(timeout: 10),
-            "the subtitle never named the booked event"
+            "the subtitle never named the next event"
         )
     }
 

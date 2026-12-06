@@ -66,14 +66,18 @@ public final class SystemNotificationArming: NotificationArming, @unchecked Send
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
         )
-        lock.withLock { pending.insert(identifier) }
+        lock.withLock {
+            _ = pending.insert(identifier)
+        }
     }
 
     public func cancel(identifier: String) {
         guard Self.supported else { return }
         UNUserNotificationCenter.current()
             .removePendingNotificationRequests(withIdentifiers: [identifier])
-        lock.withLock { pending.remove(identifier) }
+        lock.withLock {
+            _ = pending.remove(identifier)
+        }
     }
 
     public func pendingIdentifiers() -> Set<String> {
