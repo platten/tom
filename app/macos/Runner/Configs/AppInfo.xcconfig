@@ -20,6 +20,9 @@ PRODUCT_COPYRIGHT = Copyright © 2026 Paul Pietkiewicz. All rights reserved.
 // 0.1 shipped as the first release. 0.1.1 is the next one: nothing
 // user-facing moved since 0.1 (the change is the fuzz harness and its
 // CI job), so it is a patch bump, and the build number takes the next
-// real build — 2, after 0.1's 1.
-MARKETING_VERSION = 0.1.1
-CURRENT_PROJECT_VERSION = 2
+// real build — 2, after 0.1's 1. 0.2 carries the recurring 1:1 — the
+// fixed series, the cancel/move/edit-series doors, the settled-slot due
+// rule and the 1:1-time alert — a minor bump; the build number takes
+// the next real build, 3.
+MARKETING_VERSION = 0.2
+CURRENT_PROJECT_VERSION = 3
