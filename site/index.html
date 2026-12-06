@@ -14,14 +14,56 @@
   <header id="hero">
     <img src="icon-512.png" alt="TOM app icon" width="96" height="96">
     <h1>TOM</h1>
-    <h2>Your 1:1s, remembered.</h2>
+    <h2>Your 1:1s, their action items, and your calendar — in one app, on your Mac.</h2>
+    <p class="sub">TOM is a meeting companion for the people you see on a schedule.
+Everything it stores stays on this computer.</p>
   </header>
   <main>
-    <section id="features"><h3>What it does</h3></section>
-    <section id="local-first"><h3>Everything stays on your Mac</h3></section>
-    <section id="get-tom"><h3>Get TOM</h3></section>
+    <section id="features">
+      <h3>What it does</h3>
+      <div class="card">
+        <h4>People you see regularly</h4>
+        <p>Add the people you meet on a cadence — weekly, every other week, monthly — and TOM keeps track of when each of them is next.</p>
+      </div>
+      <div class="card">
+        <h4>Record the meeting</h4>
+        <p>When you meet, write a few lines about it and the action items that came out of it. Thirty seconds, no forms.</p>
+      </div>
+      <div class="card">
+        <h4>See what's due</h4>
+        <p>A daily list of who you're due to meet, who you've missed, and the open items you've agreed to.</p>
+      </div>
+      <div class="card">
+        <h4>Your calendar, in the loop</h4>
+        <p>Connect your calendar feeds and see your 1:1s alongside everything else. Search finds any note, meeting, or item.</p>
+      </div>
+    </section>
+    <section id="local-first">
+      <h3>Everything stays on your Mac</h3>
+      <p>TOM keeps your data in a file on your computer. There's no account to create, no cloud to sync to, and no one else's copy of your meetings. You can save and restore backups whenever you like.</p>
+    </section>
+    <section id="get-tom">
+      <h3>Get TOM</h3>
+      <h4>With Homebrew</h4>
+      <p>the easy way</p>
+      <div class="command">
+        <code>brew trust platten/cask</code>
+        <button class="copy" aria-label="Copy command">copy</button>
+      </div>
+      <p class="note">only the first time</p>
+      <div class="command">
+        <code>brew install --cask platten/cask/tom</code>
+        <button class="copy" aria-label="Copy command">copy</button>
+      </div>
+      <h4>Or download it directly</h4>
+      <a id="download-btn" class="btn"
+         href="https://github.com/platten/tom/releases/latest">Download TOM for macOS</a>
+      <p class="note">Requires macOS 26.</p>
+    </section>
   </main>
-  <footer id="footer"></footer>
+  <footer id="footer">
+    TOM — a local-first 1:1 meeting recorder. <a href="https://github.com/platten/tom">GitHub →</a>
+  </footer>
   <button id="theme-toggle" aria-label="Switch between light and dark mode">☀︎/☾</button>
 </body>
 </html>
