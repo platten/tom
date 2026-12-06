@@ -2,6 +2,12 @@
 
 Short design (small change). Date: 2026-12-06. Status: approved, implemented.
 
+Revision 2026-12-06: at the user's call the site folder moved `site/` → `docs/`
+(the GitHub Pages folder dropdown). `docs/superpowers/` is now served by Pages
+alongside the page; that is a cleanliness call, not a leak — the repo is public,
+so the plans and specs are readable in the repository regardless. All `site/`
+references below mean `docs/`.
+
 ## Intent
 
 General (non-developer) users land on `https://platten.github.io/tom/`, learn what TOM is in a minute, and install it if they want: Homebrew (primary, lowest friction) or direct DMG download.

@@ -51,11 +51,12 @@ hand-written JSON-over-C `ffi/` surface.
 - `app/` — the shell's home: `macos/` (the Xcode project just described) and
   `build/`, the disposable derived-data directory dev.sh and the release
   scripts hand to xcodebuild. Nothing else lives here.
-- `site/` — the GitHub Pages site (`https://platten.github.io/tom/`): one
+- `docs/` — the GitHub Pages site (`https://platten.github.io/tom/`): one
   hand-written HTML page plus a small CSS file and a small JS file (theme
-  toggle, live download link, copy buttons). No build step, no dependencies;
-  `node --test site/main.test.js` checks its logic. Served by GitHub Pages
-  from `main` / `site`.
+  toggle, live download link, copy buttons), next to `superpowers/` (the
+  private plans and specs). No build step, no dependencies;
+  `node --test docs/main.test.js` checks the site's logic. Served by GitHub
+  Pages from `main` / `docs`.
 
 The screens: a due queue (counted header, "13d overdue" severity lines,
 "Last met …", "weekly · N open items" — a slot is due on its day, a
