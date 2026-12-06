@@ -33,22 +33,22 @@ enum TomAppSession {
     /// How long a wait has before the element is declared gone.
     private static let timeout: TimeInterval = 10
 
-    /// A fresh scratch database directory for one launch, named `prefix`-UUID.
-    /// The test never creates it — creating it is the app's job
-    /// (`TOM_TEST_DB_DIR` makes TomKit build the directory) — and it lives
-    /// inside TOM's own sandbox container because that is the only place
-    /// sandboxed TOM may write. The real home comes from `getpwuid`, not
-    /// `FileManager`'s: the runner process is itself sandboxed into its own
-    /// container and its home redirects there, so a `FileManager`-derived path
-    /// lands double-nested inside the runner's container, where TOM can never
-    /// write (SpikeTests run 4). `SpikeTests` keeps its own copy — the spike
-    /// is a frozen record of what each run learned; every flow test from
-    /// Task 7 on calls this instead.
+    /// A fresh scratch database directory for one launch, named `prefix`-UUID,
+    /// under `/private/tmp/tom-ui-tests` — outside the app container, because
+    /// no process but the app can read inside its container on this machine
+    /// (witnessed machine-wide: even the owner's own Terminal gets EPERM
+    /// listing the container's `Data` directory), so a test that must read
+    /// back what TOM wrote — a feed's seen file, an exported file — must not
+    /// write it there. The debug profile runs unsandboxed for exactly this
+    /// (see `DebugProfile.entitlements`): the app writes the scratch space
+    /// freely, and the runner reads it back; the release profile keeps the
+    /// sandbox and carries no such seam at all. The test still never creates
+    /// the directory — the app's own `createDirectory` builds it at launch.
+    /// `SpikeTests` keeps its own copy — the spike is a frozen record of
+    /// what each run learned; every flow test from Task 7 on calls this
+    /// instead.
     static func scratch(prefix: String) -> URL {
-        let realHome = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.path
-        return URL(fileURLWithPath: realHome, isDirectory: true)
-            .appendingPathComponent("Library/Containers/com.platen.tom/Data", isDirectory: true)
+        URL(fileURLWithPath: "/private/tmp/tom-ui-tests", isDirectory: true)
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
     }
 

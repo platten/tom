@@ -55,7 +55,10 @@ hand-written JSON-over-C `ffi/` surface.
 The screens: a due queue (counted header, "13d overdue" severity lines,
 "Last met …", "weekly · N open items" — a slot is due on its day, a
 recorded 1:1 settles it, a missed day stays overdue until it is settled,
-a skipped day is never due), the feed-problem card and the undo-the-restore
+a skipped day is never due, and the row's calm "scheduled" answer is a
+stored event — a booked feed or hand-made 1:1 — never the person's own
+series occurrence, which is the schedule, not a booking against it), the
+feed-problem card and the undo-the-restore
 card at its top; People as a list (all, Archived collapsed at the bottom)
 beside the selected person's screen (open items with
 complete/carry/pin/edit-text, recently-done with reopen, recent meetings
@@ -490,7 +493,8 @@ bind a port at all), `TOM_TEST_SECTION` opens a named rail section on the
 first frame, and `TOM_TEST_PANEL_DIR`/`TOM_TEST_PANEL_FILE` steer the save/open
 panels (the panel service otherwise remembers the last *committed* directory
 per bundle id across launches). No test ever touches the user's container or
-the real network — the same rule that kept the widget tests off it. The
+the real network — the scratch space is `/private/tmp/tom-ui-tests`, and the
+seams are the only doors into it. The
 release script proves the seams stayed home: every Mach-O in a release bundle
 must name none of the seven keys, and a bundle that names one is refused
 *before* it is signed.
@@ -530,20 +534,26 @@ release build always leaves in shippable shape rather than in whatever Xcode's
 ad-hoc signature left it. The window keeps a 720×560 content minimum and
 restores its size and position across launches (a stable `Window` scene id).
 
-Both entitlement files keep `com.apple.security.app-sandbox` on, so the app's
-`HOME` is its container and the database lives at
+The *release* profile keeps `com.apple.security.app-sandbox` on, so the
+shipped app's `HOME` is its container and the database lives at
 `~/Library/Containers/com.platen.tom/Data/.tom/tom.db` (verified against a
-release run). Un-sandboxed runs (`cargo test`, `swift test`)
-stay on in-memory databases or hook-redirected temp dirs; `openDefaultTom`
-from a plain shell would use `~/.tom/tom.db`. The same files grant
-`com.apple.security.files.user-selected.read-write`, which is what lets the
-export save panel write wherever the user chose and the restore open panel
-read the file picked there — the sandbox allows exactly those URLs, no more —
-and `com.apple.security.network.client`, without which a URL calendar feed
-could not be fetched over HTTP. Only the *debug* profile adds
-`com.apple.security.network.server`, and only so the in-app canned test feed
-server can listen in the configuration the tests build; the shipping app
-cannot hear a port.
+release run). The *debug* profile is unsandboxed: the flow tests' scratch
+space — `/private/tmp/tom-ui-tests`, holding the scratch databases, the feed
+tests' seen files, and the exports — must be writable by the app *and*
+readable back by the test runner, and the ad-hoc identity the loop signs
+with can get no shared-directory door honoured (temporary-exception
+entitlements refuse an unsigned identity; app groups refuse to build
+ad-hoc at all). A debug launch without the test hooks opens
+`~/.tom/tom.db`, as `openDefaultTom` from a plain shell would, and un-
+sandboxed runs (`cargo test`, `swift test`) stay on in-memory databases or
+hook-redirected temp dirs. The release profile grants
+`com.apple.security.files.user-selected.read-write` — what lets the export
+save panel write wherever the user chose and the restore open panel read the
+file picked there, the sandbox allowing exactly those URLs and no more — and
+`com.apple.security.network.client`, without which a URL calendar feed could
+not be fetched over HTTP. The in-app canned test feed server (`network.server`
+needs no key at all in an unsandboxed build) is `#if DEBUG` code: the
+shipping app cannot hear a port.
 
 ## Signing & notarization
 

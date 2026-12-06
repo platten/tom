@@ -68,9 +68,11 @@ import XCTest
 // to disturb and choose whichever section their row checks live in.
 //
 // One old-suite beat has no home here: the copy deleted by hand before pressing
-// the undo card needs the slot as a *file* the test deletes, and the runner
-// has no hands either side of that wall — not inside TOM's container, and not
-// under `/private/tmp` either (witnessed refusals on both). Its three
+// the undo card needs the slot as a *file* the test deletes, and the app
+// writes it only where the debug build reaches — the witnessed refusals put
+// the container out for the runner (no process but the app can read in
+// there), and the debug build is unsandboxed precisely so the scratch space
+// both sides share (/private/tmp/tom-ui-tests) exists at all. Its three
 // answers — the sentence, no dialog, the offer gone — are pinned one layer
 // down, in TomKit's `UndoRestoreTests`, where the test owns the directory the
 // slot stands in.

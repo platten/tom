@@ -48,10 +48,9 @@ struct TomApp: App {
                 // `com.apple.security.network.server` and cannot bind a port
                 // at all (its entitlements are Xcode-synthesized onto the
                 // outer runner app; a test target's sign settings reach only
-                // the `.xctest` bundle inside it), while TOM's debug profile
-                // has always carried the key and its release profile does
-                // not: the listener exists only in the configuration the
-                // tests build, and the shipping app cannot hear a port.
+                // the `.xctest` bundle inside it), and the listener's code is
+                // `#if DEBUG`: it exists only in the configuration the tests
+                // build, and the shipping app cannot hear a port.
                 // `start` blocks until the port is ready and writes the port
                 // file before returning, so the fetcher's origin rewrite —
                 // and the schedule started below, whose own hook rule reads

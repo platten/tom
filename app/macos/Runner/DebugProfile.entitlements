@@ -2,17 +2,17 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<key>com.apple.security.app-sandbox</key>
-	<true/>
+	<!-- Debug runs WITHOUT a sandbox: the flow tests' scratch space
+	     (/private/tmp/tom-ui-tests — the scratch databases, the feed
+	     tests' seen files, the exports) must be writable by the app AND
+	     readable by the test runner, and the ad-hoc identity this loop
+	     signs with can get no shared-door entitlement honoured —
+	     temporary exceptions refuse an unsigned identity, and app groups
+	     refuse to build at all. The release profile keeps the sandbox and
+	     every grant it documents; the network and user-selected keys it
+	     carries are inert here, because an unsandboxed process is already
+	     free to fetch and to write where the user points. -->
 	<key>com.apple.security.cs.allow-jit</key>
-	<true/>
-	<key>com.apple.security.network.server</key>
-	<true/>
-	<!-- Same as Release: the export save panel writes a user-selected URL,
-	     and URL feeds are fetched from inside the app. -->
-	<key>com.apple.security.files.user-selected.read-write</key>
-	<true/>
-	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>
 </plist>
