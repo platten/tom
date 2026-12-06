@@ -297,6 +297,15 @@ impl Service {
         }
     }
 
+    /// The next stored event row matched to `person_id` — a synced feed's or
+    /// a hand-made local one. The person's own composed series never counts
+    /// as a booking: the due queue's booked-beats-overdue display stands on
+    /// this read, while `next_event_for_person` answers the sooner of the two.
+    pub fn next_booked_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
+        let conn = self.conn();
+        calendar::next_event_for_person(&conn, person_id, Utc::now())
+    }
+
     pub fn upcoming_events(&self, within_days: i64) -> Result<Vec<CalendarEvent>> {
         let now = Utc::now();
         self.composed_events(now, now + Duration::days(within_days))

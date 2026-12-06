@@ -269,9 +269,17 @@ public final class TomService: @unchecked Sendable {
         try callVoid("set_feed_refresh_minutes", params(("minutes", minutes)))
     }
 
-    /// The next not-yet-started event matched to a person, or nil.
+    /// The next not-yet-started event matched to a person, or nil — the
+    /// sooner of a stored row and the person's own composed occurrence.
     public func nextEventForPerson(personId: Int64) throws -> CalendarEvent? {
         try callOptional("next_event_for_person", params(("person_id", personId)))
+    }
+
+    /// The next stored (booked) event row for a person, or nil — a feed's or
+    /// a hand-made local one. The person's own series is the schedule, not a
+    /// booking against it, so the due queue's severity reads this.
+    public func nextBookedEventForPerson(personId: Int64) throws -> CalendarEvent? {
+        try callOptional("next_booked_event_for_person", params(("person_id", personId)))
     }
 
     public func upcomingEvents(withinDays: Int64) throws -> [CalendarEvent] {

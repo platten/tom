@@ -167,6 +167,11 @@ pub enum Request {
     NextEventForPerson {
         person_id: i64,
     },
+    /// The stored row only — the person's composed series never counts as a
+    /// booking, so this is the read the due queue's severity stands on.
+    NextBookedEventForPerson {
+        person_id: i64,
+    },
     UpcomingEvents {
         within_days: i64,
     },
@@ -373,6 +378,9 @@ fn call(service: &Service, request: Request) -> Result<Value> {
             Ok(Value::Null)
         }
         NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),
+        NextBookedEventForPerson { person_id } => {
+            wire(service.next_booked_event_for_person(person_id)?)
+        }
         UpcomingEvents { within_days } => wire(service.upcoming_events(within_days)?),
         CreateEvent {
             person_id,

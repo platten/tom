@@ -37,6 +37,12 @@ public struct DueView: View {
 
     @State private var entries: [DueEntry] = []
     @State private var nextEvents: [Int64: CalendarEvent] = [:]
+    /// The queued people who have a stored (booked) event row — a feed's or
+    /// a hand-made local one. The severity's booked answer is this set, not
+    /// `nextEvents`: a person's own composed occurrence is the schedule, not
+    /// a booking against it, so a cadence person's overdue nag is never
+    /// softened by their series.
+    @State private var booked: Set<Int64> = []
     /// Each queued person's `colorSeed`, for the avatar. The queue's wire
     /// entry carries no seed, so the one people read this screen already
     /// makes lends it — no wire change for a colour.
@@ -256,10 +262,11 @@ public struct DueView: View {
     }
 
     /// The trailing severity: booked beats overdue beats due today, in that
-    /// order, with the color of the answer.
+    /// order, with the color of the answer. "Booked" is a stored event row —
+    /// the person's own series is the schedule, not a booking.
     @ViewBuilder
     private func trailing(_ entry: DueEntry) -> some View {
-        if nextEvents[entry.personId] != nil {
+        if booked.contains(entry.personId) {
             // The calm end of the ramp: booked, not wrong.
             StatusLabel(status: .scheduled)
         } else if overdueDays(from: entry.dueOn) > 0 {
@@ -435,9 +442,13 @@ public struct DueView: View {
         do {
             let due = try model.service.dueReport(today: utcToday())
             var events: [Int64: CalendarEvent] = [:]
+            var booked: Set<Int64> = []
             for entry in due {
                 if let event = try model.service.nextEventForPerson(personId: entry.personId) {
                     events[entry.personId] = event
+                }
+                if try model.service.nextBookedEventForPerson(personId: entry.personId) != nil {
+                    booked.insert(entry.personId)
                 }
             }
             var seedMap: [Int64: Int64] = [:]
@@ -446,6 +457,7 @@ public struct DueView: View {
             }
             entries = due
             nextEvents = events
+            self.booked = booked
             seeds = seedMap
             model.refreshUndoAvailability()
         } catch {

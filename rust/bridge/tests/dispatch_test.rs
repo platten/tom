@@ -519,6 +519,17 @@ fn calendar_feeds_and_schedule_round_trip() {
     assert_eq!(event["start_at"], "2027-06-01T14:00:00Z");
     assert_eq!(event["end_at"], Value::Null);
     assert_eq!(event["attendees"].as_array().unwrap().len(), 1);
+
+    // The booked read is the stored row alone: Ada's series composes a
+    // sooner occurrence and the read above answered with it — the due
+    // queue's severity must still see the booking beneath it.
+    let booked = ok(
+        &service,
+        json!({"method": "next_booked_event_for_person", "params": {"person_id": 1}}),
+    );
+    assert_eq!(booked["summary"], "1:1 with Ada");
+    assert_eq!(booked["start_at"], "2027-06-01T14:00:00Z");
+    assert_eq!(booked["feed_id"], json!(1));
     assert_eq!(
         array(ok(
             &service,
