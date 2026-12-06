@@ -182,12 +182,15 @@ final class FeedsFlowTests: XCTestCase {
     /// event updates instead of doubling. No feed server: nothing fetches,
     /// and the store stays off the schedule via the seed's "never".
     func testPasteFeedMovesAnEventThroughToThePerson() throws {
+        // Anchored three days back: her series' next occurrence is four days
+        // out, behind the pasted event's three — so the event, not the
+        // composed row, is what "Next up" names.
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "feeds-paste"),
             seed: try seed([
                 "people": [[
                     "name": "Alice", "email": "alice@example.com",
-                    "cadence": "weekly", "anchorDaysAgo": 20,
+                    "cadence": "weekly", "anchorDaysAgo": 3,
                 ]],
                 "never": true,
             ])
