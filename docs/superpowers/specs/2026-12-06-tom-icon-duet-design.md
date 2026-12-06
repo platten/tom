@@ -66,8 +66,11 @@ Spheres (the colon):
   → `#8C99AE`.
 - Amber sphere (bottom): radial `#FFE9C8` → `#FFC468` (35%) → `#EE9430`
   (70%) → `#A65C10`.
-- Glow per sphere: radial halo, amber `#FFB54D` / frost `#DCE9FF`, ~50%
-  opacity at center falling to 0 at 1.47× the sphere radius.
+- Glow per sphere: radial halo, amber `#FFB54D` / frost `#DCE9FF`, falling
+  to 0 at 1.47× the sphere radius. Three stops, matching the approved
+  mockup: amber 0.50 → 0.18 at 60% → 0; frost 0.45 → 0.15 at 60% → 0.
+  (A two-stop linear falloff renders the halo too hot; ruled at
+  implementation, 2026-12-06.)
 - Contact shadow per sphere: squashed ellipse (46 units wide × 8 units tall
   at 512) centered 8 units below the sphere's bottom, black at 40% opacity,
   soft via gradient falloff.
