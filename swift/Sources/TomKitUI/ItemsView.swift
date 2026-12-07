@@ -144,7 +144,7 @@ public struct ItemsView: View {
             } label: {
                 Image(systemName: "checkmark")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Complete")
             .accessibilityIdentifier(TomIdentifiers.completeItem(itemId: item.id))
             .focused($focused, equals: .complete(item.id))
@@ -157,7 +157,7 @@ public struct ItemsView: View {
             } label: {
                 Image(systemName: "arrow.right")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Carry over")
             .accessibilityIdentifier(TomIdentifiers.carryItem(itemId: item.id))
             .focused($focused, equals: .carry(item.id))
@@ -170,7 +170,7 @@ public struct ItemsView: View {
             } label: {
                 Image(systemName: item.pinned ? "pin.fill" : "pin")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Pin/unpin")
             .accessibilityIdentifier(TomIdentifiers.pinItem(itemId: item.id))
             .focused($focused, equals: .pin(item.id))
@@ -183,7 +183,7 @@ public struct ItemsView: View {
             } label: {
                 Image(systemName: "square.and.pencil")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Edit text")
             .accessibilityIdentifier(TomIdentifiers.editItem(itemId: item.id))
             .focused($focused, equals: .itemEdit(item.id))

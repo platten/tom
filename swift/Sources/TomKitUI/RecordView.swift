@@ -141,7 +141,7 @@ struct RecordView: View {
                             Image(systemName: "minus.circle.fill")
                                 .symbolRenderingMode(.hierarchical)
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.borderless)
                         .help("Remove item")
                         .accessibilityLabel("Remove item")
                         .accessibilityIdentifier(TomIdentifiers.removeItem(index: index))
@@ -159,7 +159,7 @@ struct RecordView: View {
                     Label("Add another item", systemImage: "plus.circle.fill")
                         .symbolRenderingMode(.hierarchical)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.borderless)
                 .accessibilityIdentifier(TomIdentifiers.addItem)
                 .focused($focused, equals: .addItem)
                 .onKeyPress(.return) {

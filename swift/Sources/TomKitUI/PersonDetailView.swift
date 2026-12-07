@@ -365,7 +365,7 @@ public struct PersonDetailView: View {
             } label: {
                 Image(systemName: "checkmark")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Complete")
             .accessibilityIdentifier(TomIdentifiers.completeItem(itemId: item.id))
             .focused($focused, equals: .complete(item.id))
@@ -378,7 +378,7 @@ public struct PersonDetailView: View {
             } label: {
                 Image(systemName: "arrow.right")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Carry over")
             .accessibilityIdentifier(TomIdentifiers.carryItem(itemId: item.id))
             .focused($focused, equals: .carry(item.id))
@@ -391,7 +391,7 @@ public struct PersonDetailView: View {
             } label: {
                 Image(systemName: item.pinned ? "pin.fill" : "pin")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Pin/unpin")
             .accessibilityIdentifier(TomIdentifiers.pinItem(itemId: item.id))
             .focused($focused, equals: .pin(item.id))
@@ -404,7 +404,7 @@ public struct PersonDetailView: View {
             } label: {
                 Image(systemName: "square.and.pencil")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Edit text")
             .accessibilityIdentifier(TomIdentifiers.editItem(itemId: item.id))
             .focused($focused, equals: .itemEdit(item.id))
@@ -479,7 +479,7 @@ public struct PersonDetailView: View {
                 Image(systemName: "square.and.pencil")
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Edit meeting")
         }
         .padding(.vertical, 4)
@@ -518,7 +518,7 @@ public struct PersonDetailView: View {
             } label: {
                 Image(systemName: "arrow.counterclockwise")
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.borderless)
             .help("Reopen")
             .accessibilityIdentifier(TomIdentifiers.reopen(itemId: item.id))
             .focused($focused, equals: .reopen(item.id))

@@ -9,9 +9,11 @@ import SwiftUI
 // sibling hidden from accessibility, never wrapped around them. Second,
 // colour only ever repeats what the words already say: red is overdue or a
 // problem, orange is due today, and each also carries a symbol, so no state
-// is told by colour alone. The control layer (toolbar, sidebar, sheets and
-// the floating report banners) is where Liquid Glass lives, and the
-// content's buttons wear `.glass`; the content shapes themselves stay solid.
+// is told by colour alone. The control layer (toolbar, sidebar and the
+// floating report banners) is where Liquid Glass lives, and a button
+// follows its host: the content's buttons are flat `.borderless`, and only
+// the buttons that sit on glass — the calendar popover's doors — wear
+// `.glass`; the content shapes themselves stay solid.
 
 /// The one corner shape for content surfaces — cards, notices, the person's
 /// info block — continuous, so it sits concentric with the window's own
