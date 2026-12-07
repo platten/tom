@@ -76,14 +76,14 @@ final class CommandRouterTests: XCTestCase {
     func testMenuContentIsTheSingleDeclaration() {
         XCTAssertEqual(
             TomCommand.allCases,
-            [.addPerson, .exportBackup, .restoreBackup, .undoRestore, .search, .calendarFeeds, .refreshFeeds]
+            [.addPerson, .exportBackup, .exportMeetings, .restoreBackup, .undoRestore, .search, .calendarFeeds, .refreshFeeds]
         )
-        XCTAssertEqual(TomCommand.allCases.map(\.key), ["N", "E", "O", nil, "F", "F", "R"])
+        XCTAssertEqual(TomCommand.allCases.map(\.key), ["N", "E", "E", "O", nil, "F", "F", "R"])
         XCTAssertNil(TomCommand.undoRestore.key)  // deliberately keyless
-        XCTAssertEqual(TomCommand.allCases.filter(\.shift), [.calendarFeeds])
+        XCTAssertEqual(TomCommand.allCases.filter(\.shift), [.exportMeetings, .calendarFeeds])
         XCTAssertEqual(
             TomCommand.allCases.compactMap(\.chord),
-            ["N", "E", "O", "F", "⇧F", "R"]
+            ["N", "E", "⇧E", "O", "F", "⇧F", "R"]
         )
         // The letters TOM claims are ones macOS leaves to the application; a
         // collision here is a menu item that silently never fires.
@@ -99,6 +99,7 @@ final class CommandRouterTests: XCTestCase {
         let expected: [(TomCommand, String, String)] = [
             (.addPerson, "New Person…", "Add someone to your reports"),
             (.exportBackup, "Export Backup…", "Write everything to a JSON file you keep yourself"),
+            (.exportMeetings, "Export 1:1s…", "Write the 1:1s and their notes to an Excel workbook, one sheet per person"),
             (.restoreBackup, "Restore from Backup…", "Replace every row with the contents of a JSON backup"),
             (.undoRestore, "Undo Last Restore", "Put back what the last restore replaced"),
             (.search, "Search…", "Find people, meetings and items by text"),

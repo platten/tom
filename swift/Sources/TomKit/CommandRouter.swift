@@ -15,6 +15,7 @@ import Observation
 public enum TomCommand: String, CaseIterable, Sendable {
     case addPerson
     case exportBackup
+    case exportMeetings
     case restoreBackup
     // No key, deliberately. ⌘Z belongs to the text field being edited — this
     // replaces the whole database, which is not what a person expects a key they
@@ -30,6 +31,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         switch self {
         case .addPerson: "New Person…"
         case .exportBackup: "Export Backup…"
+        case .exportMeetings: "Export 1:1s…"
         case .restoreBackup: "Restore from Backup…"
         case .undoRestore: "Undo Last Restore"
         case .search: "Search…"
@@ -44,6 +46,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         switch self {
         case .addPerson: "Add someone to your reports"
         case .exportBackup: "Write everything to a JSON file you keep yourself"
+        case .exportMeetings: "Write the 1:1s and their notes to an Excel workbook, one sheet per person"
         case .restoreBackup: "Replace every row with the contents of a JSON backup"
         case .undoRestore: "Put back what the last restore replaced"
         case .search: "Find people, meetings and items by text"
@@ -59,6 +62,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         switch self {
         case .addPerson: "N"
         case .exportBackup: "E"
+        case .exportMeetings: "E"
         case .restoreBackup: "O"
         case .undoRestore: nil
         case .search: "F"
@@ -67,7 +71,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         }
     }
 
-    public var shift: Bool { self == .calendarFeeds }
+    public var shift: Bool { self == .calendarFeeds || self == .exportMeetings }
 
     /// The one declaration both halves use, in the shape a menu prints it: the
     /// serialized chord (an unmodified letter, or `⇧`-prefixed), or nil for the
@@ -80,7 +84,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
     /// The chords macOS hands to nobody but the system — the Edit menu's text
     /// keys (⌘X, ⌘C, ⌘V, ⌘A, ⌘Z, ⌘⇧Z, which belong to the field being edited)
     /// and the app and window keys (⌘M, ⌘⇧M, ⌘H, ⌘Q, ⌘W). The letters TOM claims
-    /// (N, E, O, F, R) are deliberately ones macOS leaves to the application;
+    /// (N, E, ⇧E, O, F, ⇧F, R) are deliberately ones macOS leaves to the application;
     /// the disjointness of the two sets is a test, because a collision here is
     /// a menu item that silently never fires.
     public static let reservedMacChords: Set<String> = [

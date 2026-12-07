@@ -353,4 +353,21 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertEqual(try service.listPeople().count, 1)
         XCTAssertEqual(try service.openItemCount(personId: 1), 2)
     }
+
+    func testExportMeetingsXlsxReturnsTheWorkbookBytes() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        try service.createMeeting(
+            draft: MeetingDraft(
+                personId: 1,
+                occurredAt: utcDate(year: 2026, month: 11, day: 1, hour: 10),
+                summary: "Sync"
+            )
+        )
+        // The base64 string the wire carries, decoded: a workbook is a zip.
+        let data = try service.exportMeetingsXlsx(timezone: "UTC")
+        XCTAssertGreaterThan(data.count, 0)
+        XCTAssertEqual(data.prefix(2), Data([0x50, 0x4B]))
+    }
 }

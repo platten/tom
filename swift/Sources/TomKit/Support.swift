@@ -98,6 +98,13 @@ public func exportSuggestedName(at date: Date = Date(), timeZone: TimeZone = .cu
     "tom-backup-\(fileStamp(date, timeZone: timeZone)).json"
 }
 
+/// The Excel export's sibling of the backup's: `tom-one-on-ones-` plus the
+/// same local stamp, so a same-day re-export cannot propose a name an earlier
+/// one already used.
+public func meetingsExportSuggestedName(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
+    "tom-one-on-ones-\(fileStamp(date, timeZone: timeZone)).xlsx"
+}
+
 public func cadenceLabel(_ cadence: Cadence) -> String {
     switch cadence {
     case .none: "no cadence"

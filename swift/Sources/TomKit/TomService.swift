@@ -393,6 +393,21 @@ public final class TomService: @unchecked Sendable {
         try call("export_json")
     }
 
+    /// The saved 1:1s as an Excel workbook — one sheet per person, one row per
+    /// 1:1 — as the file's bytes, so the UI can hand them to a save panel the
+    /// way it hands the backup its text. `timezone` is the caller's IANA zone
+    /// identifier (the core stores UTC and has no local zone of its own); the
+    /// app sends `TimeZone.current.identifier`. The wire carries the bytes
+    /// base64-encoded in a plain string, and a reply that is not valid
+    /// base64 is the contract broken, not a state the UI can show.
+    public func exportMeetingsXlsx(timezone: String) throws -> Data {
+        let base64Text: String = try call("export_meetings_xlsx", params(("timezone", timezone)))
+        guard let data = Data(base64Encoded: base64Text) else {
+            throw TomError(message: "The export could not be read")
+        }
+        return data
+    }
+
     /// Reads a backup's shape and counts with nothing written anywhere, so the
     /// user is never asked to confirm a restore that cannot happen — a malformed
     /// or unreadable file throws here, before any dialog.
