@@ -3,10 +3,10 @@
 Short design (small change). Date: 2026-12-06. Status: approved, implemented.
 
 Revision 2026-12-06: at the user's call the site folder moved `site/` → `docs/`
-(the GitHub Pages folder dropdown). `docs/superpowers/` is now served by Pages
-alongside the page; that is a cleanliness call, not a leak — the repo is public,
-so the plans and specs are readable in the repository regardless. All `site/`
-references below mean `docs/`.
+(the GitHub Pages folder dropdown), and the plans/specs moved `docs/superpowers/`
+→ `superpowers/` at the repo root, so nothing but the page is published. All
+`site/` references below mean `docs/`, and `docs/superpowers/` references mean
+`superpowers/`.
 
 ## Intent
 

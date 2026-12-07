@@ -53,10 +53,11 @@ hand-written JSON-over-C `ffi/` surface.
   scripts hand to xcodebuild. Nothing else lives here.
 - `docs/` — the GitHub Pages site (`https://platten.github.io/tom/`): one
   hand-written HTML page plus a small CSS file and a small JS file (theme
-  toggle, live download link, copy buttons), next to `superpowers/` (the
-  private plans and specs). No build step, no dependencies;
+  toggle, live download link, copy buttons). No build step, no dependencies;
   `node --test docs/main.test.js` checks the site's logic. Served by GitHub
   Pages from `main` / `docs`.
+- `superpowers/` — the plans (`plans/`) and design specs (`specs/`), kept
+  outside `docs/` because that folder is published by GitHub Pages.
 
 The screens: a due queue (counted header, "13d overdue" severity lines,
 "Last met …", "weekly · N open items" — a slot is due on its day, a
