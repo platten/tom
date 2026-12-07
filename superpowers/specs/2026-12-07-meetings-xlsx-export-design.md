@@ -26,11 +26,15 @@ one row per 1:1, notes included.
   all content logic lives in `tom-core`. New `rust_xlsxwriter` dependency; a
   service method returns the workbook bytes; the bridge base64-encodes them
   (the wire stays JSON-with-strings-only) through one new method,
-  `export_meetings_xlsx`, no params.
+  `export_meetings_xlsx`, taking one param: the caller's IANA timezone
+  identifier (the core stores UTC and has no local zone of its own; the app
+  sends `TimeZone.current.identifier`).
 - **The door**: a new toolbar button "Export 1:1s…" beside Export Backup,
   plus a File menu item, ⌘⇧E (⌘E stays the JSON backup) — one `TomCommand`
   declaration per the house rule. The save-panel flow mirrors
-  `runExportBackup`; suggested name `tom-one-on-ones-YYYY-MM-DD.xlsx`.
+  `runExportBackup`; suggested name `tom-one-on-ones-<file stamp>.xlsx` —
+  the same local file stamp the backup name carries, so a same-day
+  re-export cannot propose a name an earlier one already used.
 - **The empty case**: no 1:1s saved at all — the button reports
   "No 1:1s to export yet" and opens no panel.
 
