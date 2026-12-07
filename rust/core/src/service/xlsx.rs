@@ -31,15 +31,23 @@ fn sanitize_sheet_name(name: &str) -> String {
 }
 
 /// The first name not yet taken: Excel sheet names are unique
-/// case-insensitively, so the second "A" becomes "A 2", "A 3", … (re-truncated
-/// to the 31-character cap).
+/// case-insensitively, so the second "A" becomes "A 2", "A 3", …. The
+/// candidate is truncated *around* the suffix, not after it: with a base at
+/// the 31-character cap, a truncate-after-suffix would eat the suffix and
+/// every `n` would name the same string — a de-duplication that never ends
+/// (and the export runs on the app's main thread, so "never" means "the app
+/// is not responding"). Reserving the suffix's space keeps every candidate
+/// distinct for every `n`, which is what makes the loop terminate.
 fn unique_name(base: &str, used: &mut std::collections::HashSet<String>) -> String {
     if used.insert(base.to_lowercase()) {
         return base.to_string();
     }
     let mut n = 2u32;
     loop {
-        let candidate: String = format!("{base} {n}").chars().take(31).collect();
+        let suffix = format!(" {n}");
+        let budget = 31usize.saturating_sub(suffix.len());
+        let candidate: String =
+            format!("{}{}", base.chars().take(budget).collect::<String>(), suffix);
         if used.insert(candidate.to_lowercase()) {
             return candidate;
         }
@@ -244,6 +252,25 @@ mod tests {
                 "Ada Love".to_string(),
                 "Untitled".to_string(),
             ]
+        );
+    }
+
+    #[test]
+    fn duplicate_long_names_get_distinct_sheets() {
+        // Two people whose names sanitize to the same 31-character string:
+        // the second's suffixed name must still fit the cap, so the suffix
+        // keeps its own space instead of being truncated away (which made
+        // every candidate identical and the de-duplication run forever).
+        let svc = Service::open_in_memory().unwrap();
+        let name = "B".repeat(31);
+        for _ in 0..2 {
+            let id = person(&svc, &name);
+            meeting(&svc, id, "2026-11-10T10:30:00Z", None, None, "s", "");
+        }
+        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        assert_eq!(
+            sheet_names(&bytes),
+            vec![name.clone(), format!("{} 2", "B".repeat(29))]
         );
     }
 

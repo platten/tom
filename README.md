@@ -346,8 +346,8 @@ The shell's second export door writes the saved 1:1s as an Excel workbook
 layer has no xlsx writer — with the `rust_xlsxwriter` crate, the bytes crossing
 the wire base64-encoded in a plain string so the ABI stays JSON-with-text-only):
 one sheet per person who has at least one saved 1:1, sheets alphabetical by the
-person's name, archived people included (the backup's "everything saved" rule),
-a person with no meetings gets no sheet. Each sheet is a bold header row —
+sanitized sheet name, archived people included (the backup's "everything saved"
+rule), a person with no meetings gets no sheet. Each sheet is a bold header row —
 Date, Time, Summary, Duration (min), Channel, Notes — then that person's
 meetings oldest first, one row each; the notes cell is the meeting's own notes,
 verbatim, markdown and newlines and all. Dates and times are the *local* ones:
