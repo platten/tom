@@ -20,6 +20,26 @@ import SwiftUI
 /// rounded corners and the glass controls around it.
 let tomCardShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
 
+/// A screen's nothing-to-see moment: a dimmed symbol above the sentence.
+/// The words stay the long-standing tested sentence verbatim — the symbol
+/// is decoration beside them (hidden from accessibility), the house rule.
+struct EmptyState: View {
+    let systemImage: String
+    let words: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: systemImage)
+                .font(.title3)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text(words)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// A section's heading inside a screen ("Open items", "Next 14 days",
 /// "Meetings"): one voice for all of them, a step below the screen's title.
 ///
@@ -89,12 +109,16 @@ struct NoticeCard<Accessory: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // The one card surface every screen shares — the grouped queues' own
+        // recipe (secondary background, hairline stroke), so a card reads as
+        // a card on every screen.
         .background(fill, in: tomCardShape)
+        .overlay(tomCardShape.strokeBorder(.separator.opacity(0.5)))
     }
 
     private var fill: AnyShapeStyle {
         switch tone {
-        case .neutral: AnyShapeStyle(.fill.quaternary)
+        case .neutral: AnyShapeStyle(.background.secondary)
         case .problem: AnyShapeStyle(Color.red.opacity(0.12))
         }
     }
@@ -280,13 +304,15 @@ struct StatusLabel: View {
 
 /// The one colour a person wears, from their stored `colorSeed`: the seed
 /// wrapped into the wheel the way `((seed % 360) + 360) % 360` does (a
-/// negative seed stays in the wheel), at the old HSL circle's numbers read as
-/// SwiftUI's HSB. The redesign's one-colour rule in one place — the due
-/// queue, the people list, and the calendar's chips all ask here, so the same
-/// person is the same colour on every screen by construction.
+/// negative seed stays in the wheel). Brightness sits high enough that the
+/// white initial keeps its contrast on the hues the wheel can hand out
+/// (yellow and its neighbours are the worst case). The redesign's
+/// one-colour rule in one place — the due queue, the people list, and the
+/// calendar's chips all ask here, so the same person is the same colour on
+/// every screen by construction.
 func personTint(_ colorSeed: Int64) -> Color {
     let hue = Double((colorSeed % 360 + 360) % 360) / 360
-    return Color(hue: hue, saturation: 0.5, brightness: 0.55)
+    return Color(hue: hue, saturation: 0.5, brightness: 0.65)
 }
 
 /// A person's monogram: the capitalized initial on a circle of their

@@ -90,23 +90,20 @@ public struct PersonDetailView: View {
                     infoCard
                     section("Open items")
                     if openItems.isEmpty {
-                        Text("Nothing open. 🎉")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        EmptyState(systemImage: "checkmark.seal", words: "Nothing open. 🎉")
                     }
                     ForEach(openItems, id: \.id) { openItemRow($0) }
                     section("Recent meetings")
                     if meetings.isEmpty {
-                        Text("No meetings yet — log the first 1:1 with the button above.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        EmptyState(
+                            systemImage: "calendar",
+                            words: "No meetings yet — log the first 1:1 with the button above."
+                        )
                     }
                     ForEach(meetings, id: \.id) { meetingRow($0) }
                     section("Recently done")
                     if doneItems.isEmpty {
-                        Text("Nothing completed yet.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                        EmptyState(systemImage: "checkmark.seal", words: "Nothing completed yet.")
                     }
                     ForEach(doneItems, id: \.id) { doneItemRow($0) }
                 }
@@ -322,7 +319,8 @@ public struct PersonDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(.fill.quaternary, in: tomCardShape)
+            .background(.background.secondary, in: tomCardShape)
+            .overlay(tomCardShape.strokeBorder(.separator.opacity(0.5)))
         }
     }
 
@@ -355,17 +353,21 @@ public struct PersonDetailView: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.text)
+                    .fontWeight(.medium)
                 Text(itemSubtitle(item))
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+            // The row's one primary: labeled and bordered, so the action a
+            // row most often needs is the one that reads as a button — the
+            // other three stay icons.
             Button {
                 complete(item.id)
             } label: {
-                Image(systemName: "checkmark")
+                Label("Complete", systemImage: "checkmark")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
             .help("Complete")
             .accessibilityIdentifier(TomIdentifiers.completeItem(itemId: item.id))
             .focused($focused, equals: .complete(item.id))
@@ -456,6 +458,7 @@ public struct PersonDetailView: View {
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(meeting.summary)
+                        .fontWeight(.medium)
                     Text(meetingSubtitle(meeting))
                         .font(.callout)
                         .foregroundStyle(.secondary)

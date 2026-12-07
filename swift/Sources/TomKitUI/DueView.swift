@@ -107,8 +107,7 @@ public struct DueView: View {
                     .pageTitle()
                     .accessibilityIdentifier(TomIdentifiers.due)
                 if entries.isEmpty {
-                    Text("Nobody is due. 🎉")
-                        .foregroundStyle(.secondary)
+                    EmptyState(systemImage: "checkmark.seal", words: "Nobody is due. 🎉")
                 }
                 // The queue as one grouped card, rows divided by inset
                 // rules — the grouped-list look, kept as plain views because
@@ -218,6 +217,7 @@ public struct DueView: View {
             PersonAvatar(name: entry.name, colorSeed: seeds[entry.personId] ?? entry.personId)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
+                    .fontWeight(.medium)
                 Text(subtitle(entry))
                     .font(.callout)
                     .foregroundStyle(.secondary)

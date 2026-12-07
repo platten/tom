@@ -60,8 +60,7 @@ public struct ItemsView: View {
                     .pageTitle()
                     .accessibilityIdentifier(TomIdentifiers.items)
                 if items.isEmpty {
-                    Text("Nothing open. 🎉")
-                        .foregroundStyle(.secondary)
+                    EmptyState(systemImage: "checkmark.seal", words: "Nothing open. 🎉")
                 }
                 // The queue as one grouped card, rows divided by inset rules —
                 // the due queue's own shape, which is what this screen is.
@@ -129,6 +128,7 @@ public struct ItemsView: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.text)
+                    .fontWeight(.medium)
                 Text(subtitle(item))
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -139,12 +139,14 @@ public struct ItemsView: View {
                 }
             }
             Spacer(minLength: 0)
+            // The row's one primary: labeled and bordered, the person card's
+            // own ruling — the other three stay icons.
             Button {
                 complete(item.id)
             } label: {
-                Image(systemName: "checkmark")
+                Label("Complete", systemImage: "checkmark")
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.bordered)
             .help("Complete")
             .accessibilityIdentifier(TomIdentifiers.completeItem(itemId: item.id))
             .focused($focused, equals: .complete(item.id))

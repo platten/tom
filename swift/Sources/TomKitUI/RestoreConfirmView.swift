@@ -89,7 +89,8 @@ struct RestoreConfirmView: View {
             .monospacedDigit()
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.fill.quaternary, in: tomCardShape)
+            .background(.background.secondary, in: tomCardShape)
+            .overlay(tomCardShape.strokeBorder(.separator.opacity(0.5)))
             VStack(alignment: .leading, spacing: 8) {
                 Text("Restoring replaces every row. A person, meeting, item or feed the file does not mention is deleted.")
                 // True in both modes, because the copy is written by every
