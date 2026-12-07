@@ -6,6 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 TOM: a local-first 1:1 meeting recorder (people, cadences, meetings, action items, calendar feeds, FTS5 search). Rust core over SQLite; the UI is the native SwiftUI macOS app (`app/macos/Runner` + `swift/Sources/TomKitUI` over the `swift/` TomKit logic core).
 
+Plans and design specs live in `superpowers/{plans,specs}` at the repo root —
+not in `docs/`, which is the GitHub Pages site and must hold only the page.
+
 **README.md is the load-bearing design document.** It records the *why* behind feed refresh scheduling, menus/keys, restore/undo semantics, signing, and the sandbox layout, in deliberate detail. Read the relevant section before changing an area it covers, and update it when behavior it documents changes — the commit style ("...and write it down") reflects that.
 
 ## Commands
