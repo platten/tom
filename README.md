@@ -341,6 +341,29 @@ undoable itself. One copy deep, and the next restore replaces it; the export
 the user made themselves is the copy that will not be replaced, which is what
 the confirmation tells them.
 
+The shell's second export door writes the saved 1:1s as an Excel workbook
+(`Service::export_meetings_xlsx`, built in the Rust core — this platform's UI
+layer has no xlsx writer — with the `rust_xlsxwriter` crate, the bytes crossing
+the wire base64-encoded in a plain string so the ABI stays JSON-with-text-only):
+one sheet per person who has at least one saved 1:1, sheets alphabetical by the
+person's name, archived people included (the backup's "everything saved" rule),
+a person with no meetings gets no sheet. Each sheet is a bold header row —
+Date, Time, Summary, Duration (min), Channel, Notes — then that person's
+meetings oldest first, one row each; the notes cell is the meeting's own notes,
+verbatim, markdown and newlines and all. Dates and times are the *local* ones:
+the core stores UTC and has no local zone of its own, so the method takes the
+caller's IANA timezone identifier (the app sends
+`TimeZone.current.identifier`), which is what lets a 23:30Z meeting read at +14
+belong to the next day. Sheet names are the person's names sanitized for
+Excel's rules — no `[]:*?/\`, 31 characters, duplicates suffixed — because a
+workbook that refuses to build over one person's name is an export that
+quietly drops a person. It leaves through the same flow the backup does, one
+function behind the toolbar button beside Export Backup and the File menu's
+`⌘⇧E` (⌘E stays the JSON backup): the panel proposes
+`tom-one-on-ones-<file stamp>.xlsx`, the chosen path wins, and the banner names
+it. A database with no 1:1s at all refuses with "No 1:1s to export yet" before
+any panel opens.
+
 ## Menus & keys
 
 macOS wants a menu bar, and a menu bar is where a user looks for the keys they do
@@ -357,6 +380,7 @@ there is no second writing at all.)
 | -------- | --------------------- | ---- |
 | `⌘N`     | New Person…           | File |
 | `⌘E`     | Export Backup…        | File |
+| `⌘⇧E`    | Export 1:1s…          | File |
 | `⌘O`     | Restore from Backup…  | File |
 | —        | Undo Last Restore     | File |
 | `⌘F`     | Search…               | View |
