@@ -98,11 +98,12 @@ public struct TomRootView: View {
                 searchFocused = true
             }
         }
-        // The shell's own toolbar holds Export: the command belongs to the
-        // whole database rather than to whichever screen is up, and the shell
-        // is where a macOS window puts such a command. The button and the
-        // menu/⌘E route run the same function (one flow, two doors), so the
-        // tooltip is the command's own words, not a new sentence.
+        // The shell's own toolbar holds the two export doors: each belongs
+        // to the whole database rather than to whichever screen is up, and
+        // the shell is where a macOS window puts such a command. Each button
+        // and its menu/chord route run the same function (one flow, two
+        // doors), so the tooltip is the command's own words, not a new
+        // sentence.
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -112,6 +113,15 @@ public struct TomRootView: View {
                 }
                 .help(TomCommand.exportBackup.tooltip)
                 .accessibilityIdentifier(TomIdentifiers.export)
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    Self.runExportMeetingsXlsx(model: model)
+                } label: {
+                    Label("Export 1:1s", systemImage: "tablecells")
+                }
+                .help(TomCommand.exportMeetings.tooltip)
+                .accessibilityIdentifier(TomIdentifiers.exportMeetings)
             }
         }
         // Reported sentences float over whichever screen is showing — the
@@ -180,6 +190,44 @@ public struct TomRootView: View {
         }
         do {
             try json.write(to: url, atomically: true, encoding: .utf8)
+            model.publish("Exported to \(url.path)")
+        } catch {
+            model.publishProblem("\(error)")
+        }
+    }
+
+    /// The Excel export flow, the mirror of `runExportBackup` for the
+    /// workbook door: called from both doors (the toolbar button here and the
+    /// floor claim behind the menu and ⌘⇧E in the app entry point). Three
+    /// differences from the backup's flow, the rest the same sentences and
+    /// the same panel rules — the call hands back the file's *bytes* (the
+    /// core built the workbook; the timezone is the machine's own, because
+    /// the core stores UTC and has no local zone of its own), the panel
+    /// proposes the workbook's stamped name, and the write is a `Data`
+    /// write. No 1:1s saved: the core's refusal is a published problem, and
+    /// the panel never opens.
+    public static func runExportMeetingsXlsx(model: AppModel) {
+        let data: Data
+        do {
+            data = try model.service.exportMeetingsXlsx(timezone: TimeZone.current.identifier)
+        } catch {
+            model.publishProblem("\(error)")
+            return
+        }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = meetingsExportSuggestedName()
+        #if DEBUG
+        // The save panel's twin of the backup panel's seam above: a launched
+        // test aims the panel at its own scratch directory, and a release
+        // build has no seam to honour.
+        panel.directoryURL = TestHooks.panelDirectory.map { URL(fileURLWithPath: $0) }
+        #endif
+        guard panel.runModal() == .OK, let url = panel.url else {
+            model.publish("Export cancelled")
+            return
+        }
+        do {
+            try data.write(to: url, options: .atomic)
             model.publish("Exported to \(url.path)")
         } catch {
             model.publishProblem("\(error)")

@@ -109,6 +109,7 @@ struct TomApp: App {
                 _ = model.router.claim([
                     .addPerson: { model.presentPersonForm() },
                     .exportBackup: { TomRootView.runExportBackup(model: model) },
+                    .exportMeetings: { TomRootView.runExportMeetingsXlsx(model: model) },
                     .restoreBackup: { TomRootView.runRestoreBackup(model: model) },
                     .undoRestore: { TomRootView.runUndoRestore(model: model) },
                     .search: {
@@ -243,8 +244,8 @@ struct TomApp: App {
 /// a changed label or chord is a changed menu with nothing to keep in step.
 ///
 /// The groups keep the separators as laid out: File makes a record, then
-/// the two halves of the backup pair, then their undo; View says where you
-/// are looking, then how it got there. Undo is the only item the app knows
+/// the two export doors, then the backup pair and their undo; View says
+/// where you are looking, then how it got there. Undo is the only item the app knows
 /// it cannot honour without trying — greyed exactly while an undo copy
 /// exists beside the database (see `CommandRouter.setAvailable` for why
 /// everything else explains itself when reached instead of guessing grey).
@@ -256,6 +257,7 @@ private struct TomCommands: Commands {
             commandButton(.addPerson)
             Divider()
             commandButton(.exportBackup)
+            commandButton(.exportMeetings)
             commandButton(.restoreBackup)
             Divider()
             commandButton(.undoRestore)
