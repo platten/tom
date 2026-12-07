@@ -9,6 +9,7 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
+use base64::Engine;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde_json::{Value, json};
 
@@ -1112,4 +1113,58 @@ fn fixtures_pin_the_wire_shapes() {
         "sync_outcome",
         &json!({"ok": SyncOutcome { feed_id: 4, report: ImportReport { inserted: 1, updated: 0 } }}),
     );
+}
+
+// ---------------------------------------------------------------------------
+// The Excel export: one base64 string crosses the wire — no golden fixture,
+// because the workbook's bytes are opaque to both sides until one is opened.
+// ---------------------------------------------------------------------------
+
+fn exported_meetings_service() -> Service {
+    let service = Service::open_in_memory().unwrap();
+    ok(&service, json!({"method": "create_person", "params": {"draft": ada_draft()}}));
+    ok(
+        &service,
+        json!({
+            "method": "create_meeting",
+            "params": {
+                "draft": {
+                    "person_id": 1,
+                    "occurred_at": "2026-11-10T10:30:00Z",
+                    "summary": "Sync",
+                },
+            },
+        }),
+    );
+    service
+}
+
+#[test]
+fn export_meetings_xlsx_returns_base64_workbook_bytes() {
+    let service = exported_meetings_service();
+    let payload = ok(
+        &service,
+        json!({"method": "export_meetings_xlsx", "params": {"timezone": "UTC"}}),
+    );
+    let b64 = payload.as_str().expect("the payload is the base64 string");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .expect("the payload is valid base64");
+    assert_eq!(&bytes[..2], b"PK", "the workbook is a zip");
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_an_unknown_timezone() {
+    let service = Service::open_in_memory().unwrap();
+    let message = err(
+        &service,
+        json!({"method": "export_meetings_xlsx", "params": {"timezone": "Not/AZone"}}),
+    );
+    assert!(message.starts_with("Unknown timezone:"), "got {message:?}");
+}
+
+#[test]
+fn export_meetings_xlsx_requires_its_timezone_param() {
+    let service = Service::open_in_memory().unwrap();
+    err(&service, json!({"method": "export_meetings_xlsx", "params": {}}));
 }
