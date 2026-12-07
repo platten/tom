@@ -29,6 +29,17 @@ pub enum TomError {
     #[error("serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
 
+    /// Writing the Excel export: the workbook writer refused. The sentence is
+    /// for the user — the writer's own error is technical, and the export is
+    /// the only workbook writer here, so one sentence covers it.
+    #[error("The Excel workbook could not be written")]
+    Xlsx(#[from] rust_xlsxwriter::XlsxError),
+
+    /// The Excel export's refusals: nothing to export, an unknown timezone.
+    /// The sentence is for the user — the app shows it verbatim.
+    #[error("{0}")]
+    Export(String),
+
     /// A file the app owns — the automatic pre-restore snapshot, so far. Its
     /// message names what the app was trying to do, because a bare OS string
     /// ("Permission denied (os error 13)") tells the user nothing about which

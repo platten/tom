@@ -12,6 +12,10 @@ pub mod occurrences;
 /// calls below, so that "validated before anything is written" cannot be bypassed
 /// by a caller that forgot to check first.
 mod restore;
+/// The Excel export of the saved 1:1s: one sheet per person, one row per
+/// 1:1. Built in the core because the platform's UI layer has no xlsx
+/// writer; the bytes cross the bridge base64-encoded.
+mod xlsx;
 
 pub use ics::parse_ics;
 pub use restore::{BACKUP_VERSION, RestorePreview};
@@ -26,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
+use chrono_tz::Tz;
 use rusqlite::Connection;
 
 use serde::{Deserialize, Serialize};
@@ -673,6 +678,27 @@ impl Service {
             "calendar_events": event_rows,
         });
         Ok(serde_json::to_string_pretty(&doc)?)
+    }
+
+    /// The saved 1:1s as an Excel workbook: one sheet per person who has at
+    /// least one meeting (alphabetical by the sanitized sheet name, archived
+    /// included — the backup's "everything saved" rule), one row per 1:1,
+    /// oldest first, in the local zone `timezone` names. The zone is the
+    /// caller's, sent as an IANA identifier: the core stores UTC and has no
+    /// local zone of its own, so "the user's time" cannot be known here. The
+    /// bytes cross the bridge base64-encoded; the refusals are one-sentence
+    /// user text — no meetings at all, or a zone the core does not know.
+    pub fn export_meetings_xlsx(&self, timezone: &str) -> Result<Vec<u8>> {
+        let tz: Tz = timezone
+            .parse()
+            .map_err(|_| TomError::Export(format!("Unknown timezone: {timezone}")))?;
+        let conn = self.conn();
+        let people_rows = people::list(&conn, true)?;
+        let meeting_rows = meetings::list_all(&conn)?;
+        if meeting_rows.is_empty() {
+            return Err(TomError::Export("No 1:1s to export yet".into()));
+        }
+        xlsx::build_workbook(&people_rows, &meeting_rows, &tz)
     }
 
     /// What a JSON backup would write, without writing a byte: row counts per
