@@ -543,6 +543,14 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
+    /// The edit-item sheet's note save: the field is free form, so a blank is
+    /// legal — the core stores it as "no note" — and the save, like its
+    /// siblings, says nothing on its own.
+    public func setItemComment(id: Int64, comment: String) throws {
+        _ = try service.setItemComment(id: id, comment: comment)
+        dataRevision += 1
+    }
+
     /// The form parse both meeting saves share, in the long-standing order
     /// — summary before duration, the order the refusals appeared. A refusal
     /// publishes its one sentence and answers nil, because the caller must

@@ -195,6 +195,8 @@ public struct ActionItem: Codable, Equatable, Sendable {
     public var sourceMeetingId: Int64?
     public var text: String
     public var status: ItemStatus
+    /// The item's one free-form note; nil is "no note".
+    public var comment: String?
     public var carriedFromId: Int64?
     public var carryCount: Int64
     public var pinned: Bool

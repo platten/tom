@@ -178,6 +178,9 @@ pub struct ActionItem {
     pub source_meeting_id: Option<i64>,
     pub text: String,
     pub status: ItemStatus,
+    /// The item's one free-form note; `None` is "no note" (a cleared field
+    /// is written back as `NULL`, so "cleared" and "never had one" match).
+    pub comment: Option<String>,
     pub carried_from_id: Option<i64>,
     pub carry_count: i64,
     pub pinned: bool,

@@ -21,9 +21,11 @@ internal enum TomIdentifiers {
     // `due`/`people` name the detail headings.
     static let due = "due"
     static let people = "people"
+    static let items = "items"
     static let sectionDue = "section-due"
+    static let sectionItems = "section-items"
     static let sectionPeople = "section-people"
-    // New — the Calendar plan's rail row, second on the rail after Due.
+    // New — the Calendar plan's rail row, after Due and Items.
     static let sectionCalendar = "section-calendar"
 
     // The Settings window's two sidebar rows. The feeds screen lives in the
@@ -56,6 +58,7 @@ internal enum TomIdentifiers {
     static let confirmDelete = "confirm-delete"
     static let delete = "delete"
     static let itemEdit = "item-edit"
+    static let itemEditNote = "item-edit-note"
     static let itemEditSave = "item-edit-save"
     static let meetingNotes = "notes"
     static let pickDate = "pick-date"

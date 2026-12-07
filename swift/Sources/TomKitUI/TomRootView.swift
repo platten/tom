@@ -39,6 +39,8 @@ public struct TomRootView: View {
                 Section {
                     row(.due, title: "Due", icon: "list.bullet.clipboard",
                         identifier: TomIdentifiers.sectionDue)
+                    row(.items, title: "Items", icon: "checklist",
+                        identifier: TomIdentifiers.sectionItems)
                     row(.calendar, title: "Calendar", icon: "calendar",
                         identifier: TomIdentifiers.sectionCalendar)
                     row(.people, title: "People", icon: "person.2",
@@ -52,6 +54,7 @@ public struct TomRootView: View {
         } detail: {
             switch model.selection {
             case nil, .due: DueView(model: model)
+            case .items: ItemsView(model: model)
             case .people: PeopleView(model: model)
             case .calendar: CalendarView(model: model)
             case .search: SearchView(model: model)

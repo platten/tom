@@ -34,7 +34,7 @@ hand-written JSON-over-C `ffi/` surface.
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
   launched behavior). `Navigation.swift` holds `TomSection` — the
-  destinations: Due, Calendar, People (the sidebar's rows) and the
+  destinations: Due, Items, Calendar, People (the sidebar's rows) and the
   search results (no row; the toolbar's search field selects them) — and
   `SettingsTab`, the Settings window's two tabs: General and Feeds.
 - `app/macos/` — the Xcode project. `Runner/TomApp.swift` is the whole shell:
@@ -80,7 +80,20 @@ each prefilled from what the detail line shows), because `update_person`
 overwrites both columns. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
 
-The Calendar screen (`TomKitUI/CalendarView.swift`) is the rail's second destination, after Due:
+The Items screen (`TomKitUI/ItemsView.swift`) is the rail's row between Due
+and Calendar: every open action item from every person, in the core's own
+priority order (pinned first, then carry count, then oldest — `list_open_items`
+reads exactly that, so the screen owns no ordering of its own), each row
+named after its person (archived people included, since an archived person
+can still hold open items) and carrying the person card's own four buttons —
+complete and carry over are the two resolutions, pin and edit-text ride
+along rather than grow a second vocabulary. An item also carries one
+free-form note (the `comment` column, blank-allowed: a cleared field stores
+back to "no note"), shown as the row's third line and written through the
+edit-item sheet's second field; the note rides the item's wire shape and the
+JSON backup with it.
+
+The Calendar screen (`TomKitUI/CalendarView.swift`) is the rail's third destination, after Due and Items:
 the month as a Sunday-first grid of whole week-cells drawn by `MonthGrid`
 (`TomKit/MonthGrid.swift`, pure and unit-tested — leap years are Foundation's
 job, asked the right question rather than hand-computed), rows padding to a

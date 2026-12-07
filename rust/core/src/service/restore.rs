@@ -117,6 +117,9 @@ struct ItemRow {
     source_meeting_id: Option<i64>,
     text: String,
     status: String,
+    // `Option` without `#[serde(default)]` still reads missing as `None`,
+    // which is what lets a pre-note backup (no `comment` key at all) restore.
+    comment: Option<String>,
     carried_from_id: Option<i64>,
     carry_count: i64,
     pinned: bool,
@@ -272,6 +275,7 @@ impl ItemRow {
             source_meeting_id: self.source_meeting_id,
             text: self.text,
             status: ItemStatus::from_str(&self.status)?,
+            comment: self.comment,
             carried_from_id: self.carried_from_id,
             carry_count: self.carry_count,
             pinned: self.pinned,
@@ -566,6 +570,9 @@ mod tests {
         // Carrying leaves a `carried` original plus an open clone linking back to
         // it: a self-reference inside one table, which a restore has to survive.
         svc.carry_item(id_of("document it")).unwrap();
+        // The note rides the item too: the byte-faithful round trip carries it
+        // through the export and back without a test of its own.
+        svc.set_item_comment(id_of("document it"), "wait on the docs team").unwrap();
         assert_eq!(meeting.id, 1);
 
         let ics = [

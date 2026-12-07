@@ -89,6 +89,7 @@ final class BridgeAndServiceTests: XCTestCase {
         let item = try service.createItem(personId: 1, sourceMeetingId: nil, text: "Ship the ABI")
         XCTAssertEqual(item.status, .open)
         XCTAssertNil(item.doneAt)
+        XCTAssertNil(item.comment)
 
         let done = try service.completeItem(id: item.id)
         XCTAssertEqual(done.status, .done)
@@ -122,6 +123,12 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertTrue(pinned.pinned)
         let edited = try service.editItemText(id: clone.id, text: "Ship the C ABI")
         XCTAssertEqual(edited.text, "Ship the C ABI")
+
+        // The note round-trips trimmed, and a blank clears it back to none.
+        let noted = try service.setItemComment(id: clone.id, comment: "  hold for review  ")
+        XCTAssertEqual(noted.comment, "hold for review")
+        let cleared = try service.setItemComment(id: clone.id, comment: "   ")
+        XCTAssertNil(cleared.comment)
     }
 
     func testSearchSnippetsAndBlanks() throws {

@@ -5,11 +5,12 @@ import XCTest
 // deep-linking into destinations). Row and heading identifiers are literals
 // written at each call site — the `TomAppSession` discipline; the product's
 // `TomIdentifiers` holds the same strings, and a rename the tests can't see
-// is exactly what this file is for. The Calendar plan (Task 6) added the
-// fourth row; a later decision (2026-11-17) moved Calendar to stand second,
-// right after Due — the row order is pinned below as well as listed. The
-// feeds screen left the rail for the Settings window's Feeds tab, so the
-// rail is three rows now — the order witness below pins that too.
+// is exactly what this file is for. The Calendar plan (Task 6) added a row;
+// a later decision (2026-11-17) moved Calendar to stand right after Due; the
+// Items plan (2026-12-07) added the open-items queue between Due and
+// Calendar — the row order is pinned below as well as listed. The feeds
+// screen left the rail for the Settings window's Feeds tab, so the rail is
+// four rows now — the order witness below pins that too.
 //
 // What fires a control here, after Task 4's spike and Task 8's attribute
 // dump: menu-bar leaf clicks and text typed at the focused field arrive every
@@ -44,26 +45,27 @@ final class ShellTests: XCTestCase {
         defer { app.terminate() }
 
         // The queue is what the shell shows at its first beat — the old app's home
-        // screen was the queue — and the sidebar carries three rows, each
+        // screen was the queue — and the sidebar carries four rows, each
         // titled and identified; search is the toolbar's field, not a row,
         // and the feeds screen lives in the Settings window's Feeds tab,
         // not on the rail.
         try TomAppSession.wait(app, identifier: "due")
         for (row, title) in [
-            ("section-due", "Due"), ("section-calendar", "Calendar"),
-            ("section-people", "People"),
+            ("section-due", "Due"), ("section-items", "Items"),
+            ("section-calendar", "Calendar"), ("section-people", "People"),
         ] {
             let element = TomAppSession.element(app, identifier: row)
             XCTAssertTrue(element.waitForExistence(timeout: 10), "no sidebar row \"\(row)\"")
             XCTAssertEqual(element.value as? String, title, "sidebar row \"\(row)\" must read \"\(title)\"")
         }
         // The order the rows paint in is part of the shell's promise — the
-        // month sits second, right after the queue — and this is the only
-        // witness that can see it: nothing else in the suite reads a row's
-        // position. Frames are trustworthy here (the calendar cell test
-        // already trusts containment); comparing each pair's vertical centre
-        // reads top-to-bottom order without caring where the gaps fall.
-        let topToBottom = ["section-due", "section-calendar", "section-people"]
+        // open items sit second, right after the queue, the month third —
+        // and this is the only witness that can see it: nothing else in the
+        // suite reads a row's position. Frames are trustworthy here (the
+        // calendar cell test already trusts containment); comparing each
+        // pair's vertical centre reads top-to-bottom order without caring
+        // where the gaps fall.
+        let topToBottom = ["section-due", "section-items", "section-calendar", "section-people"]
             .map { TomAppSession.element(app, identifier: $0) }
         for (earlier, later) in zip(topToBottom, topToBottom.dropFirst()) {
             XCTAssertLessThan(

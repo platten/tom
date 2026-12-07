@@ -598,7 +598,7 @@ public struct PersonDetailView: View {
 
     private func editItem(_ id: Int64) {
         guard let item = openItems.first(where: { $0.id == id }) else { return }
-        itemEditTarget = ItemEditTarget(id: id, initialText: item.text)
+        itemEditTarget = ItemEditTarget(id: id, initialText: item.text, initialComment: item.comment ?? "")
     }
 
     private func openMeeting(_ id: Int64) {

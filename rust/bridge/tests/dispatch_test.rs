@@ -1040,6 +1040,7 @@ fn fixtures_pin_the_wire_shapes() {
         source_meeting_id: Some(4),
         text: "Write dispatch tests".into(),
         status: ItemStatus::Done,
+        comment: Some("Tests first, docs after".into()),
         carried_from_id: None,
         carry_count: 0,
         pinned: true,

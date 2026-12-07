@@ -222,6 +222,11 @@ public final class TomService: @unchecked Sendable {
         try call("edit_item_text", params(("id", id), ("text", text)))
     }
 
+    @discardableResult
+    public func setItemComment(id: Int64, comment: String) throws -> ActionItem {
+        try call("set_item_comment", params(("id", id), ("comment", comment)))
+    }
+
     // MARK: - Calendar feeds
 
     /// Imports ICS text into a feed (creating the feed if its source is new).

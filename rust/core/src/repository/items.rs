@@ -7,8 +7,8 @@ use crate::domain::{ActionItem, ItemStatus, fmt_dt, parse_dt};
 use crate::error::{Result, TomError};
 use crate::repository::{people, required_text};
 
-pub(crate) const COLS: &str = "id, person_id, source_meeting_id, text, status, carried_from_id, carry_count, \
-                    pinned, done_at, created_at, updated_at";
+pub(crate) const COLS: &str = "id, person_id, source_meeting_id, text, status, comment, \
+                    carried_from_id, carry_count, pinned, done_at, created_at, updated_at";
 
 /// One row of `COLS` read into an `ActionItem`, by column name — shared with
 /// `search.rs`'s joined query, since qualified selects report bare column
@@ -21,6 +21,7 @@ pub(crate) fn row_to_item(r: &rusqlite::Row) -> Result<ActionItem> {
         source_meeting_id: r.get("source_meeting_id")?,
         text: r.get("text")?,
         status: ItemStatus::from_str(&r.get::<_, String>("status")?)?,
+        comment: r.get("comment")?,
         carried_from_id: r.get("carried_from_id")?,
         carry_count: r.get("carry_count")?,
         pinned: r.get("pinned")?,
@@ -63,15 +64,16 @@ pub fn create(
 /// See `people::restore`.
 pub fn restore(conn: &Connection, item: &ActionItem) -> Result<()> {
     conn.execute(
-        "INSERT INTO action_items (id, person_id, source_meeting_id, text, status, carried_from_id,
-                                   carry_count, pinned, done_at, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO action_items (id, person_id, source_meeting_id, text, status, comment,
+                                    carried_from_id, carry_count, pinned, done_at, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             item.id,
             item.person_id,
             item.source_meeting_id,
             item.text,
             item.status.as_str(),
+            item.comment,
             item.carried_from_id,
             item.carry_count,
             i64::from(item.pinned),
@@ -187,6 +189,21 @@ pub fn carry(conn: &Connection, id: i64) -> Result<ActionItem> {
     )?;
     tx.commit()?;
     get(conn, new_id)
+}
+
+/// Sets the item's free-form note; a blank after trim stores `NULL`, which
+/// is what makes "cleared" and "never had one" the same readable state.
+pub fn set_comment(conn: &Connection, id: i64, comment: &str) -> Result<ActionItem> {
+    let comment = comment.trim();
+    let comment: Option<String> = (!comment.is_empty()).then(|| comment.to_string());
+    let n = conn.execute(
+        "UPDATE action_items SET comment = ?1, updated_at = ?2 WHERE id = ?3",
+        params![comment, fmt_dt(Utc::now()), id],
+    )?;
+    if n == 0 {
+        return Err(TomError::NotFound { entity: "action item", id });
+    }
+    get(conn, id)
 }
 
 pub fn set_pinned(conn: &Connection, id: i64, pinned: bool) -> Result<ActionItem> {

@@ -141,6 +141,10 @@ pub enum Request {
         id: i64,
         text: String,
     },
+    SetItemComment {
+        id: i64,
+        comment: String,
+    },
 
     // Calendar ----------------------------------------------------------------
     SyncFeed {
@@ -354,6 +358,7 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         CarryItem { id } => wire(service.carry_item(id)?),
         SetItemPinned { id, pinned } => wire(service.set_item_pinned(id, pinned)?),
         EditItemText { id, text } => wire(service.edit_item_text(id, &text)?),
+        SetItemComment { id, comment } => wire(service.set_item_comment(id, &comment)?),
 
         SyncFeed {
             label,

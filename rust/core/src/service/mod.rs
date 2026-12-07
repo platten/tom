@@ -197,6 +197,10 @@ impl Service {
         items::edit_text(&self.conn(), id, text)
     }
 
+    pub fn set_item_comment(&self, id: i64, comment: &str) -> Result<ActionItem> {
+        items::set_comment(&self.conn(), id, comment)
+    }
+
     // Calendar ----------------------------------------------------------------
 
     /// Parse `ics_text` and upsert it under the feed identified by
@@ -606,6 +610,7 @@ impl Service {
                     "source_meeting_id": i.source_meeting_id,
                     "text": i.text,
                     "status": i.status.as_str(),
+                    "comment": i.comment,
                     "carried_from_id": i.carried_from_id,
                     "carry_count": i.carry_count,
                     "pinned": i.pinned,
@@ -1837,6 +1842,30 @@ mod tests {
         assert!(matches!(
             svc.complete_item(b.id).and_then(|_| svc.complete_item(b.id)),
             Err(crate::TomError::Validation(_))
+        ));
+    }
+
+    #[test]
+    fn item_comment_round_trips_and_blank_clears() {
+        let svc = Service::open_in_memory().unwrap();
+        let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
+        let i = svc.create_item(p.id, None, "ask for the keys").unwrap();
+
+        // No note until one is set.
+        assert_eq!(svc.get_item(i.id).unwrap().comment, None);
+
+        // Setting one stores it, trimmed.
+        let noted = svc.set_item_comment(i.id, "  waiting on the vault  ").unwrap();
+        assert_eq!(noted.comment.as_deref(), Some("waiting on the vault"));
+
+        // A blank after trim clears it back to the "no note" state.
+        let cleared = svc.set_item_comment(i.id, "   ").unwrap();
+        assert_eq!(cleared.comment, None);
+
+        // A missing item is not found, not a silent no-op.
+        assert!(matches!(
+            svc.set_item_comment(404, "x"),
+            Err(crate::TomError::NotFound { .. })
         ));
     }
 
