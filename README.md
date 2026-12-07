@@ -518,7 +518,15 @@ The XCUITest flow suite is deliberately *not* in `dev.sh`: it launches the
 built app for roughly thirty-five minutes, needs the screen unlocked
 (`ioreg -l -w0 | grep -o 'CGSSessionScreenIsLocked"=[A-Za-z]*'` must answer
 nothing), and must never overlap another xcodebuild/swift run (shared
-DerivedData, single-instance app):
+DerivedData, single-instance app). It also wants no stray TOM instance left
+alive from manual work: the suite's harness arbitrates the frontmost app by
+bundle id, and a leftover debug launch shares `com.platen.tom`, so while the
+stray is frontmost the menu-leaf clicks the focus walk and activation ride
+on reach its menus instead of the launched test's app. One 2026-12-07 run
+witnessed exactly that: a leftover instance from a manual launch made one
+delete-confirm beat land in the wrong process and failed a flow test that a
+clean re-run of the single test then passed. Kill any TOM instance
+(`pkill -f 'TOM.app/Contents/MacOS/TOM'`) before the run:
 
 ```sh
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
