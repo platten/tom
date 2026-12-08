@@ -16,10 +16,12 @@ struct RecordTarget: Identifiable {
 /// editor's same `DatePicker` in place of the pick-date/pick-time pair
 /// (Ruling C's reasoning about pickers applies unchanged — no test
 /// moves the date), and the same field labels verbatim: Summary,
-/// Duration (minutes), Channel (optional) with its hint, the Markdown notes
-/// under "What did you talk about?" (twenty-two lines with no ceiling — so
-/// `22...`, where the editor keeps its own `4...10` because it has always
-/// had a ten-line ceiling), then the *new* section: "Action items" rows with
+/// Duration (minutes), Channel (optional) with its hint, then the four
+/// note fields — **Roses (wins, things going well)**, **Thorns
+/// (challenges, frustrations, blockers)**, **Help Needed (support
+/// requested)**, **Other Notes** — each twenty-two lines with no ceiling
+/// (so `22...`, where the editor keeps its own `4...10` because it has
+/// always had a ten-line ceiling), then the *new* section: "Action items" rows with
 /// the "Who does what by when?" prompt, a minus.circle remove button per row
 /// (a tooltip alone used to stand for it — the New id `remove-item-i`
 /// stands in), and "Add another item" growing rows. Opening has always
@@ -50,12 +52,18 @@ struct RecordView: View {
     @State private var summary = ""
     @State private var durationText = ""
     @State private var channel = ""
+    @State private var roses = ""
+    @State private var thorns = ""
+    @State private var helpNeeded = ""
     @State private var notes = ""
     /// A single blank row to start, awaiting its words.
     @State private var itemTexts: [String] = [""]
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
+    @State private var rosesSelection: TextSelection?
+    @State private var thornsSelection: TextSelection?
+    @State private var helpNeededSelection: TextSelection?
     @State private var notesSelection: TextSelection?
     @FocusState private var focused: Stop?
     #if DEBUG
@@ -76,10 +84,10 @@ struct RecordView: View {
     #endif
 
     /// The walk's stops in body order: the date, the three prose fields, the
-    /// notes, then each item row (field, minus), the add button, and the
-    /// bottom row's Cancel and Save.
+    /// four note fields, then each item row (field, minus), the add button,
+    /// and the bottom row's Cancel and Save.
     private enum Stop: Hashable {
-        case date, summary, duration, channel, notes
+        case date, summary, duration, channel, roses, thorns, help, notes
         case item(Int), remove(Int), addItem, cancel, save
     }
 
@@ -113,15 +121,33 @@ struct RecordView: View {
                 .focused($focused, equals: .channel)
                 .onSubmit { save() }
             }
-            Section("What did you talk about?") {
-                TextField(
-                    "Markdown notes", text: $notes, selection: $notesSelection,
-                    prompt: Text("Markdown notes"), axis: .vertical
-                )
-                .labelsHidden()
-                .lineLimit(22...)
-                .accessibilityIdentifier(TomIdentifiers.meetingNotes)
-                .focused($focused, equals: .notes)
+            Section("Roses (wins, things going well)") {
+                TextField("Roses", text: $roses, selection: $rosesSelection, axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(22...)
+                    .accessibilityIdentifier(TomIdentifiers.meetingRoses)
+                    .focused($focused, equals: .roses)
+            }
+            Section("Thorns (challenges, frustrations, blockers)") {
+                TextField("Thorns", text: $thorns, selection: $thornsSelection, axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(22...)
+                    .accessibilityIdentifier(TomIdentifiers.meetingThorns)
+                    .focused($focused, equals: .thorns)
+            }
+            Section("Help Needed (support requested)") {
+                TextField("Help Needed", text: $helpNeeded, selection: $helpNeededSelection, axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(22...)
+                    .accessibilityIdentifier(TomIdentifiers.meetingHelpNeeded)
+                    .focused($focused, equals: .help)
+            }
+            Section("Other Notes") {
+                TextField("Other Notes", text: $notes, selection: $notesSelection, axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(22...)
+                    .accessibilityIdentifier(TomIdentifiers.meetingNotes)
+                    .focused($focused, equals: .notes)
             }
             Section("Action items") {
                 ForEach(itemTexts.indices, id: \.self) { index in
@@ -219,7 +245,7 @@ struct RecordView: View {
     /// be a lie the day Enter grows a row. The date always leads, so this
     /// list is never empty.
     private var walkStops: [Stop] {
-        var stops: [Stop] = [.date, .summary, .duration, .channel, .notes]
+        var stops: [Stop] = [.date, .summary, .duration, .channel, .roses, .thorns, .help, .notes]
         for index in itemTexts.indices {
             stops.append(.item(index))
             stops.append(.remove(index))
@@ -236,6 +262,9 @@ struct RecordView: View {
         case .summary: TomIdentifiers.summary
         case .duration: TomIdentifiers.duration
         case .channel: TomIdentifiers.channel
+        case .roses: TomIdentifiers.meetingRoses
+        case .thorns: TomIdentifiers.meetingThorns
+        case .help: TomIdentifiers.meetingHelpNeeded
         case .notes: TomIdentifiers.meetingNotes
         case .item(let i): TomIdentifiers.item(index: i)
         case .remove(let i): TomIdentifiers.removeItem(index: i)
@@ -253,6 +282,9 @@ struct RecordView: View {
         case .summary: focused = .summary
         case .duration: focused = .duration
         case .channel: focused = .channel
+        case .roses: focused = .roses
+        case .thorns: focused = .thorns
+        case .help: focused = .help
         case .notes: focused = .notes
         case .item(let i): focused = .item(i)
         case .remove(let i): remove(i)
@@ -287,7 +319,12 @@ struct RecordView: View {
                 summary: summary,
                 durationText: durationText,
                 channel: channel,
-                notes: MeetingNotes(otherNotes: notes),
+                notes: MeetingNotes(
+                    roses: roses,
+                    thorns: thorns,
+                    helpNeeded: helpNeeded,
+                    otherNotes: notes
+                ),
                 occurredAt: when,
                 itemTexts: itemTexts
             ) {

@@ -4,7 +4,8 @@ import TomKit
 /// The person detail: the window toolbar's three actions (record, edit,
 /// archive), the archived card with its Restore, the info card (cadence line, email, next booking,
 /// notes), then three sections — open items with their four buttons each,
-/// recent meetings whose rows open the editor, and the done list's last
+/// recent meetings whose rows open the viewer (the pencil opens the editor),
+/// and the done list's last
 /// twenty with a reopen each. Every sentence is verbatim tested prose,
 /// including the emoji and the × in `carried ×n`.
 ///
@@ -43,6 +44,10 @@ public struct PersonDetailView: View {
     @State private var archiveTarget: ArchiveTarget?
     @State private var itemEditTarget: ItemEditTarget?
     @State private var meetingEditTarget: MeetingEditTarget?
+    @State private var meetingViewTarget: MeetingEditTarget?
+    /// The editor the viewer's Edit door asked for, held until the viewer is
+    /// gone — the handoff is dismiss-then-present, never present-over.
+    @State private var pendingMeetingEdit: MeetingEditTarget?
     @State private var recordTarget: RecordTarget?
     @FocusState private var focused: FocusStop?
     #if DEBUG
@@ -119,7 +124,8 @@ public struct PersonDetailView: View {
         // which the shell hosts above this view rather than here.
         .overlay(alignment: .topLeading) {
             if person != nil && archiveTarget == nil && itemEditTarget == nil
-                && meetingEditTarget == nil && recordTarget == nil
+                && meetingEditTarget == nil && meetingViewTarget == nil
+                && recordTarget == nil
                 && !model.personFormPresented, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
@@ -168,6 +174,13 @@ public struct PersonDetailView: View {
         }
         .sheet(item: $meetingEditTarget) { target in
             MeetingEditView(target: target, model: model)
+        }
+        .sheet(item: $meetingViewTarget, onDismiss: { presentPendingMeetingEdit() }) { target in
+            MeetingView(target: target, model: model) {
+                // Edit from the viewer: one sheet at a time — the viewer is
+                // remembered here, and presented only once it is gone.
+                pendingMeetingEdit = target
+            }
         }
         .sheet(item: $recordTarget) { target in
             RecordView(target: target, model: model)
@@ -441,7 +454,9 @@ public struct PersonDetailView: View {
 
     /// One meeting: summary, the subtitle line (`ymdHm · 30 min · meet`), a
     /// trailing pencil to say *editable* — and the whole row opens the
-    /// editor. The EditFlow run settled the shape:
+    /// **viewer**, where a past 1:1 is read; the pencil and the context
+    /// menu's "Edit meeting" keep opening the **editor** directly. The
+    /// EditFlow run settled the row's shape:
     /// wrapping the row in a `Button` merged its two `Text`s into the button
     /// leaf, so the row's words stopped surfacing on the `value` channel at
     /// all (a witnessed RED: ` · 30 min · meet` and `Sync #2` unseen while
@@ -459,7 +474,7 @@ public struct PersonDetailView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(meeting.summary)
                         .fontWeight(.medium)
-                    Text(meetingSubtitle(meeting))
+                    Text(meetingSubtitleLine(meeting))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -477,7 +492,7 @@ public struct PersonDetailView: View {
                 openMeeting(meeting.id)
             }
             Button {
-                openMeeting(meeting.id)
+                editMeeting(meeting.id)
             } label: {
                 Image(systemName: "square.and.pencil")
                     .foregroundStyle(.secondary)
@@ -487,19 +502,8 @@ public struct PersonDetailView: View {
         }
         .padding(.vertical, 4)
         .contextMenu {
-            Button("Edit meeting") { openMeeting(meeting.id) }
+            Button("Edit meeting") { editMeeting(meeting.id) }
         }
-    }
-
-    private func meetingSubtitle(_ meeting: Meeting) -> String {
-        var line = ymdHm(meeting.occurredAt)
-        if let duration = meeting.durationMin {
-            line += " · \(duration) min"
-        }
-        if let channel = meeting.channel {
-            line += " · \(channel)"
-        }
-        return line
     }
 
     /// One done item: the strikethrough title, its `done` stamp
@@ -604,11 +608,27 @@ public struct PersonDetailView: View {
         itemEditTarget = ItemEditTarget(id: id, initialText: item.text, initialComment: item.comment ?? "")
     }
 
+    /// The row's body — tap, Return, the walk's focus stop — opens the
+    /// viewer, where a past 1:1 is read; the pencil and the context menu's
+    /// "Edit meeting" call `editMeeting` and keep opening the editor
+    /// directly. The meeting exists (the row guards it) and the person is on
+    /// hand — the sheets themselves re-read the meeting on appear.
     private func openMeeting(_ id: Int64) {
-        // The row exists (the meeting has always been guarded too) and the
-        // person is on hand — the editor itself re-reads the meeting on appear.
+        guard meetings.contains(where: { $0.id == id }), let person else { return }
+        meetingViewTarget = MeetingEditTarget(id: id, personName: person.name)
+    }
+
+    private func editMeeting(_ id: Int64) {
         guard meetings.contains(where: { $0.id == id }), let person else { return }
         meetingEditTarget = MeetingEditTarget(id: id, personName: person.name)
+    }
+
+    /// The viewer's Edit door, fired when the viewer is gone: present the
+    /// editor the viewer asked for, one sheet at a time.
+    private func presentPendingMeetingEdit() {
+        guard let pending = pendingMeetingEdit else { return }
+        pendingMeetingEdit = nil
+        meetingEditTarget = pending
     }
 
     private func reopen(_ id: Int64) {
@@ -633,4 +653,19 @@ public struct PersonDetailView: View {
             model.publish("\(error)")
         }
     }
+}
+
+/// The meeting row's subtitle line — `ymdHm · 30 min · channel`, each part
+/// only when the meeting carries it. At file scope so the meeting viewer's
+/// header renders the very same sentence rather than a copy that could
+/// drift from it.
+func meetingSubtitleLine(_ meeting: Meeting) -> String {
+    var line = ymdHm(meeting.occurredAt)
+    if let duration = meeting.durationMin {
+        line += " · \(duration) min"
+    }
+    if let channel = meeting.channel {
+        line += " · \(channel)"
+    }
+    return line
 }

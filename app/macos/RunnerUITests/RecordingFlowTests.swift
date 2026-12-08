@@ -1,8 +1,9 @@
 import XCTest
 
 // Port of the old recording-flow suite's beats — record a 1:1 from the
-// person detail, spawn two items through the form's own fields, complete one,
-// and watch the due queue answer the meeting. The old app built its fixture through
+// person detail, type all four note fields, spawn two items through the
+// form's own fields, complete one, and watch the due queue answer the
+// meeting. The old app built its fixture through
 // widget callbacks in setup; this port launches into the same state through
 // `TestSeed` (a weekly person anchored six days back with no meeting is
 // due by construction — one arrived slot, so a meeting recorded today
@@ -63,6 +64,22 @@ final class RecordingFlowTests: XCTestCase {
         )
         try TomAppSession.enter(app, "Sync", identifier: "summary")
 
+        // The four note fields, in body order: type into each — roses,
+        // thorns, help needed, then the long-standing notes field (its
+        // identifier is unchanged).
+        try TomAppSession.focus(app, identifier: "roses", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Shipped the release", identifier: "roses")
+        try TomAppSession.focus(app, identifier: "thorns", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Review queue grew", identifier: "thorns")
+        try TomAppSession.focus(app, identifier: "help-needed", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "A second reviewer", identifier: "help-needed")
+        try TomAppSession.focus(app, identifier: "notes", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Talked through Q4", identifier: "notes")
+
         // The item rows: type the first, press the add button to grow a
         // second, type it too — the blank starter row is filled, not skipped.
         try TomAppSession.focus(app, identifier: "item-0", maxHops: 24)
@@ -74,13 +91,10 @@ final class RecordingFlowTests: XCTestCase {
         try TomAppSession.activate(app)
         try TomAppSession.enter(app, "Book offsite", identifier: "item-1")
 
-        // Notes, then save — through the walk, because the notes field holds
-        // real focus and this OS will not route its Return to the default
-        // button. The save fires, and the rows underneath are already the
-        // meeting's spawn.
-        try TomAppSession.focus(app, identifier: "notes", maxHops: 24)
-        try TomAppSession.activate(app)
-        try TomAppSession.enter(app, "Talked through Q4", identifier: "notes")
+        // Save — through the walk, because the item field holds real focus
+        // and this OS will not route its Return to the default button. The
+        // save fires, and the rows underneath are already the meeting's
+        // spawn.
         try TomAppSession.focus(app, identifier: "save", maxHops: 24)
         try TomAppSession.activate(app)
         try TomAppSession.wait(app, identifier: "complete-item-1")

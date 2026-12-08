@@ -12,9 +12,12 @@ struct MeetingEditTarget: Identifiable {
 
 /// The meeting editor, a sheet over the detail (Ruling I): titled "1:1 with
 /// {name}", a delete in the title row asking through its own confirm, and
-/// the four fields labelled verbatim — Summary, Duration (minutes), Channel
-/// (optional) with its hint, and the Markdown notes under their "What did
-/// you talk about?" header. Date and time ride one `DatePicker`; no test
+/// the form fields labelled verbatim — Summary, Duration (minutes), Channel
+/// (optional) with its hint — then the four note fields under their verbatim
+/// titles (Roses, Thorns, Help Needed, Other Notes) with an Edit | Preview
+/// segmented control above them: Edit shows the four multi-line text
+/// fields, Preview renders them as markdown in place — the sheet's height
+/// stays put either way. Date and time ride one `DatePicker`; no test
 /// moves the date, and the pick-date/pick-time button pair it replaced had
 /// no drivable channel to aim at (Ruling C's reasoning about pickers
 /// applies).
@@ -50,10 +53,19 @@ struct MeetingEditView: View {
     @State private var summary = ""
     @State private var durationText = ""
     @State private var channel = ""
+    @State private var roses = ""
+    @State private var thorns = ""
+    @State private var helpNeeded = ""
     @State private var notes = ""
+    /// The notes area's Edit | Preview mode — sheet-local, and the Preview
+    /// replaces the fields *in place* so the sheet's height never jumps.
+    @State private var previewing = false
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
+    @State private var rosesSelection: TextSelection?
+    @State private var thornsSelection: TextSelection?
+    @State private var helpNeededSelection: TextSelection?
     @State private var notesSelection: TextSelection?
     @State private var confirmPresented = false
     @FocusState private var focused: Stop?
@@ -75,9 +87,12 @@ struct MeetingEditView: View {
     #endif
 
     /// The walk's stops in body order: toolbar delete first, then the date,
-    /// the four fields, then the bottom row's Cancel and Save.
+    /// the three prose fields, the notes area's Edit | Preview toggle, the
+    /// four note fields, then the bottom row's Cancel and Save.
     private enum Stop: Hashable {
-        case delete, date, summary, duration, channel, notes, cancel, save
+        case delete, date, summary, duration, channel
+        case previewToggle, roses, thorns, help, notes
+        case cancel, save
     }
 
     init(target: MeetingEditTarget, model: AppModel) {
@@ -110,15 +125,49 @@ struct MeetingEditView: View {
                 .focused($focused, equals: .channel)
                 .onSubmit { save() }
             }
-            Section("What did you talk about?") {
-                TextField(
-                    "Markdown notes", text: $notes, selection: $notesSelection,
-                    prompt: Text("Markdown notes"), axis: .vertical
-                )
+            Section {
+                Picker("Notes", selection: $previewing) {
+                    Text("Edit").tag(false)
+                    Text("Preview").tag(true)
+                }
+                .pickerStyle(.segmented)
                 .labelsHidden()
-                .lineLimit(4...10)
-                .accessibilityIdentifier(TomIdentifiers.meetingNotes)
-                .focused($focused, equals: .notes)
+                .focused($focused, equals: .previewToggle)
+            }
+            if previewing {
+                notesPreview
+            } else {
+                Section("Roses (wins, things going well)") {
+                    TextField("Roses", text: $roses, selection: $rosesSelection, axis: .vertical)
+                        .labelsHidden()
+                        .lineLimit(4...10)
+                        .accessibilityIdentifier(TomIdentifiers.meetingRoses)
+                        .focused($focused, equals: .roses)
+                }
+                Section("Thorns (challenges, frustrations, blockers)") {
+                    TextField("Thorns", text: $thorns, selection: $thornsSelection, axis: .vertical)
+                        .labelsHidden()
+                        .lineLimit(4...10)
+                        .accessibilityIdentifier(TomIdentifiers.meetingThorns)
+                        .focused($focused, equals: .thorns)
+                }
+                Section("Help Needed (support requested)") {
+                    TextField(
+                        "Help Needed", text: $helpNeeded,
+                        selection: $helpNeededSelection, axis: .vertical
+                    )
+                    .labelsHidden()
+                    .lineLimit(4...10)
+                    .accessibilityIdentifier(TomIdentifiers.meetingHelpNeeded)
+                    .focused($focused, equals: .help)
+                }
+                Section("Other Notes") {
+                    TextField("Other Notes", text: $notes, selection: $notesSelection, axis: .vertical)
+                        .labelsHidden()
+                        .lineLimit(4...10)
+                        .accessibilityIdentifier(TomIdentifiers.meetingNotes)
+                        .focused($focused, equals: .notes)
+                }
             }
         } hidden: {
             #if DEBUG
@@ -192,14 +241,53 @@ struct MeetingEditView: View {
         }
     }
 
+    /// The Preview's body: each note field's markdown rendered, empty ones
+    /// hidden. All four empty draws the viewer's quiet line rather than an
+    /// empty box — the same words, so the two surfaces agree.
+    @ViewBuilder
+    private var notesPreview: some View {
+        if !roses.isEmpty {
+            Section("Roses (wins, things going well)") {
+                MarkdownText(roses)
+            }
+        }
+        if !thorns.isEmpty {
+            Section("Thorns (challenges, frustrations, blockers)") {
+                MarkdownText(thorns)
+            }
+        }
+        if !helpNeeded.isEmpty {
+            Section("Help Needed (support requested)") {
+                MarkdownText(helpNeeded)
+            }
+        }
+        if !notes.isEmpty {
+            Section("Other Notes") {
+                MarkdownText(notes)
+            }
+        }
+        if roses.isEmpty && thorns.isEmpty && helpNeeded.isEmpty && notes.isEmpty {
+            Section {
+                Text("No notes recorded.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     #if DEBUG
-    /// The eight stops, in body order — delete, date, the four fields, the
-    /// bottom row's two buttons; static and never empty.
-    private static let walkStops: [Stop] = [.delete, .date, .summary, .duration, .channel, .notes, .cancel, .save]
+    /// The walk's stops, in body order — delete, date, the three prose
+    /// fields, the toggle, the four note fields, the bottom row's two
+    /// buttons; static and never empty.
+    private static let walkStops: [Stop] = [
+        .delete, .date, .summary, .duration, .channel,
+        .previewToggle, .roses, .thorns, .help, .notes, .cancel, .save,
+    ]
 
     /// The date stop reports as "date" — the New sibling of the sheets'
     /// "cancel" convention: no identifier lives on a `DatePicker`, and no
-    /// test walks toward it.
+    /// test walks toward it. The toggle reports as "preview-toggle" the same
+    /// way: a control whose words are its own report.
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
         case .delete: TomIdentifiers.delete
@@ -207,6 +295,10 @@ struct MeetingEditView: View {
         case .summary: TomIdentifiers.summary
         case .duration: TomIdentifiers.duration
         case .channel: TomIdentifiers.channel
+        case .previewToggle: "preview-toggle"
+        case .roses: TomIdentifiers.meetingRoses
+        case .thorns: TomIdentifiers.meetingThorns
+        case .help: TomIdentifiers.meetingHelpNeeded
         case .notes: TomIdentifiers.meetingNotes
         case .cancel: "cancel"
         case .save: TomIdentifiers.meetingSave
@@ -226,6 +318,16 @@ struct MeetingEditView: View {
         case .channel:
             focused = .channel
             channelSelection = .whole(channel)
+        case .previewToggle: previewing.toggle()
+        case .roses:
+            focused = .roses
+            rosesSelection = .whole(roses)
+        case .thorns:
+            focused = .thorns
+            thornsSelection = .whole(thorns)
+        case .help:
+            focused = .help
+            helpNeededSelection = .whole(helpNeeded)
         case .notes:
             focused = .notes
             notesSelection = .whole(notes)
@@ -246,6 +348,9 @@ struct MeetingEditView: View {
             summary = meeting.summary
             durationText = meeting.durationMin.map(String.init) ?? ""
             channel = meeting.channel ?? ""
+            roses = meeting.rosesMd
+            thorns = meeting.thornsMd
+            helpNeeded = meeting.helpNeededMd
             notes = meeting.otherNotesMd
             summarySelection = .whole(summary)
         } catch {
@@ -267,7 +372,12 @@ struct MeetingEditView: View {
                 summary: summary,
                 durationText: durationText,
                 channel: channel,
-                notes: MeetingNotes(otherNotes: notes),
+                notes: MeetingNotes(
+                    roses: roses,
+                    thorns: thorns,
+                    helpNeeded: helpNeeded,
+                    otherNotes: notes
+                ),
                 occurredAt: when
             ) {
                 dismiss()

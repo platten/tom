@@ -61,6 +61,18 @@ internal enum TomIdentifiers {
     static let itemEditNote = "item-edit-note"
     static let itemEditSave = "item-edit-save"
     static let meetingNotes = "notes"
+    // New — the three newer note fields on the record and edit screens.
+    // `meetingNotes` keeps its string: renaming it would churn every UI test
+    // for no behavior.
+    static let meetingRoses = "roses"
+    static let meetingThorns = "thorns"
+    static let meetingHelpNeeded = "help-needed"
+    // New — the viewer's two toolbar buttons, named by screen so no walk
+    // report collides with the editor's `save`/`cancel` (the `eventEditEntry`
+    // precedent: the same string for two stops lets `focus` stop at the wrong
+    // one).
+    static let meetingViewEdit = "meeting-view-edit"
+    static let meetingViewDone = "meeting-view-done"
     static let pickDate = "pick-date"
     static let pickTime = "pick-time"
     static let recordMeeting = "record-meeting"
