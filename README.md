@@ -69,10 +69,17 @@ feed-problem card and the undo-the-restore
 card at its top; People as a list (all, Archived collapsed at the bottom)
 beside the selected person's screen (open items with
 complete/carry/pin/edit-text, recently-done with reopen, recent meetings
-that open an editor to update or delete them, the person's next matched
-calendar event), the record-a-1:1 screen (the meeting plus its new action
-items, blank item lines dropped), and the meeting/item editors; full-text
-search from the window toolbar's search field, on every screen, with
+— a row opening a read-only viewer that renders the meeting's notes as
+markdown, empty sections hidden and all four empty answering one quiet
+line, "No notes recorded.", the pencil and the editor still opening the
+meeting editor, which gains an Edit|Preview toggle over the note fields,
+and deletion staying in the editor — the person's next matched calendar
+event), the record-a-1:1 screen (the meeting plus its four multi-line
+markdown note fields — Roses (wins, things going well), Thorns
+(challenges, frustrations, blockers), Help Needed (support requested),
+Other Notes — and its new action items, blank item lines dropped; the
+summary stays the only required field), and the meeting/item editors;
+full-text search from the window toolbar's search field, on every screen, with
 `<mark>` highlights rendered (not shown raw), people section first — typing
 into the field shows the results in the detail, a destination with no
 sidebar row of its own; and a calendar-feeds screen that lists the feeds and what is upcoming,
@@ -308,7 +315,12 @@ rows carrying the series' `series_time` and the skip table riding a
 top-level `skipped_dates` array in the other tables' shape; the backup
 version stays 1, because both keys are optional with defaults — a v1 file
 restores cleanly into a new build (a null time reads as 09:00, no skips) —
-and restoring forward is the supported direction. The export leaves through a
+and restoring forward is the supported direction. The meeting note fields
+ride the same rule: migration `0008_meeting_note_fields.sql` renames
+`notes_md` to `other_notes_md` and adds `roses_md`, `thorns_md` and
+`help_needed_md`, empty for old meetings rather than back-filled — and old
+v1 backups, which carry `notes_md` and none of the new keys, restore
+through the same alias-and-default path. The export leaves through a
 real `NSSavePanel` it runs itself with a `suggestedName` (`TomRootView.runExportBackup`);
 success names the chosen path and cancel says "Export cancelled" and writes
 nothing. (The shell owns its panels outright, so no reply can be mistaken.)
@@ -348,9 +360,10 @@ the wire base64-encoded in a plain string so the ABI stays JSON-with-text-only):
 one sheet per person who has at least one saved 1:1, sheets alphabetical by the
 sanitized sheet name, archived people included (the backup's "everything saved"
 rule), a person with no meetings gets no sheet. Each sheet is a bold header row —
-Date, Time, Summary, Duration (min), Channel, Notes — then that person's
-meetings oldest first, one row each; the notes cell is the meeting's own notes,
-verbatim, markdown and newlines and all. Dates and times are the *local* ones:
+Date, Time, Summary, Duration (min), Channel, Roses, Thorns, Help Needed,
+Other Notes — then that person's meetings oldest first, one row each; the
+four note cells are the meeting's own fields, verbatim, markdown and
+newlines and all in each. Dates and times are the *local* ones:
 the core stores UTC and has no local zone of its own, so the method takes the
 caller's IANA timezone identifier (the app sends
 `TimeZone.current.identifier`), which is what lets a 23:30Z meeting read at +14
