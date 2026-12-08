@@ -34,6 +34,11 @@ struct MeetingEditTarget: Identifiable {
 /// is required" / "Duration must be a number") and only a `true` closes the
 /// sheet.
 ///
+/// The four note fields take a typed Return as a newline
+/// (`ReturnInsertsNewLine`): the commit it intercepts re-armed the field
+/// with everything selected and swallowed the second line — the same
+/// finding RecordView's header tells, the same fix on the same wiring.
+///
 /// Delete confirms into the same success-only shape as the archive sheet:
 /// the confirm dismisses, the delete runs, and only on success does the
 /// editor itself close — a failed delete must leave it open under a
@@ -143,6 +148,7 @@ struct MeetingEditView: View {
                         .lineLimit(4...10)
                         .accessibilityIdentifier(TomIdentifiers.meetingRoses)
                         .focused($focused, equals: .roses)
+                        .returnInsertsNewLine(text: $roses, selection: $rosesSelection)
                 }
                 Section("Thorns (challenges, frustrations, blockers)") {
                     TextField("Thorns", text: $thorns, selection: $thornsSelection, axis: .vertical)
@@ -150,6 +156,7 @@ struct MeetingEditView: View {
                         .lineLimit(4...10)
                         .accessibilityIdentifier(TomIdentifiers.meetingThorns)
                         .focused($focused, equals: .thorns)
+                        .returnInsertsNewLine(text: $thorns, selection: $thornsSelection)
                 }
                 Section("Help Needed (support requested)") {
                     TextField(
@@ -160,6 +167,7 @@ struct MeetingEditView: View {
                     .lineLimit(4...10)
                     .accessibilityIdentifier(TomIdentifiers.meetingHelpNeeded)
                     .focused($focused, equals: .help)
+                    .returnInsertsNewLine(text: $helpNeeded, selection: $helpNeededSelection)
                 }
                 Section("Other Notes") {
                     TextField("Other Notes", text: $notes, selection: $notesSelection, axis: .vertical)
@@ -167,6 +175,7 @@ struct MeetingEditView: View {
                         .lineLimit(4...10)
                         .accessibilityIdentifier(TomIdentifiers.meetingNotes)
                         .focused($focused, equals: .notes)
+                        .returnInsertsNewLine(text: $notes, selection: $notesSelection)
                 }
             }
         } hidden: {

@@ -37,6 +37,12 @@ struct RecordTarget: Identifiable {
 /// row on Enter has always been their wiring; plain fields have no default
 /// action to double-fire.
 ///
+/// And a Return typed into the four note fields is intercepted
+/// (`ReturnInsertsNewLine`) to land as a newline: left to the field editor
+/// it committed the field and re-armed it with everything selected, so the
+/// next keystroke replaced the whole text — the second line was never
+/// reachable by typing.
+///
 /// Debug walk: real focus parks on the summary on open (the autofocus on
 /// opening — every field starts empty, so the editor's whole-selection
 /// plumbing has nothing to select here), while the *logical* walk parks on
@@ -127,6 +133,7 @@ struct RecordView: View {
                     .lineLimit(22...)
                     .accessibilityIdentifier(TomIdentifiers.meetingRoses)
                     .focused($focused, equals: .roses)
+                    .returnInsertsNewLine(text: $roses, selection: $rosesSelection)
             }
             Section("Thorns (challenges, frustrations, blockers)") {
                 TextField("Thorns", text: $thorns, selection: $thornsSelection, axis: .vertical)
@@ -134,6 +141,7 @@ struct RecordView: View {
                     .lineLimit(22...)
                     .accessibilityIdentifier(TomIdentifiers.meetingThorns)
                     .focused($focused, equals: .thorns)
+                    .returnInsertsNewLine(text: $thorns, selection: $thornsSelection)
             }
             Section("Help Needed (support requested)") {
                 TextField("Help Needed", text: $helpNeeded, selection: $helpNeededSelection, axis: .vertical)
@@ -141,6 +149,7 @@ struct RecordView: View {
                     .lineLimit(22...)
                     .accessibilityIdentifier(TomIdentifiers.meetingHelpNeeded)
                     .focused($focused, equals: .help)
+                    .returnInsertsNewLine(text: $helpNeeded, selection: $helpNeededSelection)
             }
             Section("Other Notes") {
                 TextField("Other Notes", text: $notes, selection: $notesSelection, axis: .vertical)
@@ -148,6 +157,7 @@ struct RecordView: View {
                     .lineLimit(22...)
                     .accessibilityIdentifier(TomIdentifiers.meetingNotes)
                     .focused($focused, equals: .notes)
+                    .returnInsertsNewLine(text: $notes, selection: $notesSelection)
             }
             Section("Action items") {
                 ForEach(itemTexts.indices, id: \.self) { index in

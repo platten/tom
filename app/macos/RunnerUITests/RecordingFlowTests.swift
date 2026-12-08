@@ -148,4 +148,45 @@ final class RecordingFlowTests: XCTestCase {
             "recording the meeting today left Alice due"
         )
     }
+
+    /// Paul's bug, reproduced on the roses field: type one line, press
+    /// Return, type the second — the field's own value must come back with
+    /// the newline between them. The report: Return selected the whole line
+    /// instead of inserting the new line, so no second line was ever
+    /// reachable. The typing channel is the one the whole suite rides —
+    /// `typeText` into the field the product's focus contract granted.
+    func testNoteFieldTakesATypedReturnAsANewLine() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "multiline-note"),
+            seed: try seed([
+                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 6]],
+            ])
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        try TomAppSession.focus(app, identifier: "record-meeting", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "summary")
+
+        // The product's focus contract grants the roses field's focus —
+        // the walk's focus write and a click land the same field in the
+        // same state.
+        try TomAppSession.focus(app, identifier: "roses", maxHops: 24)
+        try TomAppSession.activate(app)
+        let roses = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == 1", "roses")
+        ).firstMatch
+        XCTAssertTrue(roses.waitForExistence(timeout: 10), "the roses field never took focus")
+
+        roses.typeText("one\ntwo")
+
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "roses"),
+            "one\ntwo",
+            "a typed Return in the roses field did not become a new line"
+        )
+    }
 }

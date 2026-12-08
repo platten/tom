@@ -78,7 +78,10 @@ event), the record-a-1:1 screen (the meeting plus its four multi-line
 markdown note fields — Roses (wins, things going well), Thorns
 (challenges, frustrations, blockers), Help Needed (support requested),
 Other Notes — and its new action items, blank item lines dropped; the
-summary stays the only required field), and the meeting/item editors;
+summary stays the only required field; and a Return typed into any of the
+four note fields lands as a newline at the caret, intercepted from the
+field editor's commit (`TomKitUI/ReturnInsertsNewLine.swift`), which
+selected the whole text and swallowed the second line), and the meeting/item editors;
 full-text search from the window toolbar's search field, on every screen, with
 `<mark>` highlights rendered (not shown raw), people section first — typing
 into the field shows the results in the detail, a destination with no
