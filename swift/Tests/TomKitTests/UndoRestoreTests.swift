@@ -80,4 +80,63 @@ final class UndoRestoreTests: XCTestCase {
         XCTAssertTrue(model.reports.visible.isEmpty,
                       "the undo door said a word before anyone answered its question")
     }
+
+    /// Review Focus 4: a `before-restore.json` written by the *old* app —
+    /// the meeting row carrying `notes_md` and none of the four field keys —
+    /// still undoes after the upgrade. The door asks with the copy's own
+    /// text, and the confirm's restore lands the old words in the renamed
+    /// field with the three new ones empty.
+    func testOldShapeSnapshotStillUndoes() throws {
+        try skipUnlessBridgeBuilt()
+        let bridge = try Bridge.load()
+        let home = try tempDirectory().path
+        let service = try openDefaultTom(bridge: bridge, home: home)
+        defer { service.close() }
+        // A live row, so the snapshot demonstrably replaces something.
+        _ = try service.createPerson(draft: PersonDraft(name: "Live", cadence: .none))
+
+        // Hand-write the old app's shape into the slot: version 1, the
+        // meeting's notes under `notes_md`, no new keys anywhere.
+        let oldShape = #"""
+        {"version":1,
+         "people":[{"id":1,"name":"Ada","email":null,"team":null,
+                    "cadence":"none","cadence_anchor":null,"color_seed":0,
+                    "notes":"","is_archived":false,
+                    "created_at":"2026-01-05T09:00:00Z",
+                    "updated_at":"2026-01-05T09:00:00Z"}],
+         "meetings":[{"id":1,"person_id":1,"occurred_at":"2026-01-06T10:00:00Z",
+                      "duration_min":30,"channel":null,"summary":"sync",
+                      "notes_md":"went well",
+                      "created_at":"2026-01-06T10:40:00Z",
+                      "updated_at":"2026-01-06T10:40:00Z"}],
+         "action_items":[],"calendar_feeds":[],"calendar_events":[]}
+        """#
+        let slot = URL(fileURLWithPath: home)
+            .appendingPathComponent(".tom", isDirectory: true)
+            .appendingPathComponent("backups", isDirectory: true)
+            .appendingPathComponent("before-restore.json")
+        try FileManager.default.createDirectory(
+            at: slot.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try oldShape.write(to: slot, atomically: true, encoding: .utf8)
+
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        TomRootView.runUndoRestore(model: model)
+
+        let prompt = try XCTUnwrap(model.restorePrompt, "an old-shape copy refused the undo door")
+        XCTAssertTrue(prompt.undo)
+        XCTAssertEqual(prompt.text, oldShape, "the door did not read the standing copy")
+        XCTAssertEqual(prompt.preview.counts.meetings, 1, "the check could not read the old shape")
+
+        // The confirm half: the old key rides the alias into the renamed
+        // field, and the three new ones read "nothing written".
+        let report = try service.restoreJson(text: prompt.text)
+        XCTAssertEqual(report.counts.meetings, 1)
+        let meeting = try XCTUnwrap(service.listRecentMeetings(limit: 1).first)
+        XCTAssertEqual(meeting.summary, "sync")
+        XCTAssertEqual(meeting.otherNotesMd, "went well", "the old key did not ride the alias")
+        XCTAssertEqual(meeting.rosesMd, "")
+        XCTAssertEqual(meeting.thornsMd, "")
+        XCTAssertEqual(meeting.helpNeededMd, "")
+    }
 }

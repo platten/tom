@@ -717,7 +717,7 @@ final class AppModelTests: XCTestCase {
 
         let saved = try model.saveMeeting(
             id: meeting.id, summary: "  ", durationText: "30", channel: nil,
-            notes: "", occurredAt: meeting.occurredAt
+            notes: MeetingNotes(), occurredAt: meeting.occurredAt
         )
 
         XCTAssertFalse(saved)
@@ -739,7 +739,7 @@ final class AppModelTests: XCTestCase {
         // Empty is allowed and stores "no duration".
         XCTAssertTrue(try model.saveMeeting(
             id: meeting.id, summary: "Sync", durationText: "", channel: nil,
-            notes: "", occurredAt: meeting.occurredAt
+            notes: MeetingNotes(), occurredAt: meeting.occurredAt
         ))
         XCTAssertNil(try service.getMeeting(id: meeting.id).durationMin)
 
@@ -747,7 +747,7 @@ final class AppModelTests: XCTestCase {
         let revision = model.dataRevision
         XCTAssertFalse(try model.saveMeeting(
             id: meeting.id, summary: "Sync", durationText: "half an hour", channel: nil,
-            notes: "", occurredAt: meeting.occurredAt
+            notes: MeetingNotes(), occurredAt: meeting.occurredAt
         ))
         XCTAssertEqual(model.reports.visible.map(\.text), ["Duration must be a number"])
         XCTAssertNil(try service.getMeeting(id: meeting.id).durationMin)
@@ -774,7 +774,7 @@ final class AppModelTests: XCTestCase {
 
         let saved = try model.saveMeeting(
             id: meeting.id, summary: "  Sync #2  ", durationText: "30", channel: "   ",
-            notes: "Talked it  through", occurredAt: when
+            notes: MeetingNotes(otherNotes: "Talked it  through"), occurredAt: when
         )
 
         XCTAssertTrue(saved)
@@ -785,7 +785,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(updated.summary, "Sync #2")
         XCTAssertEqual(updated.durationMin, 30)
         XCTAssertNil(updated.channel) // blanked to nothing, trimmed empty → nil
-        XCTAssertEqual(updated.notesMd, "Talked it  through") // notes ride raw
+        XCTAssertEqual(updated.otherNotesMd, "Talked it  through") // notes ride raw
         XCTAssertEqual(updated.occurredAt, when)
         XCTAssertTrue(model.reports.visible.isEmpty)
         XCTAssertEqual(model.dataRevision, revision + 1)
@@ -793,7 +793,7 @@ final class AppModelTests: XCTestCase {
         // not a stub that ignores the field.
         XCTAssertTrue(try model.saveMeeting(
             id: meeting.id, summary: "Sync #2", durationText: "30", channel: "meet",
-            notes: "", occurredAt: when
+            notes: MeetingNotes(), occurredAt: when
         ))
         XCTAssertEqual(try service.getMeeting(id: meeting.id).channel, "meet")
     }
@@ -851,7 +851,7 @@ final class AppModelTests: XCTestCase {
             summary: " Sync ",
             durationText: "",
             channel: "   ",
-            notes: " Talked through Q4 ",
+            notes: MeetingNotes(otherNotes: " Talked through Q4 "),
             occurredAt: Date(),
             itemTexts: ["Review deck", "   ", "Book offsite"]
         )
@@ -862,7 +862,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(meetings[0].summary, "Sync")
         XCTAssertNil(meetings[0].durationMin)
         XCTAssertNil(meetings[0].channel)
-        XCTAssertEqual(meetings[0].notesMd, " Talked through Q4 ")
+        XCTAssertEqual(meetings[0].otherNotesMd, " Talked through Q4 ")
         let items = try service.listOpenItemsForPerson(personId: alice.id)
         XCTAssertEqual(items.map(\.text), ["Review deck", "Book offsite"])
         XCTAssertEqual(items.map(\.sourceMeetingId), [meetings[0].id, meetings[0].id])
@@ -886,7 +886,7 @@ final class AppModelTests: XCTestCase {
             summary: "  ",
             durationText: "",
             channel: "",
-            notes: "",
+            notes: MeetingNotes(),
             occurredAt: Date(),
             itemTexts: ["Review deck"]
         )
@@ -912,7 +912,7 @@ final class AppModelTests: XCTestCase {
             summary: "Sync",
             durationText: "soon",
             channel: "",
-            notes: "",
+            notes: MeetingNotes(),
             occurredAt: Date(),
             itemTexts: []
         )
@@ -937,7 +937,7 @@ final class AppModelTests: XCTestCase {
         try service.createMeeting(
             draft: MeetingDraft(
                 personId: alice.id, occurredAt: Date(), summary: "Coffee chat",
-                notesMd: "Talked about the revenue deck",
+                otherNotesMd: "Talked about the revenue deck",
                 newActionItems: ["Review revenue deck"]
             )
         )

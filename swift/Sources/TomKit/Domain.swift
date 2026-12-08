@@ -184,7 +184,13 @@ public struct Meeting: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    public var notesMd: String
+    /// The four markdown note fields of a 1:1, in the order the record and
+    /// viewer screens show them. All ride raw — blank means "nothing written
+    /// there", the same state a field has always had.
+    public var rosesMd: String
+    public var thornsMd: String
+    public var helpNeededMd: String
+    public var otherNotesMd: String
     public var createdAt: Date
     public var updatedAt: Date
 }
@@ -298,7 +304,12 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    public var notesMd: String
+    /// The four markdown note fields, mirroring `Meeting`; a draft may omit
+    /// any of them and the core reads the omission as "nothing written".
+    public var rosesMd: String
+    public var thornsMd: String
+    public var helpNeededMd: String
+    public var otherNotesMd: String
     /// Blank texts among these are skipped silently when the meeting is written
     /// (a stray Enter in the UI's item field); see `meetings.rs`
     /// `create_with_items`.
@@ -310,7 +321,10 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         durationMin: Int64? = nil,
         channel: String? = nil,
         summary: String,
-        notesMd: String = "",
+        rosesMd: String = "",
+        thornsMd: String = "",
+        helpNeededMd: String = "",
+        otherNotesMd: String = "",
         newActionItems: [String] = []
     ) {
         self.personId = personId
@@ -318,7 +332,10 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         self.durationMin = durationMin
         self.channel = channel
         self.summary = summary
-        self.notesMd = notesMd
+        self.rosesMd = rosesMd
+        self.thornsMd = thornsMd
+        self.helpNeededMd = helpNeededMd
+        self.otherNotesMd = otherNotesMd
         self.newActionItems = newActionItems
     }
 }

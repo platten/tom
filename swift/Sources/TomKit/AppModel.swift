@@ -588,16 +588,16 @@ public final class AppModel: @unchecked Sendable {
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
     /// instant) and the stored `updated_at` ride through from
     /// `getMeeting` — the store stamps that one itself — while the form's
-    /// fields land as sent: summary trimmed by the shared parse, notes
-    /// *raw* (passed untrimmed), a blanked channel stored as nil. Success
-    /// says nothing; the sheet just goes away.
+    /// fields land as sent: summary trimmed by the shared parse, the four
+    /// note fields *raw* (passed untrimmed), a blanked channel stored as
+    /// nil. Success says nothing; the sheet just goes away.
     @discardableResult
     public func saveMeeting(
         id: Int64,
         summary: String,
         durationText: String,
         channel: String?,
-        notes: String,
+        notes: MeetingNotes,
         occurredAt: Date
     ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
@@ -612,7 +612,10 @@ public final class AppModel: @unchecked Sendable {
                 durationMin: form.durationMin,
                 channel: form.channel,
                 summary: form.summary,
-                notesMd: notes,
+                rosesMd: notes.roses,
+                thornsMd: notes.thorns,
+                helpNeededMd: notes.helpNeeded,
+                otherNotesMd: notes.otherNotes,
                 createdAt: stored.createdAt,
                 updatedAt: stored.updatedAt
             )
@@ -626,18 +629,18 @@ public final class AppModel: @unchecked Sendable {
     /// speaking both refusals — and then `createMeeting` with the form's
     /// freshly typed item texts. Item rows trim and blanks drop before
     /// sending (the core also skips blanks, so the words that survive are
-    /// the same either way — the unit test names them). Notes ride *raw*, as
-    /// `saveMeeting`'s do; a blanked channel goes nil inside the shared
-    /// parse. A refusal writes nothing and bumps nothing, so the sheet can
-    /// stay open on the words; success says nothing, because the sheet just
-    /// goes away.
+    /// the same either way — the unit test names them). The four note
+    /// fields ride *raw*, as `saveMeeting`'s do; a blanked channel goes
+    /// nil inside the shared parse. A refusal writes nothing and bumps
+    /// nothing, so the sheet can stay open on the words; success says
+    /// nothing, because the sheet just goes away.
     @discardableResult
     public func recordMeeting(
         personId: Int64,
         summary: String,
         durationText: String,
         channel: String?,
-        notes: String,
+        notes: MeetingNotes,
         occurredAt: Date,
         itemTexts: [String]
     ) throws -> Bool {
@@ -654,7 +657,10 @@ public final class AppModel: @unchecked Sendable {
                 durationMin: form.durationMin,
                 channel: form.channel,
                 summary: form.summary,
-                notesMd: notes,
+                rosesMd: notes.roses,
+                thornsMd: notes.thorns,
+                helpNeededMd: notes.helpNeeded,
+                otherNotesMd: notes.otherNotes,
                 newActionItems: items
             )
         )
@@ -786,6 +792,30 @@ public final class AppModel: @unchecked Sendable {
         }
         startSchedule()
         return true
+    }
+}
+
+/// A meeting's four note fields as one value — the record and edit sheets
+/// grow a seventh parameter otherwise, and one struct keeps the signature
+/// readable and gives the tests one value to assert. All four ride raw
+/// (untrimmed, blanks legal): blank means "nothing written there", the
+/// state the single notes field has always been in.
+public struct MeetingNotes: Equatable, Sendable {
+    public var roses: String
+    public var thorns: String
+    public var helpNeeded: String
+    public var otherNotes: String
+
+    public init(
+        roses: String = "",
+        thorns: String = "",
+        helpNeeded: String = "",
+        otherNotes: String = ""
+    ) {
+        self.roses = roses
+        self.thorns = thorns
+        self.helpNeeded = helpNeeded
+        self.otherNotes = otherNotes
     }
 }
 

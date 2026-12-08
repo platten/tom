@@ -50,9 +50,15 @@ public enum TestSeed {
         var summary: String
         var durationMin: Int64?
         var channel: String?
-        /// Arrives as the meeting's `notesMd` — the key stays "notes" because
+        /// Arrives as the meeting's `otherNotesMd` — the key stays "notes" because
         /// that is the word a seed author reaches for.
         var notes: String?
+        /// The three newer note fields, optional like `notes`: a seed that
+        /// names none of them writes "nothing written" into all four, the
+        /// state every seed predating these keys has always produced.
+        var roses: String?
+        var thorns: String?
+        var help: String?
         /// Items the meeting spawned, in the order `newActionItems` takes
         /// them; one marked `"done": true` is completed right after creation.
         var items: [ItemSeed]?
@@ -111,7 +117,10 @@ public enum TestSeed {
                     durationMin: seed.durationMin,
                     channel: seed.channel,
                     summary: seed.summary,
-                    notesMd: seed.notes ?? "",
+                    rosesMd: seed.roses ?? "",
+                    thornsMd: seed.thorns ?? "",
+                    helpNeededMd: seed.help ?? "",
+                    otherNotesMd: seed.notes ?? "",
                     newActionItems: (seed.items ?? []).map(\.text)
                 )
             )

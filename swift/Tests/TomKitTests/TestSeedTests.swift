@@ -221,7 +221,7 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(meeting.summary, "Sync")
         XCTAssertEqual(meeting.durationMin, 30)
         XCTAssertEqual(meeting.channel, "meet")
-        XCTAssertEqual(meeting.notesMd, "Talked through Q4")
+        XCTAssertEqual(meeting.otherNotesMd, "Talked through Q4")
         XCTAssertEqual(try service.lastMeetingDate(personId: alice.id), dayMinus(8))
 
         // The un-marked item stays open; the marked one crossed to done by
@@ -234,6 +234,40 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(done.map(\.text), ["Review deck"])
         XCTAssertEqual(done[0].sourceMeetingId, meeting.id)
         XCTAssertNotNil(done[0].doneAt)
+    }
+
+    /// (g2) The three newer note keys map to their own fields, and a seed
+    /// that names none of them writes "nothing written" into all four —
+    /// the same state every seed predating these keys has always produced.
+    func testSeededMeetingNoteKeysMapToTheirFields() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let json = """
+        {"people":[{"name":"Alice","cadence":"weekly","anchorDaysAgo":20}],
+         "meetings":[
+           {"person":"Alice","occurredDaysAgo":8,"summary":"With notes",
+            "roses":"Ship day","thorns":"CI flake","help":"A review pair",
+            "notes":"Old key rides other notes"},
+           {"person":"Alice","occurredDaysAgo":2,"summary":"Bare"}
+         ]}
+        """
+        try TestSeed.apply(json, to: service)
+
+        let alice = try service.listPeople()[0]
+        let meetings = try service.listMeetings(personId: alice.id, offset: 0, limit: 20)
+        XCTAssertEqual(meetings.count, 2)
+        let withNotes = meetings.first { $0.summary == "With notes" }
+        let bare = meetings.first { $0.summary == "Bare" }
+        XCTAssertEqual(withNotes?.rosesMd, "Ship day")
+        XCTAssertEqual(withNotes?.thornsMd, "CI flake")
+        XCTAssertEqual(withNotes?.helpNeededMd, "A review pair")
+        XCTAssertEqual(withNotes?.otherNotesMd, "Old key rides other notes")
+        // The bare meeting: all four fields "nothing written".
+        XCTAssertEqual(bare?.rosesMd, "")
+        XCTAssertEqual(bare?.thornsMd, "")
+        XCTAssertEqual(bare?.helpNeededMd, "")
+        XCTAssertEqual(bare?.otherNotesMd, "")
     }
 
     // Task 14 seeds the check interval directly, because the feeds flow tests

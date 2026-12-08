@@ -246,7 +246,7 @@ struct MeetingEditView: View {
             summary = meeting.summary
             durationText = meeting.durationMin.map(String.init) ?? ""
             channel = meeting.channel ?? ""
-            notes = meeting.notesMd
+            notes = meeting.otherNotesMd
             summarySelection = .whole(summary)
         } catch {
             model.publish("\(error)")
@@ -267,7 +267,7 @@ struct MeetingEditView: View {
                 summary: summary,
                 durationText: durationText,
                 channel: channel,
-                notes: notes,
+                notes: MeetingNotes(otherNotes: notes),
                 occurredAt: when
             ) {
                 dismiss()

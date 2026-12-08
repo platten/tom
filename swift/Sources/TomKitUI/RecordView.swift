@@ -287,7 +287,7 @@ struct RecordView: View {
                 summary: summary,
                 durationText: durationText,
                 channel: channel,
-                notes: notes,
+                notes: MeetingNotes(otherNotes: notes),
                 occurredAt: when,
                 itemTexts: itemTexts
             ) {
