@@ -166,7 +166,13 @@ pub struct Meeting {
     pub duration_min: Option<i64>,
     pub channel: Option<String>,
     pub summary: String,
-    pub notes_md: String,
+    /// The four markdown note fields of a 1:1, in the order the record and
+    /// viewer screens show them. All ride raw — blank means "nothing written
+    /// there", the same state a field has always had.
+    pub roses_md: String,
+    pub thorns_md: String,
+    pub help_needed_md: String,
+    pub other_notes_md: String,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

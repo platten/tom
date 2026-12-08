@@ -600,7 +600,10 @@ impl Service {
                     "duration_min": m.duration_min,
                     "channel": m.channel,
                     "summary": m.summary,
-                    "notes_md": m.notes_md,
+                    "roses_md": m.roses_md,
+                    "thorns_md": m.thorns_md,
+                    "help_needed_md": m.help_needed_md,
+                    "other_notes_md": m.other_notes_md,
                     "created_at": fmt_dt(m.created_at),
                     "updated_at": fmt_dt(m.updated_at),
                 })
@@ -854,7 +857,10 @@ mod tests {
             duration_min: None,
             channel: None,
             summary: summary.into(),
-            notes_md: String::new(),
+            roses_md: String::new(),
+            thorns_md: String::new(),
+            help_needed_md: String::new(),
+            other_notes_md: String::new(),
             new_action_items: vec![],
         }
     }
@@ -1799,7 +1805,7 @@ mod tests {
         let m = svc
             .create_meeting(&MeetingDraft {
                 channel: Some("meet".into()),
-                notes_md: "notes".into(),
+                other_notes_md: "notes".into(),
                 new_action_items: vec!["ship M2".into(), "   ".into()], // blank skipped
                 ..meeting(p.id, "first")
             })
@@ -1902,7 +1908,7 @@ mod tests {
         let m = svc
             .create_meeting(&MeetingDraft {
                 channel: Some("meet".into()),
-                notes_md: "notes".into(),
+                other_notes_md: "notes".into(),
                 new_action_items: vec!["ship it".into()],
                 ..meeting(p.id, "kickoff")
             })
@@ -1963,7 +1969,7 @@ mod tests {
         d.notes = "loves coffee chats".into();
         let ada = svc.create_person(&d).unwrap();
         svc.create_meeting(&MeetingDraft {
-            notes_md: "ship the deck by friday".into(),
+            other_notes_md: "ship the deck by friday".into(),
             new_action_items: vec!["send deck to bob".into()],
             ..meeting(ada.id, "Quarterly review")
         })
@@ -2005,7 +2011,7 @@ mod tests {
         let svc = Service::open_in_memory().unwrap();
         let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
         svc.create_meeting(&MeetingDraft {
-            notes_md: "deploy: v2!!".into(),
+            other_notes_md: "deploy: v2!!".into(),
             ..meeting(p.id, "deploy party")
         })
         .unwrap();

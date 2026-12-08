@@ -104,7 +104,18 @@ struct MeetingRow {
     duration_min: Option<i64>,
     channel: Option<String>,
     summary: String,
-    notes_md: String,
+    /// A version-1 file calls this `notes_md` and holds none of the three
+    /// new fields: the alias reads the old key into the renamed one, and
+    /// `default` lets the new fields arrive empty — old backups restore
+    /// byte-for-byte, and the three columns read as "nothing written".
+    #[serde(default, alias = "notes_md")]
+    other_notes_md: String,
+    #[serde(default)]
+    roses_md: String,
+    #[serde(default)]
+    thorns_md: String,
+    #[serde(default)]
+    help_needed_md: String,
     created_at: String,
     updated_at: String,
 }
@@ -260,7 +271,10 @@ impl MeetingRow {
             duration_min: self.duration_min,
             channel: self.channel,
             summary: self.summary,
-            notes_md: self.notes_md,
+            roses_md: self.roses_md,
+            thorns_md: self.thorns_md,
+            help_needed_md: self.help_needed_md,
+            other_notes_md: self.other_notes_md,
             created_at: parse_dt(&self.created_at)?,
             updated_at: parse_dt(&self.updated_at)?,
         })
@@ -553,7 +567,10 @@ mod tests {
                 duration_min: Some(30),
                 channel: Some("meet".into()),
                 summary: "sync".into(),
-                notes_md: "went well".into(),
+                roses_md: String::new(),
+                thorns_md: String::new(),
+                help_needed_md: String::new(),
+                other_notes_md: "went well".into(),
                 new_action_items: vec!["ship it".into(), "document it".into()],
             })
             .unwrap();
@@ -878,6 +895,42 @@ mod tests {
         let err = svc.restore_json(&two_people([1, 0])).unwrap_err().to_string();
         assert!(err.contains("must be positive"), "{err}");
         assert_eq!(exported(&svc), before);
+    }
+
+    /// A hand-written v1-shaped document: the meeting row carries the old
+    /// `notes_md` key and none of the four-field keys the new build writes.
+    /// It must check and restore with the three new fields empty — old
+    /// backups ride the serde alias, byte for byte.
+    #[test]
+    fn a_v1_shaped_meeting_row_restores_with_empty_new_fields() {
+        let svc = Service::open_in_memory().unwrap();
+        let v1 = json!({"version": 1,
+            "people": [{
+                "id": 1, "name": "Ada", "email": null, "team": null,
+                "cadence": "none", "cadence_anchor": null, "color_seed": 0,
+                "notes": "", "is_archived": false,
+                "created_at": "2026-01-05T09:00:00Z",
+                "updated_at": "2026-01-05T09:00:00Z"}],
+            "meetings": [{
+                "id": 1, "person_id": 1, "occurred_at": "2026-01-06T10:00:00Z",
+                "duration_min": 30, "channel": null, "summary": "sync",
+                "notes_md": "went well",
+                "created_at": "2026-01-06T10:40:00Z",
+                "updated_at": "2026-01-06T10:40:00Z"}],
+            "action_items": [], "calendar_feeds": [], "calendar_events": []})
+            .to_string();
+
+        // The check is the same read as the restore: a file this shape
+        // passes validation, not just the write.
+        let preview = svc.check_restore_json(&v1).unwrap();
+        assert_eq!(preview.counts.meetings, 1);
+
+        svc.restore_json(&v1).unwrap();
+        let m = svc.list_recent_meetings(1).unwrap().remove(0);
+        assert_eq!(m.other_notes_md, "went well", "the old key rides the alias");
+        assert_eq!(m.roses_md, "");
+        assert_eq!(m.thorns_md, "");
+        assert_eq!(m.help_needed_md, "");
     }
 
     #[test]

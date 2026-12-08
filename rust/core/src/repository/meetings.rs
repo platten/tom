@@ -18,12 +18,19 @@ pub struct MeetingDraft {
     pub channel: Option<String>,
     pub summary: String,
     #[serde(default)]
-    pub notes_md: String,
+    pub roses_md: String,
+    #[serde(default)]
+    pub thorns_md: String,
+    #[serde(default)]
+    pub help_needed_md: String,
+    #[serde(default)]
+    pub other_notes_md: String,
     #[serde(default)]
     pub new_action_items: Vec<String>,
 }
 
-pub(crate) const COLS: &str = "id, person_id, occurred_at, duration_min, channel, summary, notes_md, \
+pub(crate) const COLS: &str = "id, person_id, occurred_at, duration_min, channel, summary, \
+                    roses_md, thorns_md, help_needed_md, other_notes_md, \
                     created_at, updated_at";
 
 /// One row of `COLS` read into a `Meeting`, by column name — the same mapper
@@ -37,7 +44,10 @@ pub(crate) fn row_to_meeting(r: &rusqlite::Row) -> Result<Meeting> {
         duration_min: r.get("duration_min")?,
         channel: r.get("channel")?,
         summary: r.get("summary")?,
-        notes_md: r.get("notes_md")?,
+        roses_md: r.get("roses_md")?,
+        thorns_md: r.get("thorns_md")?,
+        help_needed_md: r.get("help_needed_md")?,
+        other_notes_md: r.get("other_notes_md")?,
         created_at: parse_dt(&r.get::<_, String>("created_at")?)?,
         updated_at: parse_dt(&r.get::<_, String>("updated_at")?)?,
     })
@@ -70,16 +80,20 @@ pub fn create_with_items(conn: &Connection, draft: &MeetingDraft) -> Result<Meet
 
     let tx = conn.unchecked_transaction()?;
     tx.execute(
-        "INSERT INTO meetings (person_id, occurred_at, duration_min, channel, summary, notes_md,
+        "INSERT INTO meetings (person_id, occurred_at, duration_min, channel, summary,
+                               roses_md, thorns_md, help_needed_md, other_notes_md,
                                created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             draft.person_id,
             fmt_dt(draft.occurred_at),
             draft.duration_min,
             channel,
             summary,
-            draft.notes_md,
+            draft.roses_md,
+            draft.thorns_md,
+            draft.help_needed_md,
+            draft.other_notes_md,
             fmt_dt(now),
             fmt_dt(now)
         ],
@@ -101,8 +115,9 @@ pub fn create_with_items(conn: &Connection, draft: &MeetingDraft) -> Result<Meet
 pub fn restore(conn: &Connection, m: &Meeting) -> Result<()> {
     conn.execute(
         "INSERT INTO meetings (id, person_id, occurred_at, duration_min, channel, summary,
-                               notes_md, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                               roses_md, thorns_md, help_needed_md, other_notes_md,
+                               created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             m.id,
             m.person_id,
@@ -110,7 +125,10 @@ pub fn restore(conn: &Connection, m: &Meeting) -> Result<()> {
             m.duration_min,
             m.channel,
             m.summary,
-            m.notes_md,
+            m.roses_md,
+            m.thorns_md,
+            m.help_needed_md,
+            m.other_notes_md,
             fmt_dt(m.created_at),
             fmt_dt(m.updated_at)
         ],
@@ -130,15 +148,19 @@ pub fn update(conn: &Connection, m: &Meeting) -> Result<Meeting> {
     let summary = validate(m.duration_min, m.person_id, &m.summary, conn)?;
     let n = conn.execute(
         "UPDATE meetings SET person_id = ?1, occurred_at = ?2, duration_min = ?3, channel = ?4,
-                summary = ?5, notes_md = ?6, updated_at = ?7
-         WHERE id = ?8",
+                summary = ?5, roses_md = ?6, thorns_md = ?7, help_needed_md = ?8,
+                other_notes_md = ?9, updated_at = ?10
+         WHERE id = ?11",
         params![
             m.person_id,
             fmt_dt(m.occurred_at),
             m.duration_min,
             clean_opt(m.channel.as_deref()),
             summary,
-            m.notes_md,
+            m.roses_md,
+            m.thorns_md,
+            m.help_needed_md,
+            m.other_notes_md,
             fmt_dt(Utc::now()),
             m.id
         ],

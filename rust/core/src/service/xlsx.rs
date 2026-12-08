@@ -12,7 +12,17 @@ use rust_xlsxwriter::{Format, Workbook};
 use crate::domain::{Meeting, Person};
 use crate::error::Result;
 
-const HEADERS: [&str; 6] = ["Date", "Time", "Summary", "Duration (min)", "Channel", "Notes"];
+const HEADERS: [&str; 9] = [
+    "Date",
+    "Time",
+    "Summary",
+    "Duration (min)",
+    "Channel",
+    "Roses",
+    "Thorns",
+    "Help Needed",
+    "Other Notes",
+];
 
 /// A person's name as a sheet name: Excel allows no `[]:*?/\`, caps the name
 /// at 31 characters, and will not take a name that reads empty.
@@ -106,7 +116,10 @@ pub(crate) fn build_workbook(
                 Some(c) => worksheet.write_string(row, 4, c)?,
                 None => worksheet.write_blank(row, 4, &blank)?,
             };
-            worksheet.write_string(row, 5, &m.notes_md)?;
+            worksheet.write_string(row, 5, &m.roses_md)?;
+            worksheet.write_string(row, 6, &m.thorns_md)?;
+            worksheet.write_string(row, 7, &m.help_needed_md)?;
+            worksheet.write_string(row, 8, &m.other_notes_md)?;
         }
     }
     Ok(workbook.save_to_buffer()?)
@@ -149,7 +162,10 @@ mod tests {
             duration_min: duration,
             channel: channel.map(str::to_string),
             summary: summary.into(),
-            notes_md: notes.into(),
+            roses_md: String::new(),
+            thorns_md: String::new(),
+            help_needed_md: String::new(),
+            other_notes_md: notes.into(),
             new_action_items: vec![],
         })
         .unwrap();
@@ -208,23 +224,26 @@ mod tests {
         let ada_rows = rows(&bytes, "Ada");
         assert_eq!(
             ada_rows[0],
-            vec!["Date", "Time", "Summary", "Duration (min)", "Channel", "Notes"]
+            vec![
+                "Date", "Time", "Summary", "Duration (min)", "Channel", "Roses", "Thorns",
+                "Help Needed", "Other Notes"
+            ]
         );
         // Oldest first, whatever the insertion order was.
         assert_eq!(
             ada_rows[1],
-            vec!["2026-11-10", "10:30", "Weekly sync", "30", "Zoom", ""]
+            vec!["2026-11-10", "10:30", "Weekly sync", "30", "Zoom", "", "", "", ""]
         );
         // No declared duration or channel: the cells are empty, not zero.
         assert_eq!(
             ada_rows[2],
-            vec!["2026-11-24", "10:30", "Sync 2", "", "", ""]
+            vec!["2026-11-24", "10:30", "Sync 2", "", "", "", "", "", ""]
         );
 
         let bob_rows = rows(&bytes, "Bob");
         assert_eq!(
             bob_rows[1],
-            vec!["2026-11-12", "15:00", "B sync", "45", "Meet", ""]
+            vec!["2026-11-12", "15:00", "B sync", "45", "Meet", "", "", "", ""]
         );
     }
 
@@ -295,7 +314,11 @@ mod tests {
         meeting(&svc, id, "2026-11-10T10:30:00Z", None, None, "s", notes);
 
         let bytes = svc.export_meetings_xlsx("UTC").unwrap();
-        assert_eq!(rows(&bytes, "Ada")[1][5], notes);
+        // Other Notes is the ninth column; the three new note columns stay
+        // empty for a meeting that only ever wrote other notes.
+        let row = &rows(&bytes, "Ada")[1];
+        assert_eq!(row[8], notes);
+        assert_eq!(&row[5..8], ["", "", ""]);
     }
 
     #[test]

@@ -154,7 +154,10 @@ mod tests {
                 duration_min: None,
                 channel: None,
                 summary: "sync".into(),
-                notes_md: String::new(),
+                roses_md: String::new(),
+                thorns_md: String::new(),
+                help_needed_md: String::new(),
+                other_notes_md: String::new(),
                 new_action_items: vec!["ship it".into()],
             },
         )

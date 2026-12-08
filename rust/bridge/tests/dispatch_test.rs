@@ -97,7 +97,7 @@ fn meeting_draft() -> Value {
         "duration_min": 30,
         "channel": "video",
         "summary": "November review",
-        "notes_md": "- ship the ABI",
+        "other_notes_md": "- ship the ABI",
         "new_action_items": ["Write dispatch tests", "Fix the header"]
     })
 }
@@ -271,7 +271,12 @@ fn people_meetings_and_items_round_trip() {
     );
     assert_eq!(throwaway["duration_min"], Value::Null);
     assert_eq!(throwaway["channel"], Value::Null);
-    assert_eq!(throwaway["notes_md"], "");
+    // Every note field rides optional: absent from the draft, empty in the
+    // reply — the four fields have one shared contract.
+    assert_eq!(throwaway["other_notes_md"], "");
+    assert_eq!(throwaway["roses_md"], "");
+    assert_eq!(throwaway["thorns_md"], "");
+    assert_eq!(throwaway["help_needed_md"], "");
     ok(
         &service,
         json!({"method": "delete_meeting", "params": {"id": throwaway["id"]}}),
@@ -1031,7 +1036,10 @@ fn fixtures_pin_the_wire_shapes() {
         duration_min: Some(30),
         channel: Some("video".into()),
         summary: "November review".into(),
-        notes_md: "- ship the ABI".into(),
+        roses_md: String::new(),
+        thorns_md: String::new(),
+        help_needed_md: String::new(),
+        other_notes_md: "- ship the ABI".into(),
         created_at: ts(2026, 11, 2, 10, 40, 0),
         updated_at: ts(2026, 11, 2, 10, 40, 0),
     };

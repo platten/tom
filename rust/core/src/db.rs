@@ -14,6 +14,7 @@ const MIGRATION_0004: &str = include_str!("migrations/0004_event_overrides.sql")
 const MIGRATION_0005: &str = include_str!("migrations/0005_person_override.sql");
 const MIGRATION_0006: &str = include_str!("migrations/0006_recurring_series.sql");
 const MIGRATION_0007: &str = include_str!("migrations/0007_item_comment.sql");
+const MIGRATION_0008: &str = include_str!("migrations/0008_meeting_note_fields.sql");
 
 fn apply_pragmas(conn: &Connection, file_backed: bool) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -35,6 +36,7 @@ fn apply_migrations(conn: &mut Connection) -> Result<()> {
         rusqlite_migration::M::up(MIGRATION_0005),
         rusqlite_migration::M::up(MIGRATION_0006),
         rusqlite_migration::M::up(MIGRATION_0007),
+        rusqlite_migration::M::up(MIGRATION_0008),
     ]);
     migrations.validate()?;
     // `to_latest` handles both file-backed and in-memory connections.
@@ -122,6 +124,49 @@ mod tests {
             .query_row("SELECT name FROM people", [], |r| r.get(0))
             .unwrap();
         assert_eq!(name, "x");
+    }
+
+    /// The path Review Focus 5 pins: a database whose meetings were written
+    /// before `0008` exists, upgraded through the rename, and then searched.
+    /// The FTS rebuild in the migration is what keeps old notes findable —
+    /// without it the row is there and search cannot see it.
+    #[test]
+    fn a_pre_0008_meeting_keeps_its_notes_and_stays_searchable() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        apply_pragmas(&conn, false).unwrap();
+        // Through the migration list rather than execute_batch, so the old
+        // schema is exactly 0001's and 0008's rename runs against a real row.
+        rusqlite_migration::Migrations::new(vec![rusqlite_migration::M::up(MIGRATION_0001)])
+            .to_latest(&mut conn)
+            .unwrap();
+        conn.execute(
+            "INSERT INTO people (id, name, created_at, updated_at)
+             VALUES (1, 'Ada', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO meetings (id, person_id, occurred_at, summary, notes_md,
+                                   created_at, updated_at)
+             VALUES (1, 1, '2026-01-02T10:00:00Z', 'sync', 'shipped the ABI',
+                     '2026-01-02T10:40:00Z', '2026-01-02T10:40:00Z')",
+            [],
+        )
+        .unwrap();
+
+        apply_migrations(&mut conn).unwrap();
+
+        // The old notes are now the other notes, untouched…
+        let m = crate::repository::meetings::list_recent(&conn, 10)
+            .unwrap()
+            .remove(0);
+        assert_eq!(m.other_notes_md, "shipped the ABI");
+        assert_eq!(m.roses_md, "");
+        // …and still found by search, through the rebuilt index.
+        let hits = crate::repository::search::all(&conn, "ABI", 10).unwrap();
+        assert_eq!(hits.meetings.len(), 1);
+        assert!(hits.meetings[0].snippet.contains("<mark>ABI</mark>"));
+        fts_integrity_check(&conn).unwrap();
     }
 
     #[test]
