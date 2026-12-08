@@ -1,7 +1,7 @@
 # Meeting note fields: Roses, Thorns, Help Needed, Other Notes
 
 Date: 2026-12-08
-Status: design, pending approval
+Status: approved and built — b9498f8 (docs), 155a5e7 (core), bd8eddc (TomKit), f5f6fce (UI); the dev loop green on the settled tree.
 
 ## Intent
 
