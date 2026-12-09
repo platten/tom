@@ -102,6 +102,10 @@ final class RecapSheetRulesTests: XCTestCase {
 
     func testTheRecapDoorNeedsOneNonBlankNoteField() {
         XCTAssertTrue(MeetingView.recapEnabled(roses: "- x", thorns: "", helpNeeded: ""))
+        // Each of the three fields is independently sufficient — one named
+        // case each, so no field can quietly lose its door.
+        XCTAssertTrue(MeetingView.recapEnabled(roses: "", thorns: "- x", helpNeeded: ""))
+        XCTAssertTrue(MeetingView.recapEnabled(roses: "", thorns: "", helpNeeded: "- x"))
         XCTAssertFalse(MeetingView.recapEnabled(roses: "", thorns: "  ", helpNeeded: "\n"))
         // A meeting carrying only Other Notes gets no recap: the door's gate sees
         // three fields, and Other Notes is not one of them.

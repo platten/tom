@@ -81,6 +81,20 @@ struct MeetingView: View {
         }
     }
 
+    /// The gate over the loaded meeting — the button's `.disabled` and the
+    /// debug walk's activation share this one predicate. The walk dispatches
+    /// a stop without checking availability (`FocusWalkModifier` fires
+    /// `activate` on its tick), so a closed door must be guarded there too:
+    /// otherwise the walk would open the recap for an Other Notes-only
+    /// meeting, or one still loading.
+    private var recapDoorOpen: Bool {
+        Self.recapEnabled(
+            roses: meeting?.rosesMd ?? "",
+            thorns: meeting?.thornsMd ?? "",
+            helpNeeded: meeting?.helpNeededMd ?? ""
+        )
+    }
+
     var body: some View {
         FormSheet(title: "1:1 with \(target.personName)") {
             if let meeting {
@@ -155,11 +169,7 @@ struct MeetingView: View {
                 Button("Prepare Recap") {
                     prepareRecap()
                 }
-                .disabled(!Self.recapEnabled(
-                    roses: meeting?.rosesMd ?? "",
-                    thorns: meeting?.thornsMd ?? "",
-                    helpNeeded: meeting?.helpNeededMd ?? ""
-                ))
+                .disabled(!recapDoorOpen)
                 .accessibilityIdentifier(TomIdentifiers.meetingViewRecap)
                 .focused($focused, equals: .recap)
             }
@@ -203,7 +213,11 @@ struct MeetingView: View {
     private func activate(_ stop: Stop) {
         switch stop {
         case .edit: edit()
-        case .recap: prepareRecap()
+        case .recap:
+            // The walk dispatches without checking availability, so a closed
+            // door stays closed here: the viewer stays open.
+            guard recapDoorOpen else { return }
+            prepareRecap()
         case .done: dismiss()
         }
     }
