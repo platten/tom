@@ -172,8 +172,9 @@ private func inlineHTML(_ text: String) -> String {
 /// its span's identity, so a span that wraps a link stays outside the
 /// anchor and a label's internal styling nests inside it; the booleans alone
 /// cannot say which is outside, nor which `<em>` is which. Code is always
-/// innermost and never nests, so it carries a sentinel id (-1) — two
-/// adjacent code spans render identically merged or split. The link's
+/// innermost, and every code span carries its own id from the shared
+/// allocator — a label's code span is its own identity, so it never inherits
+/// an outer `<code>`'s open tag across an anchor boundary. The link's
 /// anchor is not here: it wraps the whole label by link identity.
 private func styleTags(for run: InlineRun) -> [(open: String, close: String, id: Int)] {
     var tags: [(open: String, close: String, id: Int)] = []
@@ -183,7 +184,7 @@ private func styleTags(for run: InlineRun) -> [(open: String, close: String, id:
             close: span.length == 2 ? "</strong>" : "</em>",
             id: span.id))
     }
-    if run.code { tags.append(("<code>", "</code>", -1)) }
+    if run.code { tags.append(("<code>", "</code>", run.codeID ?? -1)) }
     return tags
 }
 

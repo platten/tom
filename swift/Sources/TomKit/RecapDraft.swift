@@ -155,6 +155,11 @@ struct InlineRun {
     var text: String
     /// A code span's verbatim content.
     var code: Bool
+    /// The code span's identity: each code span gets its own id from the
+    /// same allocator as the emphasis pairs, so a label's code span never
+    /// matches an outer code span's open tag across an anchor boundary.
+    /// Nil on non-code runs.
+    var codeID: Int? = nil
     /// Non-nil on a link's display runs: the target both projections
     /// render (`text (url)` / `<a href>`).
     var url: String?
@@ -184,31 +189,36 @@ struct InlineRun {
 /// text is parsed recursively and inherits the surrounding emphasis; code
 /// spans are verbatim; an empty link display keeps the URL alone and an
 /// empty target the text alone — the plain projection's degradations,
-/// mirrored, so the drift guard holds by construction. `idBase` seeds the
-/// span ids so a label's recursion cannot collide with the outer parse's.
+/// mirrored, so the drift guard holds by construction. `nextID` is the ONE
+/// id allocator, shared across the whole recursion: every emphasis pair and
+/// every code span draws its identity from it, so no two spans — sibling
+/// link labels included — ever share an id.
 func inlineRuns(_ text: String) -> [InlineRun] {
-    inlineRuns(text, idBase: 0)
+    var nextID = 0
+    return inlineRuns(text, nextID: &nextID)
 }
 
-private func inlineRuns(_ text: String, idBase: Int) -> [InlineRun] {
+private func inlineRuns(_ text: String, nextID: inout Int) -> [InlineRun] {
     let tokens = tokenizeInline(text)
     let pairs = pairDelimiters(tokens)
 
     // Per-token spending, by role: a delimiter run spends its leftmost
     // characters as a closer's and its rightmost as an opener's; the
     // leftover characters are text (the old `removed` counts, by role).
-    // Each open pair also carries its id — the pair's identity in this
-    // parse — so the runs can say WHICH span they sit in, not just what
-    // it looks like.
+    // Each open pair also draws its id from the shared allocator — the
+    // pair's identity in this parse — so the runs can say WHICH span they
+    // sit in, not just what it looks like.
     var openedAs = [Int](repeating: 0, count: tokens.count)
     var closedAs = [Int](repeating: 0, count: tokens.count)
     var opensAt: [[(id: Int, length: Int, character: Character)]] = Array(repeating: [], count: tokens.count)
     var closesAt: [[(length: Int, character: Character)]] = Array(repeating: [], count: tokens.count)
-    for (pairIndex, pair) in pairs.enumerated() {
+    for pair in pairs {
         let (opener, closer, length, character) = pair
+        let id = nextID
+        nextID += 1
         openedAs[opener] += length
         closedAs[closer] += length
-        opensAt[opener].append((id: idBase + pairIndex, length: length, character: character))
+        opensAt[opener].append((id: id, length: length, character: character))
         closesAt[closer].append((length: length, character: character))
     }
 
@@ -233,8 +243,10 @@ private func inlineRuns(_ text: String, idBase: Int) -> [InlineRun] {
                 text: s, code: false, url: nil, closesLink: false,
                 emphasisSpans: emphasisSpans))
         case .code(let s):
+            let codeID = nextID
+            nextID += 1
             runs.append(InlineRun(
-                text: s, code: true, url: nil, closesLink: false,
+                text: s, code: true, codeID: codeID, url: nil, closesLink: false,
                 emphasisSpans: emphasisSpans))
         case .delimiter(let character, let count, _, _):
             let leftover = count - openedAs[i] - closedAs[i]
@@ -247,7 +259,7 @@ private func inlineRuns(_ text: String, idBase: Int) -> [InlineRun] {
         case .link(let linkText, let url):
             let id = nextLinkID
             nextLinkID += 1
-            let inner = inlineRuns(linkText, idBase: idBase + pairs.count)
+            let inner = inlineRuns(linkText, nextID: &nextID)
             if url.isEmpty {
                 runs.append(contentsOf: inner.map { inheriting($0, outerSpans: active) })
             } else if inner.allSatisfy({ $0.text.isEmpty }) {
@@ -335,12 +347,15 @@ private func pairDelimiters(_ tokens: [InlineToken]) -> [(opener: Int, closer: I
     // Reject the crossing pairs: an underscore pair that strictly crosses a
     // star pair loses (both projections keep its underscores literal); the
     // star pairs are never the rejected side, so Copy's star stripping is
-    // untouched by the filter.
+    // untouched by the filter. Only star pairs can be a crossing pair's
+    // other side (like-character pairs always nest), so the scan considers
+    // stars only — underscore-only input has nothing to reject.
+    let stars = pairs.filter { $0.character != "_" }
+    guard !stars.isEmpty else { return pairs }
     return pairs.filter { candidate in
         guard candidate.character == "_" else { return true }
-        return !pairs.contains { other in
-            guard other.character != "_" else { return false }
-            return (candidate.opener < other.opener && other.opener < candidate.closer
+        return !stars.contains { other in
+            (candidate.opener < other.opener && other.opener < candidate.closer
                     && candidate.closer < other.closer)
                 || (other.opener < candidate.opener && candidate.opener < other.closer
                     && other.closer < candidate.closer)

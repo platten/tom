@@ -150,10 +150,13 @@ reach-past pairing can also pair an underscore span that CROSSES a star span
 (`**a _b** c_`); the crossing underscore pair is rejected — its underscores
 stay literal in both projections — so the kept pairs never cross, the styling
 stack pops in order, and Copy's star stripping is untouched by the filter.
-The runs carry each span's identity (a per-pair id, unique across the parse
-and its link-label recursion), and the HTML orders its tags by it and matches
-open tags to wanted ones by it, never by tag name — a label's new `<em>`
-never inherits an ended outer span's open tag. Empty
+One id allocator, shared across the whole parse and its link-label
+recursion, feeds every emphasis pair and every code span an identity — so
+sibling labels never reuse ids and a label's code span is its own span —
+and the HTML orders its tags by that identity and matches open tags to
+wanted ones by it, never by tag name: a label's new `<em>` never inherits
+an ended outer span's open tag, nor a label's `<code>` an outer `<code>`'s.
+Empty
 sections omit their heading in both. The row's answers render in-body, beside
 it — the app's report banners ride over the window beneath this modal sheet,
 and the very sentence that tells the reader what to do next would be hidden

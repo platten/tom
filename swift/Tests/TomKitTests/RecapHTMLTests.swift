@@ -125,6 +125,16 @@ final class RecapHTMLTests: XCTestCase {
             plain: "outer inner_a_ b (https://x)",
             html: "<p><em>outer <strong>inner</strong></em><a href=\"https://x\"><em>a</em> b</a></p>"
         )
+        // One id allocator across the whole recursion (round-5 finding):
+        // sibling link labels must not reuse ids — the empty-target sibling
+        // leaves its `<strong>` open, and the next sibling's `<em>` must be
+        // its OWN span, not a match for the open one. The outer `<strong>`
+        // closes before the anchor; the label's opens inside it.
+        assertBothProjections(
+            "[__a__]()[_b_ c](https://x)",
+            plain: "__a___b_ c (https://x)",
+            html: "<p><strong>a</strong><a href=\"https://x\"><em>b</em> c</a></p>"
+        )
         // Styling that ends at the link boundary closes BEFORE the anchor
         // opens — no crossed tags: `` `code`[label](url) `` must not emit
         // `<code>code<a …></code>label</a>`.
@@ -136,6 +146,15 @@ final class RecapHTMLTests: XCTestCase {
         assertBothProjections(
             "[label](https://x) `code`", plain: "label (https://x) code",
             html: "<p><a href=\"https://x\">label</a> <code>code</code></p>"
+        )
+        // Every code span gets its own id (round-5 finding): the sentinel
+        // let a label's code span match an outer code span's open tag across
+        // an anchor boundary — `<code>a<a …>b</code> c</a>`. With per-span
+        // ids the outer `<code>` closes before the anchor and the label's
+        // opens inside it.
+        assertBothProjections(
+            "`a`[`b` c](https://x)", plain: "ab c (https://x)",
+            html: "<p><code>a</code><a href=\"https://x\"><code>b</code> c</a></p>"
         )
     }
 

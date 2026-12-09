@@ -395,11 +395,13 @@ formatting gone.
   reach-past pairing can pair an underscore span that CROSSES a star span
   (`**a _b** c_`); the crossing underscore pair is rejected — its underscores
   stay literal in both projections — so the kept pairs never cross and the
-  styling stack pops in order; Copy's star stripping is untouched. The runs
-  carry each span's identity (a per-pair id, unique across the parse and its
-  link-label recursion), and the HTML matches open tags to wanted ones by it,
-  never by tag name — a label's new `<em>` never inherits an ended outer
-  span's open tag.
+  styling stack pops in order; Copy's star stripping is untouched. One id
+  allocator, shared across the whole parse and its link-label recursion,
+  feeds every emphasis pair and every code span an identity — sibling labels
+  never reuse ids and a label's code span is its own span — and the HTML
+  matches open tags to wanted ones by that identity, never by tag name: a
+  label's new `<em>` never inherits an ended outer span's open tag, nor a
+  label's `<code>` an outer `<code>`'s.
 - **Copy Recap stays plain.** The pasteboard keeps `.string` with
   `recapBody` — the ask named the email, not the copy.
 - **The hand-off rides HTML.** `openEmail` registers the item as
