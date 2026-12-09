@@ -317,3 +317,38 @@ stale behavior (§3), hidden `.deviceNotEligible` button (§5).
   email (Copy path).
 - The spike harness itself is throwaway (tmp dir, no repo footprint); its
   findings ride in this document.
+
+## Exposure revision (2026-12-09)
+
+The sheet dies, and the feature moves to the surfaces that paint:
+`superpowers/plans/2026-12-09-recap-exposure.md` re-homes it after final
+review found the viewer's two-button toolbar group never painted its second
+button — the macOS footer paints one button per slot, and Prepare Recap
+existed in the accessibility tree without ever drawing.
+
+- **The viewer owns the hand-off.** `MeetingView`'s body carries the email
+  row at its bottom — **Open Email Draft** (direct compose:
+  `makeRecapDraft` over the three stored fields, the person's email
+  prefilled, blank-or-missing is no recipient and Mail is the editor) and
+  **Copy Recap** — with the gate's reason and every answer rendered in-body
+  near the row, because the modal hides the app's banners. The toolbar
+  returns to Edit alone. The compose hand-off keeps its pattern:
+  `canPerform` preflight, one-shot delegate completion, invalidated and
+  released on disappear. The draft's snapshot-staleness rule dies with the
+  sheet — the viewer is read-only, nothing can go stale mid-flight.
+- **The editor owns the cleanup.** `MeetingEditView` draws **Polish
+  Wording** always: unavailable, grayed, with its reason sentence beneath
+  it (`.deviceNotEligible` and the toggle-off case share the Apple
+  Intelligence sentence), and availability is rechecked whenever the sheet
+  displays — the tap is no longer the recheck. The response writes cleaned
+  words into the three fields; the stale rule carries over
+  whole-for-whole (a field edited while the response is in flight keeps the
+  user's words, and the card says so); nothing persists until Save;
+  Cancel-on-disappear ties the request to the sheet's lifetime. The
+  Edit | Preview toggle is the review surface.
+- **What dies:** `RecapSheet`, `RecapTarget`, its `PersonDetailView` wiring
+  and walk stops, the editable recipient/subject/body fields, the
+  blocked-recipient guidance, and the sheet-only statics (`emailStaleReport`,
+  `emailDraftIsCurrent`, `emailBodyLabel`). The living statics — the stale
+  rule, the report sentences, the recipient trim — move to
+  `RecapExposureRulesTests`, pinned byte-for-byte.

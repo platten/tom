@@ -97,24 +97,32 @@ each prefilled from what the detail line shows), because `update_person`
 overwrites both columns. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
 
-The recap email flows out of the saved-meeting viewer: its toolbar's
-**Prepare Recap** (between Edit and Done, enabled only when at least one of
-Roses, Thorns and Help Needed is non-blank) does the Edit handoff's exact
-dismiss-then-present move — one sheet at a time — and opens `RecapSheet`
-(`TomKitUI/RecapSheet.swift`), an editable draft of recipient, subject and
-body. What assembles is the three outcome fields and nothing else: **Other
-Notes** is structurally out of both the model input and the draft — the
-private field stays private — and the recipient is prefilled from the
-person's own `email`, never inferred from `CalendarEvent.attendees` (those
-are ICS attendees, lower-cased, not the meeting's people) and never passed
-to the model. The subject is a pinned sentence — `Recap: 1:1 with {person}
-— {YYYY-MM-DD}` — and the body is plain text, not markdown, because the
-email is the destination: TOM owns the headings ("Roses", "Thorns",
-"Help Needed") and their order, an empty section omits its heading, and the
-fields project through the same block parser the viewer renders with
-(`RecapDraft.swift` over `parseMarkdownBlocks`) so the raw and polished
-paths cannot drift. All three fields blank makes no draft at all — the
-door is disabled — and a meeting carrying only Other Notes gets no recap.
+The recap email flows out of the saved-meeting viewer — and out of the
+meeting editor. The viewer's body carries the email row at its bottom,
+never its toolbar: the macOS footer paints one button per slot, and the
+two-button group that used to carry Edit and Prepare Recap dropped the
+second button — it existed in the accessibility tree and never painted.
+**Open Email Draft** (the row's primary) assembles the three outcome fields
+and nothing else through `makeRecapDraft` — **Other Notes** is structurally
+out of both the model input and the email body: the private field stays
+private — prefills the person's own `email` (a blank or missing address is
+no recipient: the draft opens compose with an empty To and Mail is the
+editor; never inferred from `CalendarEvent.attendees`, those are ICS
+attendees, lower-cased, not the meeting's people), and hands the draft to
+`NSSharingService.composeEmail` under the pinned subject
+`Recap: 1:1 with {person} — {YYYY-MM-DD}`. **Copy Recap** is the pasteboard
+beside it. All three fields blank makes no draft at all: the row vends its
+in-body reason instead — "Nothing to recap — Roses, Thorns and Help Needed
+are all blank." — and a meeting carrying only Other Notes gets no recap.
+The body is plain text, not markdown, because the email is the destination:
+TOM owns the headings ("Roses", "Thorns", "Help Needed") and their order,
+an empty section omits its heading, and the fields project through the same
+block parser the viewer renders with (`RecapDraft.swift` over
+`parseMarkdownBlocks`) so the raw and polished paths cannot drift. The row's
+answers render in-body, beside it —
+the app's report banners ride over the window beneath this modal sheet, and
+the very sentence that tells the reader what to do next would be hidden by
+the sheet it belongs to.
 
 **Polish Wording** is an optional step, never a prerequisite, and entirely
 on-device: `SystemLanguageModel`/`LanguageModelSession` behind the
@@ -127,47 +135,47 @@ both drift fixes, keep the writer's first-person voice and do not soften a
 blocker — and `@Generable` structured output whose `@Guide` descriptions
 name each section, so the boundary instruction has structure behind it.
 The spike's two drifts (softened blockers, flattened first-person voice)
-are what the instructions fight, and the editable preview is what catches
-the rest: polish always cleans the *stored* fields, never the edited body,
-and a successful polish re-renders the body only while the writer has
-touched nothing since — an edited body keeps the writer's words and the
-sheet says "Wording cleaned — your edits were kept." A validly decoded
-answer can still drop a section — an empty array maps to `""` — so a
-section the source filled must come back filled or the cleanup fails:
-"Wording cleanup failed — your draft is untouched." rather than a
-silently erased Thorns or a blanked email.
+are what the instructions fight, and the Edit | Preview toggle is what
+catches the rest: Polish Wording lives in the editor and polishes the
+three fields' *current* state, and a successful polish writes the cleaned
+words into the fields only while the writer has touched nothing since — an
+edited field keeps the writer's words and the card says "Wording cleaned —
+your edits were kept." Nothing persists until Save, and Cancel is the undo:
+the cleanup writes the meeting's own fields, the only write-back the feature
+makes. A validly decoded answer can still drop a section — an empty array
+maps to `""` — so a section the source filled must come back filled or the
+cleanup fails: "Wording cleanup failed — your draft is untouched." rather
+than a silently erased Thorns.
 
 **Open Email Draft** is labeled that way because that is what it is:
 `NSSharingService.composeEmail` pre-fills the recipient and subject and
 hands the draft to the mail app — the human sends it, and TOM never claims
-the send. A recipient that trims to nothing, a missing sharing service, or
-a failed preflight all take the same report path — "The email draft could
-not be opened — Copy Recap is one tap away." — with the sheet kept and the
-draft alive. The report draws *inside* the sheet, not in the app's floating
-banners: the banners ride over the window beneath the modal sheet, and the
-very sentence that tells the writer what to do next would be hidden by the
-sheet it belongs to — only the two sentences that accompany a dismissal
-(the unreadable meeting, the opened draft) publish to the shell's queue.
-The hand-off's lifetime is the sheet's, like the polish request's: the
-first callback claims it and releases both captures, and leaving the sheet
-invalidates it, so a late answer — or a missing one — publishes and
-dismisses nothing over the screen beneath. **Copy Recap** is the universal
-fallback: the pasteboard and
-nothing else, so the model and the mail client are never consulted and the
-words on screen are exactly what gets copied. The degradation cases are
-byte-tested sentences: `.deviceNotEligible` hides Polish Wording entirely
-(the button's absence is the explanation), while the transient cases stay
-tappable because the tap *is* the recheck — "Turn on Apple Intelligence in
-System Settings to clean up the wording." and "The model isn't ready yet —
-try again in a moment." A failed polish says "The model is busy — your
-draft is untouched; try again later." (rate limit) or "Wording cleanup
-failed — your draft is untouched." — no automatic retries either way. The
-recap never persists: the meeting keeps its raw notes, and the draft lives
-only in the sheet.
+the send. A missing sharing service or a failed preflight takes the report
+path — "The email draft could not be opened — Copy Recap is one tap away."
+— with the viewer kept. The hand-off's lifetime is the viewer's: the first
+callback claims it and releases both captures, and leaving the viewer
+invalidates it, so a late answer — or a missing one — publishes nothing
+over the screen beneath. **Copy Recap** is the universal fallback: the
+pasteboard and nothing else, so the model and the mail client are never
+consulted and the stored fields are exactly what gets copied, confirmed by
+"Copied."
+
+**Polish Wording** is always drawn, and a grayed button carries its reason
+beneath it — "Turn on Apple Intelligence in System Settings to clean up
+the wording." for the device-ineligible case and the toggle-off case alike,
+"The model isn't ready yet — try again in a moment." for a model still
+downloading — and availability is rechecked whenever the edit sheet
+displays, so a model that becomes ready re-enables the button on the next
+display; the tap is no longer the recheck. A failed polish says "The model
+is busy — your draft is untouched; try again later." (rate limit) or
+"Wording cleanup failed — your draft is untouched." — no automatic retries
+either way. The recap never persists: the draft lives only in the hand-off,
+and the cleaned words live in the editor's fields until Save.
 
 The seam keeps the recap's flow test off the model and off Mail:
 `TOM_TEST_AI_RESPONSE` (`#if DEBUG`) decodes the recap JSON and feeds the
-shell's mock polisher, so `RecapFlowTests` drives prepare → polish → copy
+shell's mock polisher, so `RecapFlowTests` drives Copy Recap's pasteboard
+bytes, the editor's hooked polish → Save → viewer, and the closed door
 deterministically. The UI suite runs on its own — deliberately not inside
 `dev.sh` — so neither the real model nor Mail is ever met on the automated
 path; the hand-off itself is a hand check on a signed build, not an
