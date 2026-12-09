@@ -67,8 +67,11 @@ final class RecapFlowTests: XCTestCase {
         // The draft: TOM's headings over the seeded bullets, the recipient
         // prefilled with the person's email, and the private marker out —
         // the recap is about the meeting's outcomes, not its transcript.
+        // The content assertions ask through the `recap-body` field itself:
+        // the editor must carry the sections, not merely app-wide text that
+        // could come from anywhere in the tree.
         XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "Roses").waitForExistence(timeout: 10),
+            bodyElement(app, containing: "Roses").waitForExistence(timeout: 10),
             "the recap draft never showed its first heading"
         )
         XCTAssertEqual(
@@ -76,11 +79,11 @@ final class RecapFlowTests: XCTestCase {
             "the recipient field never prefilled the person's email"
         )
         XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "- shipped the thing").exists,
+            bodyElement(app, containing: "- shipped the thing").exists,
             "the draft never carried the seeded bullets"
         )
         XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "private: other notes text")
+            bodyElement(app, containing: "private: other notes text")
                 .waitForNonExistence(timeout: 5),
             "the private Other Notes words reached the recap draft"
         )
@@ -91,7 +94,7 @@ final class RecapFlowTests: XCTestCase {
         try TomAppSession.focus(app, identifier: "recap-polish", maxHops: 24)
         try TomAppSession.activate(app)
         XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "shipped the thing cleanly")
+            bodyElement(app, containing: "shipped the thing cleanly")
                 .waitForExistence(timeout: 10),
             "the hooked polish never replaced the draft body"
         )
@@ -142,8 +145,11 @@ final class RecapFlowTests: XCTestCase {
         )
 
         // The door's closed face, witnessed through the walk: `focus` +
-        // `activate` on the recap stop changes nothing — the viewer stays
-        // open and no sheet appears. (The button itself is not a witness
+        // `activate` on the recap stop changes nothing. `activate` does not
+        // wait for the action's outcome, and a broken handoff could present
+        // the sheet a beat later — so the sheet's absence is checked over a
+        // bounded interval, not sampled once, and only then is the viewer's
+        // continued openness confirmed. (The button itself is not a witness
         // here: a `.disabled` toolbar button does not vend itself to the
         // accessibility tree on this SDK — the probe dump during the first
         // run saw `meeting-view-edit` and `meeting-view-done` and no
@@ -151,13 +157,28 @@ final class RecapFlowTests: XCTestCase {
         // stop report, is the only honest channel for a closed door.)
         try TomAppSession.focus(app, identifier: "meeting-view-recap", maxHops: 24)
         try TomAppSession.activate(app)
+        let sheet = TomAppSession.textElementContaining(app, "Recap — 1:1 with Ada")
+        let absentDeadline = Date().addingTimeInterval(5)
+        var sheetAppeared = false
+        repeat {
+            if sheet.exists { sheetAppeared = true; break }
+            usleep(100_000)
+        } while Date() < absentDeadline
+        XCTAssertFalse(sheetAppeared, "the recap sheet appeared over the closed door")
         XCTAssertTrue(
             TomAppSession.textElement(app, "1:1 with Ada").waitForExistence(timeout: 5),
             "the walk opened a recap the closed door would have refused"
         )
-        XCTAssertFalse(
-            TomAppSession.textElementContaining(app, "Recap — 1:1 with Ada").exists,
-            "the recap sheet appeared over the closed door"
-        )
+    }
+
+    /// The `recap-body` field's own content query: the draft assertions ask
+    /// whether *the editor* carries these words, not whether the app's whole
+    /// tree happens to contain them somewhere. The field's value is the
+    /// draft itself — the same content attribute `textElementContaining`
+    /// reads app-wide, narrowed to the one element that owns the wording.
+    private func bodyElement(_ app: XCUIApplication, containing text: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND value CONTAINS %@", "recap-body", text)
+        ).firstMatch
     }
 }
