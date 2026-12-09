@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TomKit
+import UniformTypeIdentifiers
 
 /// The meeting viewer, a sheet over the detail: where a past 1:1 is *read*.
 /// A meeting row's body opens this; the pencil and the context menu's
@@ -340,6 +341,11 @@ struct MeetingView: View {
     /// missing sharing service or a failed preflight takes the failed-open
     /// report, and the viewer stays.
     ///
+    /// The draft's body rides as HTML (`UTType.html`), so the mail client
+    /// renders the writer's formatting — headings, lists, quotes, rules,
+    /// emphasis, code, links — instead of receiving its markers as text.
+    /// Copy Recap stays plain: the pasteboard keeps `recapBody`.
+    ///
     /// `perform(withItems:)` answers no Bool, so the delegate is the
     /// service's only signal: `didShareItems` is the hand-off completing —
     /// for composeEmail, the draft opened in the mail app — and
@@ -364,7 +370,7 @@ struct MeetingView: View {
         }
         service.subject = draft.subject
         service.recipients = Self.emailRecipients(target.personEmail)
-        let items = [NSItemProvider(object: draft.body as NSString)]
+        let items = [NSItemProvider(item: draft.body as NSString, typeIdentifier: UTType.html.identifier)]
         guard service.canPerform(withItems: items) else {
             rowFeedback = Self.emailFailedReport
             return

@@ -3,9 +3,11 @@ import XCTest
 @testable import TomKit
 
 /// The recap email's assembly contract: TOM owns the headings and their
-/// order, the three fields project to plain text through the same block
-/// parser the viewer renders with, and an all-blank meeting produces no
-/// draft at all (the viewer's email row disables on exactly this fact).
+/// order, the three fields project through the same block parser the viewer
+/// renders with — the email's body as HTML (`recapHTML`, pinned in
+/// `RecapHTMLTests`), Copy Recap's pasteboard as plain text — and an
+/// all-blank meeting produces no draft at all (the viewer's email row
+/// disables on exactly this fact).
 final class RecapDraftTests: XCTestCase {
     /// A local instant from plain parts — `ymd` reads on `Calendar.current`,
     /// so the tests state moments on the same clock.
@@ -23,7 +25,25 @@ final class RecapDraftTests: XCTestCase {
         let draft = makeRecapDraft(roses: "- a", thorns: "- b", helpNeeded: "- c",
                                    personName: "Ada",
                                    occurredAt: local(year: 2026, month: 12, day: 8))
-        XCTAssertEqual(draft?.body, "Roses\n- a\n\nThorns\n- b\n\nHelp Needed\n- c")
+        // The draft's body is the email's HTML (the compose hand-off hands
+        // it over as `public.html`); the plain projection is Copy Recap's.
+        XCTAssertEqual(
+            draft?.body,
+            """
+            <h2>Roses</h2>
+            <ul>
+            <li>a</li>
+            </ul>
+            <h2>Thorns</h2>
+            <ul>
+            <li>b</li>
+            </ul>
+            <h2>Help Needed</h2>
+            <ul>
+            <li>c</li>
+            </ul>
+            """
+        )
     }
 
     func testTheSubjectIsThePinnedSentence() {

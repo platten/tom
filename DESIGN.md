@@ -118,15 +118,24 @@ attendees, lower-cased, not the meeting's people), and hands the draft to
 beside it. All three fields blank makes no draft at all: the row vends its
 in-body reason instead — "Nothing to recap — Roses, Thorns and Help Needed
 are all blank." — and a meeting carrying only Other Notes gets no recap.
-The body is plain text, not markdown, because the email is the destination:
-TOM owns the headings ("Roses", "Thorns", "Help Needed") and their order,
-an empty section omits its heading, and the fields project through the same
-block parser the viewer renders with (`RecapDraft.swift` over
-`parseMarkdownBlocks`) so the raw and polished paths cannot drift. The row's
-answers render in-body, beside it —
-the app's report banners ride over the window beneath this modal sheet, and
-the very sentence that tells the reader what to do next would be hidden by
-the sheet it belongs to.
+The body is rendered markdown — HTML, not the writer's markers and not the
+stripped plain projection — because the email is the destination and the
+formatting the writer typed is the point: the draft rides to the mail
+client as an HTML fragment (`UTType.html`) through
+`NSItemProvider(item:typeIdentifier:)`, and `recapHTML`
+(`RecapHTML.swift`) emits the fragment over the same `parseMarkdownBlocks`
+output the viewer renders with — field headings at one pinned level
+(`<h2>`), the writer's own heading blocks at the level they wrote, lists as
+`<ul>`/`<ol>`, quotes, rules, paragraphs, bold/italic/code/links, `&`/`<`/`>`
+escaped, everything outside the subset degrading to escaped paragraph text.
+One tokenizer feeds both projections — `inlineRuns` in `RecapDraft.swift` is
+the single token walk — so the raw and polished paths cannot drift, and
+**Copy Recap** stays plain: the pasteboard keeps `recapBody`'s stripped text
+— the ask that moved the email to HTML named the email, not the copy. Empty
+sections omit their heading in both. The row's answers render in-body, beside
+it — the app's report banners ride over the window beneath this modal sheet,
+and the very sentence that tells the reader what to do next would be hidden
+by the sheet it belongs to.
 
 **Open Email Draft** is labeled that way because that is what it is:
 `NSSharingService.composeEmail` pre-fills the recipient and subject and

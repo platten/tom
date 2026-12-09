@@ -352,3 +352,36 @@ existed in the accessibility tree without ever drawing.
   `emailDraftIsCurrent`, `emailBodyLabel`). The living statics — the stale
   rule, the report sentences, the recipient trim — move to
   `RecapExposureRulesTests`, pinned byte-for-byte.
+
+## HTML body revision (2026-12-09)
+
+`superpowers/plans/2026-12-09-recap-html-email.md` changes only the body's
+format: the email the mail program receives is pre-formatted — rendered
+Markdown to HTML — because the formatting the writer typed was the point, and
+the recap shipped with `NSItemProvider(object: draft.body as NSString)`, a
+plain string, so Mail received the writer's markdown as literal text.
+
+- **The draft's body is HTML.** `recapHTML(roses:thorns:helpNeeded:)`
+  (`RecapHTML.swift`) emits an HTML *fragment* — no `<head>`, no CSS beyond
+  semantic tags — over the same `parseMarkdownBlocks` output the viewer
+  renders with: TOM's field headings at one pinned level (`<h2>` everywhere,
+  so they never collide with the writer's own heading blocks, which render
+  at the level they wrote), lists as `<ul>`/`<ol>` + `<li>`, quotes as
+  `<blockquote>`, rules as `<hr>`, paragraphs as `<p>`, inline
+  bold/italic/code/links as their tags; `&`/`<`/`>` escaped; outside-subset
+  input degrades to escaped paragraph text — the projection's degradation
+  rule. Block separation is structural: every block emits its own element,
+  so no two adjacent blocks can merge (the finding-2 lesson, carried over).
+- **One tokenizer, two projections.** The plain projection's inline walk —
+  verbatim zones for link targets and code spans, depth-counted parens,
+  flanked delimiter runs — is refactored into `inlineRuns`, the single token
+  walk; both projections consume its runs, so neither can drift from the
+  other or from the parser. Exact-output tests pin both projections against
+  the same inputs (the drift guard).
+- **Copy Recap stays plain.** The pasteboard keeps `.string` with
+  `recapBody` — the ask named the email, not the copy.
+- **The hand-off rides HTML.** `openEmail` registers the item as
+  `NSItemProvider(item: draft.body as NSString, typeIdentifier:
+  UTType.html.identifier)`, which vends `public.html` (witnessed); Mail's
+  rendering stays the hand check. Subject, recipient, gate, report
+  sentences, the stale rule, and the hand-off's lifetime rules are unchanged.

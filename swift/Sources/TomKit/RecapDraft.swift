@@ -1,12 +1,15 @@
 import Foundation
 
-// The recap email's assembly (spec §1). The email is the destination, so the
-// body is plain text, not markdown: TOM owns the headings ("Roses", "Thorns",
-// "Help Needed") and their order, the fields project through the same block
-// parser the viewer renders with — bullets and numbers keep their wording,
-// a link keeps its text and URL, quote marks drop, inline emphasis strips —
-// so the raw and polished paths cannot drift. Other Notes is structurally
-// out: the recap is about the meeting's outcomes, not its transcript.
+// The recap email's assembly (spec §1). TOM owns the headings ("Roses",
+// "Thorns", "Help Needed") and their order, and the fields project through
+// the same block parser the viewer renders with, so the raw and polished
+// paths cannot drift. The email's body renders to HTML (`recapHTML`) — the
+// mail client receives the writer's formatting, not its markers — while the
+// pasteboard keeps the plain projection (`recapBody`) for Copy Recap. One
+// tokenizer feeds both: `inlineRuns` below is the single token walk, so the
+// two projections cannot drift from each other or from the parser. Other
+// Notes is structurally out: the recap is about the meeting's outcomes, not
+// its transcript.
 
 /// The three note fields as values — the polisher seam's currency. `Codable`
 /// because the hook decodes it; the explicit public init because a Codable
@@ -24,13 +27,16 @@ public struct RecapSections: Codable, Equatable, Sendable {
 }
 
 /// The email draft: subject and body, both pinned sentences the compose hand-off pre-fills.
+/// The body is HTML — `recapHTML`'s fragment, what the mail client renders —
+/// while `recapBody`'s plain projection is Copy Recap's pasteboard content.
 public struct RecapDraft: Equatable, Sendable {
     public var subject: String
     public var body: String
 }
 
-/// The email body for the three fields: TOM's headings over the projected
-/// fields, empty sections omitted, sections separated by a blank line.
+/// The plain projection of the three fields: TOM's headings over the
+/// projected fields, empty sections omitted, sections separated by a blank
+/// line. Copy Recap's pasteboard content — the email's body is `recapHTML`.
 public func recapBody(roses: String, thorns: String, helpNeeded: String) -> String {
     let sections: [(heading: String, field: String)] = [
         ("Roses", roses), ("Thorns", thorns), ("Help Needed", helpNeeded),
@@ -57,7 +63,7 @@ public func makeRecapDraft(
     guard !blank else { return nil }
     return RecapDraft(
         subject: "Recap: 1:1 with \(personName) — \(ymd(occurredAt))",
-        body: recapBody(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
+        body: recapHTML(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
     )
 }
 
@@ -88,22 +94,135 @@ private func projectMarkdown(_ text: String) -> String {
     return lines.joined(separator: "\n")
 }
 
-/// Inline markdown → plain text. Links keep their text and URL (`text (url)`;
-/// empty text keeps the URL alone, empty url the text alone); code spans keep
-/// their contents verbatim. Emphasis strips *only matched* delimiters: star
-/// runs pair up on a stack — inner pairs close inner-first, and a run that
-/// opens or closes nothing is text — while link targets and code spans are
-/// verbatim zones no emphasis run ever sees, so a URL's `*` and a code
-/// span's contents survive.
+/// Inline markdown → plain text: the runs' text, a link's target written
+/// once after its display (`text (url)`). The styling flags ride along for
+/// the HTML projection; this one drops them — the markers strip.
 private func projectInline(_ text: String) -> String {
-    let tokens = tokenizeInline(text)
+    var out = ""
+    for run in inlineRuns(text) {
+        out += run.text
+        if run.closesLink, let url = run.url {
+            out += " (\(url))"
+        }
+    }
+    return out
+}
 
-    // Keep each opener whole until a closer sets the width. A shared `***`
-    // can close either bold or italic first; unspent stars stay text.
-    var removed = [Int](repeating: 0, count: tokens.count)
+// MARK: - The one token walk
+
+/// One styled run of inline markdown's output: its text and the styling it
+/// sits in. Both projections consume runs — the plain one concatenates the
+/// text (a link's target written once after its display), the HTML one
+/// wraps each run in its tags — so the flanked-run pairing has one home and
+/// the two projections cannot drift.
+struct InlineRun {
+    var text: String
+    var strong: Bool
+    var emphasis: Bool
+    /// A code span's verbatim content.
+    var code: Bool
+    /// Non-nil on a link's display runs: the target both projections
+    /// render (`text (url)` / `<a href>`).
+    var url: String?
+    /// The last run of a link's display — the plain projection writes the
+    /// target after it, once per link.
+    var closesLink: Bool
+}
+
+/// Inline markdown → styled runs: the one token walk. Tokenizes, pairs the
+/// flanked delimiter runs, and builds one run per styled span. A link's
+/// text is parsed recursively and inherits the surrounding emphasis; code
+/// spans are verbatim; an empty link display keeps the URL alone and an
+/// empty target the text alone — the plain projection's degradations,
+/// mirrored, so the drift guard holds by construction.
+func inlineRuns(_ text: String) -> [InlineRun] {
+    let tokens = tokenizeInline(text)
+    let pairs = pairDelimiters(tokens)
+
+    // Per-token spending, by role: a delimiter run spends its leftmost
+    // characters as a closer's and its rightmost as an opener's; the
+    // leftover characters are text (the old `removed` counts, by role).
+    var openedAs = [Int](repeating: 0, count: tokens.count)
+    var closedAs = [Int](repeating: 0, count: tokens.count)
+    var opensAt: [[Int]] = Array(repeating: [], count: tokens.count)
+    var closesAt: [[Int]] = Array(repeating: [], count: tokens.count)
+    for (opener, closer, length) in pairs {
+        openedAs[opener] += length
+        closedAs[closer] += length
+        opensAt[opener].append(length)
+        closesAt[closer].append(length)
+    }
+
+    // The pairing walk's stack discipline nests every pair, so the active
+    // lengths reconstruct each run's emphasis: a token's own closes apply
+    // before its content, its opens after — a run that closes one pair and
+    // opens another keeps its leftover characters between the two, as text.
+    var runs: [InlineRun] = []
+    var active: [Int] = []
+    for (i, token) in tokens.enumerated() {
+        for _ in closesAt[i] { active.removeLast() }
+        let strong = active.contains(2)
+        let emphasis = active.contains(1)
+        switch token {
+        case .text(let s):
+            runs.append(InlineRun(
+                text: s, strong: strong, emphasis: emphasis,
+                code: false, url: nil, closesLink: false))
+        case .code(let s):
+            runs.append(InlineRun(
+                text: s, strong: strong, emphasis: emphasis,
+                code: true, url: nil, closesLink: false))
+        case .delimiter(let character, let count, _, _):
+            let leftover = count - openedAs[i] - closedAs[i]
+            if leftover > 0 {
+                runs.append(InlineRun(
+                    text: String(repeating: character, count: leftover),
+                    strong: strong, emphasis: emphasis,
+                    code: false, url: nil, closesLink: false))
+            }
+        case .link(let linkText, let url):
+            let inner = inlineRuns(linkText)
+            if url.isEmpty {
+                runs.append(contentsOf: inner.map { inheriting($0, strong: strong, emphasis: emphasis) })
+            } else if inner.allSatisfy({ $0.text.isEmpty }) {
+                // An empty display keeps the URL alone.
+                runs.append(InlineRun(
+                    text: url, strong: strong, emphasis: emphasis,
+                    code: false, url: nil, closesLink: false))
+            } else {
+                for run in inner {
+                    var display = inheriting(run, strong: strong, emphasis: emphasis)
+                    display.url = url
+                    runs.append(display)
+                }
+                runs[runs.count - 1].closesLink = true
+            }
+        }
+        for length in opensAt[i] { active.append(length) }
+    }
+    return runs
+}
+
+/// The surrounding emphasis a link's display runs inherit: the recursion
+/// parses the display on its own, so the outer styling is folded back in
+/// here — `*see [docs](url)*` styles the link too.
+private func inheriting(_ run: InlineRun, strong: Bool, emphasis: Bool) -> InlineRun {
+    var run = run
+    run.strong = run.strong || strong
+    run.emphasis = run.emphasis || emphasis
+    return run
+}
+
+/// Pairs the flanked delimiter runs on a stack — inner pairs close
+/// inner-first, and a run that opens or closes nothing is text. Each pair
+/// carries the `length` both sides spend (1 italic, 2 bold): the plain
+/// projection strips the delimiters, the HTML one wraps them. A shared
+/// `***` can close either first; unspent characters stay text.
+private func pairDelimiters(_ tokens: [InlineToken]) -> [(opener: Int, closer: Int, length: Int)] {
+    var pairs: [(opener: Int, closer: Int, length: Int)] = []
     var stack: [(token: Int, length: Int)] = []
     for (i, token) in tokens.enumerated() {
-        guard case .stars(let count, let canOpen, let canClose) = token else { continue }
+        guard case .delimiter(_, let count, let canOpen, let canClose) = token else { continue }
         var remaining = count
         if canClose {
             while remaining > 0, let top = stack.last {
@@ -111,8 +230,7 @@ private func projectInline(_ text: String) -> String {
                 // A lone closer cannot split a bold-only opener.
                 if length == 1, top.length.isMultiple(of: 2) { break }
                 stack.removeLast()
-                removed[top.token] += length
-                removed[i] += length
+                pairs.append((opener: top.token, closer: i, length: length))
                 remaining -= length
                 if top.length > length {
                     stack.append((token: top.token, length: top.length - length))
@@ -123,39 +241,24 @@ private func projectInline(_ text: String) -> String {
             stack.append((token: i, length: remaining))
         }
     }
-
-    var out = ""
-    for (i, token) in tokens.enumerated() {
-        switch token {
-        case .text(let s), .code(let s):
-            out += s
-        case .link(let linkText, let url):
-            let projected = projectInline(linkText)
-            if projected.isEmpty { out += url }
-            else if url.isEmpty { out += projected }
-            else { out += "\(projected) (\(url))" }
-        case .stars(let count, _, _):
-            out += String(repeating: "*", count: max(count - removed[i], 0))
-        }
-    }
-    return out
+    return pairs
 }
 
 /// One piece of inline markdown: text, a code span's verbatim content, a
-/// link (its text is inline markdown of its own), or a run of stars with
-/// whether it flanks openable/closable position.
+/// link (its text is inline markdown of its own), or a run of `*`/`_`
+/// delimiters with whether it flanks openable/closable position.
 private enum InlineToken {
     case text(String)
     case code(String)
     case link(text: String, url: String)
-    case stars(count: Int, canOpen: Bool, canClose: Bool)
+    case delimiter(character: Character, count: Int, canOpen: Bool, canClose: Bool)
 }
 
 /// Splits inline markdown into tokens. A code span runs to the next
 /// backtick (an unmatched one is text); a link's target runs to its
-/// *matching* `)`, parens included; a star run is every consecutive `*`,
-/// flagged by its flanking — openable when a non-space non-punctuation
-/// follows (or a boundary does), closable on the mirror.
+/// *matching* `)`, parens included; a delimiter run is every consecutive
+/// `*` or `_`, flagged by its flanking — openable when a non-space
+/// non-punctuation follows (or a boundary does), closable on the mirror.
 private func tokenizeInline(_ text: String) -> [InlineToken] {
     let chars = Array(text)
     var tokens: [InlineToken] = []
@@ -200,13 +303,14 @@ private func tokenizeInline(_ text: String) -> [InlineToken] {
             continue
         }
 
-        if ch == "*" {
+        if ch == "*" || ch == "_" {
             var runEnd = i
-            while runEnd < chars.count, chars[runEnd] == "*" { runEnd += 1 }
+            while runEnd < chars.count, chars[runEnd] == ch { runEnd += 1 }
             flush()
             let prev = i > 0 ? chars[i - 1] : nil
             let next = runEnd < chars.count ? chars[runEnd] : nil
-            tokens.append(.stars(
+            tokens.append(.delimiter(
+                character: ch,
                 count: runEnd - i,
                 canOpen: next.map { !$0.isWhitespace && (!isPunctuationish($0) || prev.map { $0.isWhitespace || isPunctuationish($0) } ?? true) } ?? false,
                 canClose: prev.map { !$0.isWhitespace && (!isPunctuationish($0) || next.map { $0.isWhitespace || isPunctuationish($0) } ?? true) } ?? false))
