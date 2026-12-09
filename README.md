@@ -156,9 +156,9 @@ The seam keeps the recap's flow test off the model and off Mail:
 `TOM_TEST_AI_RESPONSE` (`#if DEBUG`) decodes the recap JSON and feeds the
 shell's mock polisher, so `RecapFlowTests` drives prepare → polish → copy
 deterministically. The UI suite runs on its own — deliberately not inside
-`dev.sh`, and CI runs only `dev.sh` — so neither the real model nor Mail is
-ever met on the automated path; the hand-off itself is a hand check on a
-signed build, not an assumption.
+`dev.sh` — so neither the real model nor Mail is ever met on the automated
+path; the hand-off itself is a hand check on a signed build, not an
+assumption.
 
 The Items screen (`TomKitUI/ItemsView.swift`) is the rail's row between Due
 and Calendar: every open action item from every person, in the core's own
