@@ -87,30 +87,29 @@ private func projectMarkdown(_ text: String) -> String {
 private func projectInline(_ text: String) -> String {
     let tokens = tokenizeInline(text)
 
-    // Pair the star runs: a closer pops openers while they fit, consuming
-    // stars from both. `removed[i]` counts token i's stars spent as
-    // delimiters; an opener that never closes keeps its stars — text.
+    // Keep each opener whole until a closer sets the width. A shared `***`
+    // can close either bold or italic first; unspent stars stay text.
     var removed = [Int](repeating: 0, count: tokens.count)
     var stack: [(token: Int, length: Int)] = []
     for (i, token) in tokens.enumerated() {
         guard case .stars(let count, let canOpen, let canClose) = token else { continue }
         var remaining = count
         if canClose {
-            while remaining > 0, let top = stack.last, top.length <= remaining {
+            while remaining > 0, let top = stack.last {
+                let length = min(remaining, top.length, 2)
+                // A lone closer cannot split a bold-only opener.
+                if length == 1, top.length.isMultiple(of: 2) { break }
                 stack.removeLast()
-                removed[top.token] += top.length
-                removed[i] += top.length
-                remaining -= top.length
+                removed[top.token] += length
+                removed[i] += length
+                remaining -= length
+                if top.length > length {
+                    stack.append((token: top.token, length: top.length - length))
+                }
             }
         }
         if remaining > 0, canOpen {
-            // A leftover run of three opens a bold and an italic; both close
-            // together later, inner-first.
-            while remaining > 0 {
-                let length = min(remaining, 2)
-                stack.append((token: i, length: length))
-                remaining -= length
-            }
+            stack.append((token: i, length: remaining))
         }
     }
 

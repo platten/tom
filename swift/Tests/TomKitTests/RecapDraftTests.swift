@@ -159,6 +159,28 @@ final class RecapDraftTests: XCTestCase {
         )
     }
 
+    func testASharedOpenerCanCloseBoldOrItalicFirst() {
+        XCTAssertEqual(
+            recapBody(roses: "***both** italic*", thorns: "", helpNeeded: ""),
+            "Roses\nboth italic"
+        )
+        XCTAssertEqual(
+            recapBody(roses: "***both* bold**", thorns: "", helpNeeded: ""),
+            "Roses\nboth bold"
+        )
+    }
+
+    func testUnmatchedStarsInAnOpenerStayText() {
+        XCTAssertEqual(
+            recapBody(roses: "***bold**", thorns: "", helpNeeded: ""),
+            "Roses\n*bold"
+        )
+        XCTAssertEqual(
+            recapBody(roses: "**bold*", thorns: "", helpNeeded: ""),
+            "Roses\n**bold*"
+        )
+    }
+
     func testARuleProjectsToDashes() {
         XCTAssertEqual(
             recapBody(roses: "---", thorns: "", helpNeeded: ""),
