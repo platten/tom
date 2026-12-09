@@ -1,0 +1,204 @@
+import Foundation
+import FoundationModels
+
+// The recap's polisher seam (spec §2): one protocol between the recap sheet
+// and the on-device model, so every test drives the sheet with a mock and the
+// real model is only ever reached behind this protocol. The seam's currency is
+// `RecapSections` in and out — polish always cleans the original note fields,
+// never the edited body, and a successful polish re-renders the body from the
+// cleaned fields.
+//
+// One request gets one fresh session. The sheet's "one response at a time"
+// rule then lives in the session's own `concurrentRequests` error rather than
+// in shared mutable state, and a fresh session is also what keeps a polished
+// draft from dragging the previous request's transcript along. Greedy sampling
+// because a copyedit has one right answer: temperature would only re-roll
+// wording the writer already chose.
+
+/// Why the model cannot polish right now. Read fresh each time —
+/// `.modelNotReady` flips at runtime while the model downloads, and there is
+/// no public download trigger, so every tap rechecks.
+public enum NotesPolishAvailability: Equatable, Sendable {
+    case available
+    /// The button hides entirely — its absence is the explanation.
+    case deviceNotEligible
+    case appleIntelligenceNotEnabled
+    case modelNotReady
+}
+
+/// The two ways a polish request fails. Rate limiting is the one the sheet
+/// words differently ("the model is busy" — retry later), everything else is
+/// a plain failure; either way the draft stays untouched and there are no
+/// automatic retries.
+public enum NotesPolishError: Error, Equatable {
+    case rateLimited
+    case failed
+}
+
+public protocol MeetingNotesPolisher: Sendable {
+    /// Read fresh each time — `.modelNotReady` flips at runtime.
+    var availability: NotesPolishAvailability { get }
+    func polish(_ sections: RecapSections) async throws -> RecapSections
+}
+
+public struct SystemNotesPolisher: MeetingNotesPolisher {
+    /// Inert: no session, no model work until `polish` is called.
+    public init() {}
+
+    public var availability: NotesPolishAvailability {
+        Self.mapAvailability(SystemLanguageModel.default.availability)
+    }
+
+    public func polish(_ sections: RecapSections) async throws -> RecapSections {
+        // Rechecked per request, not just when the sheet opens: the
+        // availability flip is the whole reason the check is not cached.
+        guard availability == .available else { throw NotesPolishError.failed }
+        let session = LanguageModelSession(
+            model: .default, instructions: Instructions(polishInstructions))
+        let prompt = "Roses:\n\(sections.roses)\n\nThorns:\n\(sections.thorns)\n\nHelp Needed:\n\(sections.helpNeeded)"
+        do {
+            let response = try await session.respond(
+                to: prompt, generating: Recap.self,
+                options: GenerationOptions(samplingMode: .greedy))
+            return RecapSections(
+                roses: asBullets(response.content.roses),
+                thorns: asBullets(response.content.thorns),
+                helpNeeded: asBullets(response.content.helpNeeded))
+        } catch {
+            if Self.isRateLimited(error) { throw NotesPolishError.rateLimited }
+            throw NotesPolishError.failed
+        }
+    }
+
+    // MARK: - The model's side of the seam
+
+    private static func mapAvailability(
+        _ availability: SystemLanguageModel.Availability
+    ) -> NotesPolishAvailability {
+        switch availability {
+        case .available:
+            return .available
+        case .unavailable(let reason):
+            switch reason {
+            case .deviceNotEligible:
+                return .deviceNotEligible
+            case .appleIntelligenceNotEnabled:
+                return .appleIntelligenceNotEnabled
+            case .modelNotReady:
+                return .modelNotReady
+            @unknown default:
+                // A reason this build has never heard of: treat it as "not
+                // ready" — the button stays tappable and the tap rechecks.
+                return .modelNotReady
+            }
+        }
+    }
+
+    /// Rate limiting is the one failure the sheet words differently, so it
+    /// gets its own case. Xcode 27 renamed the generation errors
+    /// (`LanguageModelSession.GenerationError` → `LanguageModelError`), and
+    /// CI's Xcode 26 does not know the new name at all — the compiler gate
+    /// keeps each toolchain building the name its SDK has.
+    private static func isRateLimited(_ error: any Error) -> Bool {
+        #if compiler(>=6.4)
+        if #available(macOS 27.0, *) {
+            if case LanguageModelError.rateLimited = error { return true }
+        } else if case LanguageModelSession.GenerationError.rateLimited = error {
+            return true
+        }
+        #else
+        if case LanguageModelSession.GenerationError.rateLimited = error { return true }
+        #endif
+        return false
+    }
+}
+
+// MARK: - File-private machinery of the real polisher
+
+/// The spike's prompt plus both drift fixes: keep the writer's
+/// first-person voice, and do not soften a blocker.
+private let polishInstructions = """
+    You copyedit notes from a 1:1 meeting for a recap email to the meeting's
+    partner. Rewrite wording only: fix grammar and spelling, smooth terse
+    fragments into clean, complete bullets. Preserve every fact, name, number,
+    date, negation, and uncertainty. Keep the writer's first-person voice — the
+    notes are the writer's asks and reflections ("I need…", "I'd like your
+    take…"); do not turn an ask into a passive statement and do not soften a
+    blocker ("blocked" stays "blocked"). Add no facts, owners, deadlines, or
+    ideas of your own. Never merge two separate ideas into one bullet. Keep the
+    three sections and the order of bullets within each section.
+    """
+
+/// The model's answer: the three sections as bullet lists, each `@Guide`
+/// named after its section so the instructions have structure behind them.
+/// File-private — the wire shape between TOM and the model, not part of
+/// the seam's public surface.
+@Generable
+private struct Recap {
+    @Guide(description: "Roses — wins, things going well.")
+    var roses: [String]
+    @Guide(description: "Thorns — challenges, frustrations, blockers.")
+    var thorns: [String]
+    @Guide(description: "Help Needed — support requested.")
+    var helpNeeded: [String]
+}
+
+/// The model's bullet lists back into the section strings: `["a", "b"]` →
+/// `"a\n- b"`; an empty list stays `""`, never a stray bullet.
+private func asBullets(_ items: [String]) -> String {
+    items.isEmpty ? "" : items.joined(separator: "\n- ")
+}
+
+#if DEBUG
+/// The seam's test double: a fixed response, a thrown error, and a delay for
+/// the stale-result test. The real polisher is only ever behind the protocol;
+/// this is what lets every sheet test run without the model.
+public struct MockNotesPolisher: MeetingNotesPolisher {
+    public var availability: NotesPolishAvailability
+    private let response: RecapSections
+    private let error: NotesPolishError?
+    private let delay: Duration?
+
+    public init(
+        availability: NotesPolishAvailability = .available,
+        response: RecapSections = RecapSections(roses: "", thorns: "", helpNeeded: ""),
+        error: NotesPolishError? = nil,
+        delay: Duration? = nil
+    ) {
+        self.availability = availability
+        self.response = response
+        self.error = error
+        self.delay = delay
+    }
+
+    public func polish(_ sections: RecapSections) async throws -> RecapSections {
+        if let delay { try await Task.sleep(for: delay) }
+        if let error { throw error }
+        return response
+    }
+}
+#endif
+
+// MARK: - The degradation sentences
+
+/// nil means "no sentence needed" — `.deviceNotEligible` hides the button
+/// instead of explaining itself.
+public func notesPolishUnavailableSentence(_ availability: NotesPolishAvailability) -> String? {
+    switch availability {
+    case .available, .deviceNotEligible:
+        return nil
+    case .appleIntelligenceNotEnabled:
+        return "Turn on Apple Intelligence in System Settings to clean up the wording."
+    case .modelNotReady:
+        return "The model isn't ready yet — try again in a moment."
+    }
+}
+
+public func notesPolishFailureSentence(_ error: NotesPolishError) -> String {
+    switch error {
+    case .rateLimited:
+        return "The model is busy — your draft is untouched; try again later."
+    case .failed:
+        return "Wording cleanup failed — your draft is untouched."
+    }
+}
