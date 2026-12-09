@@ -338,8 +338,10 @@ struct MeetingView: View {
     /// The compose hand-off: `makeRecapDraft` over the three stored fields,
     /// the person's email prefilled (blank or missing is no recipient —
     /// compose still opens and Mail is the editor), the pinned subject. A
-    /// missing sharing service or a failed preflight takes the failed-open
-    /// report, and the viewer stays.
+    /// missing sharing service takes the failed-open report, and the viewer
+    /// stays. `canPerform` is deliberately not consulted: it answers false
+    /// for the HTML item even when the hand-off completes (measured
+    /// 2026-12-09), so the delegate stays the only signal.
     ///
     /// The draft's body rides as HTML (`UTType.html`), so the mail client
     /// renders the writer's formatting — headings, lists, quotes, rules,
@@ -371,10 +373,6 @@ struct MeetingView: View {
         service.subject = draft.subject
         service.recipients = Self.emailRecipients(target.personEmail)
         let items = [NSItemProvider(item: draft.body as NSString, typeIdentifier: UTType.html.identifier)]
-        guard service.canPerform(withItems: items) else {
-            rowFeedback = Self.emailFailedReport
-            return
-        }
         let handoff = ComposeHandoff(service: service)
         handoff.onShare = {
             composeHandoff = nil
