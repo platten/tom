@@ -45,7 +45,8 @@ public func recapBody(roses: String, thorns: String, helpNeeded: String) -> Stri
 }
 
 /// The draft (subject + body), or nil when all three fields are blank
-/// (trimmed-empty counts as blank — the viewer disables Prepare Recap on it).
+/// (trimmed-empty counts as blank — the viewer's email row answers with
+/// its in-body reason on it instead of painting the two buttons).
 public func makeRecapDraft(
     roses: String, thorns: String, helpNeeded: String,
     personName: String, occurredAt: Date

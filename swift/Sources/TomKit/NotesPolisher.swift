@@ -1,16 +1,16 @@
 import Foundation
 import FoundationModels
 
-// The recap's polisher seam (spec §2): one protocol between the recap sheet
-// and the on-device model, so every test drives the sheet with a mock and the
-// real model is only ever reached behind this protocol. The seam's currency is
-// `RecapSections` in and out — polish always cleans the original note fields,
-// never the edited body, and a successful polish re-renders the body from the
-// cleaned fields.
+// The recap's polisher seam (spec §2): one protocol between the editor's
+// cleanup button and the on-device model, so every test drives the cleanup
+// with a mock and the real model is only ever reached behind this protocol.
+// The seam's currency is `RecapSections` in and out — polish always cleans
+// the three note fields at request time, and a successful answer's cleaned
+// words land in the editor's own fields only while the stale rule lets them.
 //
 // One request gets one fresh session — which is also what keeps a polished
-// draft from dragging the previous request's transcript along. The "one
-// response at a time" rule is the sheet's own gate (its busy flag and the
+// answer from dragging the previous request's transcript along. The "one
+// response at a time" rule is the editor's own gate (its busy flag and the
 // disabled button), not the session's: sessions are per-call, so a second
 // request never meets the first's session and `concurrentRequests` has
 // nothing to refuse. Greedy sampling because a copyedit has one right
@@ -18,18 +18,19 @@ import FoundationModels
 
 /// Why the model cannot polish right now. Read fresh each time —
 /// `.modelNotReady` flips at runtime while the model downloads, and there is
-/// no public download trigger, so every tap rechecks.
+/// no public download trigger, so the editor's display is the recheck.
 public enum NotesPolishAvailability: Equatable, Sendable {
     case available
-    /// The button hides entirely — its absence is the explanation.
+    /// The button never hides for it — the editor grays it and borrows the
+    /// toggle-off sentence as its caption (`MeetingEditView`'s ruling).
     case deviceNotEligible
     case appleIntelligenceNotEnabled
     case modelNotReady
 }
 
-/// The two ways a polish request fails. Rate limiting is the one the sheet
-/// words differently ("the model is busy" — retry later), everything else is
-/// a plain failure; either way the draft stays untouched and there are no
+/// The two ways a polish request fails. Rate limiting is the one worded
+/// differently ("the model is busy" — retry later), everything else is
+/// a plain failure; either way the fields stay untouched and there are no
 /// automatic retries.
 public enum NotesPolishError: Error, Equatable {
     case rateLimited
@@ -51,7 +52,7 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
     }
 
     public func polish(_ sections: RecapSections) async throws -> RecapSections {
-        // Rechecked per request, not just when the sheet opens: the
+        // Rechecked per request, not just when the editor displays: the
         // availability flip is the whole reason the check is not cached.
         guard availability == .available else { throw NotesPolishError.failed }
         let session = LanguageModelSession(
@@ -66,8 +67,8 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
                 thorns: asBullets(response.content.thorns),
                 helpNeeded: asBullets(response.content.helpNeeded))
             // A validly decoded answer can still drop a section: an empty or
-            // whitespace-only array maps to "" and the sheet would silently
-            // erase the section from the draft. A section the source filled
+            // whitespace-only array maps to "" and the cleanup would silently
+            // erase the section from the fields. A section the source filled
             // must come back filled — otherwise the cleanup failed, through
             // the same failure path a thrown error takes.
             guard Self.cleanedKeepsEveryFilledSection(source: sections, cleaned: cleaned)
@@ -79,10 +80,10 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
         }
     }
 
-    /// Whether a cleaned answer may stand in for the draft: every section
-    /// the source filled (non-blank after trim) must come back filled too.
-    /// A blank source section may stay blank — omission is only a loss
-    /// where the writer had words.
+    /// Whether a cleaned answer may stand in for the writer's fields: every
+    /// section the source filled (non-blank after trim) must come back
+    /// filled too. A blank source section may stay blank — omission is only
+    /// a loss where the writer had words.
     static func cleanedKeepsEveryFilledSection(
         source: RecapSections, cleaned: RecapSections
     ) -> Bool {
@@ -112,14 +113,15 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
                 return .modelNotReady
             @unknown default:
                 // A reason this build has never heard of: treat it as "not
-                // ready" — the button stays tappable and the tap rechecks.
+                // ready" — the grayed button carries the retry-later
+                // sentence, and the next display rechecks.
                 return .modelNotReady
             }
         }
     }
 
-    /// Rate limiting is the one failure the sheet words differently, so it
-    /// gets its own case. Xcode 27 renamed the generation errors
+    /// Rate limiting is the one failure worded differently ("the model is
+    /// busy"), so it gets its own case. Xcode 27 renamed the generation errors
     /// (`LanguageModelSession.GenerationError` → `LanguageModelError`), and
     /// CI's Xcode 26 does not know the new name at all — the compiler gate
     /// keeps each toolchain building the name its SDK has.
@@ -176,7 +178,7 @@ private func asBullets(_ items: [String]) -> String {
 #if DEBUG
 /// The seam's test double: a fixed response, a thrown error, and a delay for
 /// the stale-result test. The real polisher is only ever behind the protocol;
-/// this is what lets every sheet test run without the model.
+/// this is what lets every test of the cleanup run without the model.
 public struct MockNotesPolisher: MeetingNotesPolisher {
     public var availability: NotesPolishAvailability
     private let response: RecapSections
@@ -205,8 +207,9 @@ public struct MockNotesPolisher: MeetingNotesPolisher {
 
 // MARK: - The degradation sentences
 
-/// nil means "no sentence needed" — `.deviceNotEligible` hides the button
-/// instead of explaining itself.
+/// nil means "no sentence needed" — the polisher has nothing to say for
+/// `.deviceNotEligible`; the editor borrows the toggle-off sentence for it
+/// (one home, same bytes — `MeetingEditView.polishUnavailableCaption`).
 public func notesPolishUnavailableSentence(_ availability: NotesPolishAvailability) -> String? {
     switch availability {
     case .available, .deviceNotEligible:
