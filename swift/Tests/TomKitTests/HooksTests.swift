@@ -171,6 +171,19 @@ final class HooksTests: XCTestCase {
         XCTAssertNil(try target.restoreBackupPath())
     }
 
+    /// (f) The recap mock's canned answer: `TOM_TEST_AI_RESPONSE` decodes as
+    /// the recap JSON and counts as a test launch; a malformed value is
+    /// logged and skipped, never a crash (the seed's rule).
+    func testAiResponseHookDecodesAndCountsAsAEnabledLaunch() throws {
+        try withEnv("TOM_TEST_AI_RESPONSE", #"{"roses":"a","thorns":"","helpNeeded":""}"#) {
+            XCTAssertEqual(TestHooks.aiResponse, RecapSections(roses: "a", thorns: "", helpNeeded: ""))
+            XCTAssertTrue(TestHooks.enabled)
+        }
+        try withEnv("TOM_TEST_AI_RESPONSE", "not json") {
+            XCTAssertNil(TestHooks.aiResponse) // NSLog-and-continue, never a crash
+        }
+    }
+
     /// A seed is refused unless a scratch database stands ready to land on.
     /// The app's launch hands whatever `seedJSON` answers to the service it
     /// already opened, so honouring a seed alone would write seed rows into

@@ -69,6 +69,26 @@ final class AppModelTests: XCTestCase {
         )
     }
 
+    /// (a2) The recap's model seam: the polisher is injected at construction
+    /// and construction arms nothing — a hand-over mock is exactly the mock
+    /// (the sheet's tests never meet the real model), and an unparameterised
+    /// construction gets the system polisher.
+    func testNotesPolisherIsInjectedAtConstructionAndNeverArmed() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+
+        let mock = MockNotesPolisher(
+            response: RecapSections(roses: "a", thorns: "b", helpNeeded: "c"))
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(),
+            notesPolisher: mock)
+        XCTAssertTrue(model.notesPolisher is MockNotesPolisher)
+
+        let defaulted = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        XCTAssertTrue(defaulted.notesPolisher is SystemNotesPolisher)
+    }
+
     /// (b) The queue: publishing while earlier reports are visible appends
     /// (never replaces), and dismissing the middle drops only the middle.
     func testReportsStackInPublishOrderAndOneDismissalDropsOnlyItsOwn() {

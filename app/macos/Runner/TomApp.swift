@@ -67,7 +67,16 @@ struct TomApp: App {
                     }
                 }
                 #endif
-                let model = AppModel(bridge: bridge, service: service)
+                #if DEBUG
+                // The recap's polisher seam at the one production construction
+                // site: a launch that named the model's answer gets the mock
+                // carrying exactly it, everything else gets the real one.
+                let notesPolisher: any MeetingNotesPolisher =
+                    TestHooks.aiResponse.map { MockNotesPolisher(response: $0) } ?? SystemNotesPolisher()
+                #else
+                let notesPolisher: any MeetingNotesPolisher = SystemNotesPolisher()
+                #endif
+                let model = AppModel(bridge: bridge, service: service, notesPolisher: notesPolisher)
                 #if DEBUG
                 // A launched test may name the rail section the shell opens
                 // with. The seam exists because a

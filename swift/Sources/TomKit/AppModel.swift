@@ -28,6 +28,13 @@ public final class AppModel: @unchecked Sendable {
     public let notifier: OneOnOneNotifier
     public let reports: ReportQueue
 
+    /// The recap email's polisher, injected at construction: the sheet
+    /// polishes through this one seam, so every test hands it a mock and
+    /// the real model is only ever reached behind the protocol.
+    /// Construction arms nothing — `SystemNotesPolisher` is inert until
+    /// `polish` is called, and a hand-over mock is exactly the mock.
+    public let notesPolisher: any MeetingNotesPolisher
+
     /// The section on screen, or nil for nothing in particular — the rail
     /// needs a value to light up, and nil is the honest answer for the first
     /// beat and for any future window that shows no section at all.
@@ -188,12 +195,14 @@ public final class AppModel: @unchecked Sendable {
         scheduler: any FeedScheduling = SystemFeedScheduler(),
         fetcher: any FeedFetching = FeedFetcher(),
         now: @escaping @Sendable () -> Date = Date.init,
-        notifierArming: any NotificationArming = SystemNotificationArming()
+        notifierArming: any NotificationArming = SystemNotificationArming(),
+        notesPolisher: any MeetingNotesPolisher = SystemNotesPolisher()
     ) {
         self.bridge = bridge
         self.service = service
         self.router = CommandRouter()
         self.reports = ReportQueue()
+        self.notesPolisher = notesPolisher
         // The notifier rides the same scheduler and clock as the refresher:
         // one seam the tests can freeze, and construction arms nothing —
         // like the refresher, the first pass happens in `start()`.

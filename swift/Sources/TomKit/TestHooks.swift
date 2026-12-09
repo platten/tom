@@ -127,9 +127,29 @@ public enum TestHooks {
         ProcessInfo.processInfo.environment["TOM_TEST_PANEL_FILE"]
     }
 
+    /// The recap mock's canned answer: `TOM_TEST_AI_RESPONSE` decodes as the
+    /// recap JSON (`{"roses":…,"thorns":…,"helpNeeded":…}`) and hands it to
+    /// the `MockNotesPolisher` the shell constructs. A malformed value is
+    /// logged and skipped — the seed's NSLog-and-continue rule, never a
+    /// crash. Unlike the keys above, this one *is* part of `enabled`:
+    /// a launch that named the model's answer is a test launch too, the
+    /// enabled set growing with the spec.
+    public static var aiResponse: RecapSections? {
+        guard let raw = ProcessInfo.processInfo.environment["TOM_TEST_AI_RESPONSE"] else {
+            return nil
+        }
+        guard let data = raw.data(using: .utf8),
+              let sections = try? JSONDecoder().decode(RecapSections.self, from: data)
+        else {
+            NSLog("TOM ignored a malformed TOM_TEST_AI_RESPONSE: \(raw)")
+            return nil
+        }
+        return sections
+    }
+
     /// Whether this process was launched as a test at all.
     public static var enabled: Bool {
-        dbDirectory != nil || feedBase != nil || feedSpec != nil
+        dbDirectory != nil || feedBase != nil || feedSpec != nil || aiResponse != nil
     }
 }
 #endif
