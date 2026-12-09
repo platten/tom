@@ -73,6 +73,15 @@ internal enum TomIdentifiers {
     // one).
     static let meetingViewEdit = "meeting-view-edit"
     static let meetingViewDone = "meeting-view-done"
+    // New — the recap sheet's fields and doors, screen-named like the
+    // viewer's (no walk report may collide with the editors' keys).
+    static let recapRecipient = "recap-recipient"
+    static let recapSubject = "recap-subject"
+    static let recapBody = "recap-body"
+    static let recapPolish = "recap-polish"
+    static let recapEmail = "recap-email"
+    static let recapCopy = "recap-copy"
+    static let recapDone = "recap-done"
     static let pickDate = "pick-date"
     static let pickTime = "pick-time"
     static let recordMeeting = "record-meeting"
