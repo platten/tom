@@ -27,7 +27,11 @@ struct RecapTarget: Identifiable {
 /// **Open Email Draft** (not "Send") because `NSSharingService.composeEmail`
 /// hands the draft to the mail app to finish — TOM never claims the send. A
 /// recipient that trims to nothing is no recipient: the failed-open report,
-/// the sheet stays, and Copy Recap is the named way around it.
+/// the sheet stays, and Copy Recap is the named way around it. One attempt at
+/// a time, and the attempt carries a snapshot of the draft it hands over: a
+/// success that lands after newer edits keeps the sheet and says so, because
+/// dismissing would discard the writer's newer words and the mail app already
+/// has the older ones.
 ///
 /// **Copy Recap** consults nothing but the pasteboard — the model and the mail
 /// client are never asked, so the words on screen are exactly what gets copied.
@@ -57,11 +61,12 @@ struct RecapSheet: View {
     /// Read fresh on appear — the Polish button hides entirely on
     /// `.deviceNotEligible`, and every tap rechecks the rest.
     @State private var polishAvailability: NotesPolishAvailability = .available
-    /// The compose hand-off's delegate, retained for the hand-off's length:
-    /// the service's `delegate` is weak, and the delegate is the service's
-    /// only signal about the hand-off (`perform(withItems:)` answers no
-    /// Bool). It also retains the service, so the hand-off cannot die
-    /// mid-flight.
+    /// The compose hand-off's delegate, retained for the hand-off's length —
+    /// and while it is non-nil an attempt is pending: the Open Email Draft
+    /// button disables on it and `openEmail()` ignores a second activation,
+    /// so one attempt is in flight at a time and a second tap cannot replace
+    /// the retained delegate mid-flight. The service's `delegate` is weak;
+    /// the hand-off retains the service so it cannot die mid-flight.
     @State private var composeHandoff: ComposeHandoff?
     @FocusState private var focused: Stop?
     #if DEBUG
@@ -99,6 +104,11 @@ struct RecapSheet: View {
     static let staleReport = "Wording cleaned — your edits were kept."
     static let emailFailedReport = "The email draft could not be opened — Copy Recap is one tap away."
     static let emailOpenedReport = "The recap draft opened in your mail app."
+    /// Said when the hand-off succeeded but the writer edited the draft while
+    /// the mail app was opening: the mail app has the earlier wording, and
+    /// dismissing would have discarded the newer one — so the sheet stays and
+    /// a second tap hands the new words over.
+    static let emailStaleReport = "The email draft opened with your earlier wording — your edits are kept."
     static let copiedReport = "Copied"
 
     /// A successful polish replaces the body only when the body at request is
@@ -125,6 +135,16 @@ struct RecapSheet: View {
     /// technology say the same words (`TextField("")` vends no value of its
     /// own).
     static let emailBodyLabel = "Email body"
+
+    /// A compose success dismisses only while the live draft still equals the
+    /// snapshot the hand-off carried: the mail app has the snapshot's words,
+    /// and a dismissal would discard any newer ones. A changed draft keeps the
+    /// sheet, and its newer words.
+    static func emailDraftIsCurrent(
+        _ snapshot: ComposeSnapshot, recipient: String, subject: String, body: String
+    ) -> Bool {
+        snapshot == ComposeSnapshot(recipient: recipient, subject: subject, body: body)
+    }
 
     var body: some View {
         FormSheet(title: "Recap — 1:1 with \(target.personName)") {
@@ -160,6 +180,7 @@ struct RecapSheet: View {
                     Button("Open Email Draft") { openEmail() }
                         .buttonStyle(.borderless)
                         .keyboardShortcut(.defaultAction)
+                        .disabled(composeHandoff != nil)
                         .accessibilityIdentifier(TomIdentifiers.recapEmail)
                         .focused($focused, equals: .email)
                     Button("Copy Recap") { copyRecap() }
@@ -327,7 +348,17 @@ struct RecapSheet: View {
     /// for composeEmail, the draft opened in the mail app — and
     /// `didFailToShareItems` the hand-off failing, which keeps the sheet and
     /// the draft. The send itself belongs to the mail app.
+    ///
+    /// One attempt at a time: while a hand-off is out the button is disabled
+    /// and this guard answers the walk's direct activation — a second attempt
+    /// would replace the retained delegate mid-flight. The attempt carries a
+    /// snapshot of the draft, and the fields stay editable while the mail app
+    /// is opening: a success dismisses only while the live draft still equals
+    /// that snapshot (`emailDraftIsCurrent`), because the mail app has the
+    /// snapshot's words and a dismissal would discard any newer ones — a
+    /// changed draft keeps the sheet and says so.
     private func openEmail() {
+        guard composeHandoff == nil else { return }
         guard let recipientAddress = Self.emailRecipient(recipient) else {
             model.publish(Self.emailFailedReport)
             return
@@ -343,12 +374,21 @@ struct RecapSheet: View {
             model.publish(Self.emailFailedReport)
             return
         }
+        let snapshot = ComposeSnapshot(recipient: recipient, subject: subject, body: bodyText)
         let handoff = ComposeHandoff(service: service)
         handoff.onShare = {
-            model.publish(Self.emailOpenedReport)
-            dismiss()
+            composeHandoff = nil
+            if RecapSheet.emailDraftIsCurrent(
+                snapshot, recipient: recipient, subject: subject, body: bodyText
+            ) {
+                model.publish(Self.emailOpenedReport)
+                dismiss()
+            } else {
+                model.publish(Self.emailStaleReport)
+            }
         }
         handoff.onFail = {
+            composeHandoff = nil
             model.publish(Self.emailFailedReport)
         }
         composeHandoff = handoff
@@ -364,6 +404,16 @@ struct RecapSheet: View {
         pasteboard.setString(bodyText, forType: .string)
         model.publish(Self.copiedReport)
     }
+}
+
+/// The draft as it stood when a compose hand-off went out — the three fields
+/// exactly as the mail app received them. A value, not the sheet's state:
+/// the fields stay editable while the hand-off is out, and the success path
+/// compares the live draft against this before dismissing.
+struct ComposeSnapshot: Equatable {
+    let recipient: String
+    let subject: String
+    let body: String
 }
 
 /// The compose hand-off's delegate: `perform(withItems:)` answers no Bool,

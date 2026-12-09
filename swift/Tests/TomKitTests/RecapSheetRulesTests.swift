@@ -39,6 +39,10 @@ final class RecapSheetRulesTests: XCTestCase {
             "The email draft could not be opened — Copy Recap is one tap away."
         )
         XCTAssertEqual(RecapSheet.emailOpenedReport, "The recap draft opened in your mail app.")
+        XCTAssertEqual(
+            RecapSheet.emailStaleReport,
+            "The email draft opened with your earlier wording — your edits are kept."
+        )
         XCTAssertEqual(RecapSheet.copiedReport, "Copied")
         // The body field's heading and accessibility label are the same
         // pinned bytes — the flow test finds the heading by value, and a
@@ -53,6 +57,27 @@ final class RecapSheetRulesTests: XCTestCase {
         // report, so a late answer never lands on the screen beneath.
         XCTAssertTrue(RecapSheet.polishRequestIsLive(cancelled: false))
         XCTAssertFalse(RecapSheet.polishRequestIsLive(cancelled: true))
+    }
+
+    func testASuccessDismissesOnlyWhileTheDraftMatchesTheSnapshot() {
+        // A compose success dismisses only while the live draft still equals
+        // the snapshot the hand-off carried — the mail app has the snapshot's
+        // words, and dismissing a changed draft would discard the writer's
+        // newer edits. The one-attempt guard (a second activation is ignored
+        // while a hand-off is out) stays in the view, on `composeHandoff`.
+        let snapshot = ComposeSnapshot(recipient: "a@x.com", subject: "Recap", body: "words")
+        XCTAssertTrue(
+            RecapSheet.emailDraftIsCurrent(
+                snapshot, recipient: "a@x.com", subject: "Recap", body: "words"))
+        XCTAssertFalse(
+            RecapSheet.emailDraftIsCurrent(
+                snapshot, recipient: "b@x.com", subject: "Recap", body: "words"))
+        XCTAssertFalse(
+            RecapSheet.emailDraftIsCurrent(
+                snapshot, recipient: "a@x.com", subject: "Recap 2", body: "words"))
+        XCTAssertFalse(
+            RecapSheet.emailDraftIsCurrent(
+                snapshot, recipient: "a@x.com", subject: "Recap", body: "newer words"))
     }
 
     func testTheComposeHandoffRoutesTheServicesTwoSignals() throws {
