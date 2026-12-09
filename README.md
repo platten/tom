@@ -152,10 +152,13 @@ failed — your draft is untouched." — no automatic retries either way. The
 recap never persists: the meeting keeps its raw notes, and the draft lives
 only in the sheet.
 
-The seam keeps CI off the model and off Mail: `TOM_TEST_AI_RESPONSE`
-(`#if DEBUG`) decodes the recap JSON and feeds the shell's mock polisher,
-so `RecapFlowTests` drives prepare → polish → copy deterministically, and
-the hand-off itself is a hand check on a signed build, not an assumption.
+The seam keeps the recap's flow test off the model and off Mail:
+`TOM_TEST_AI_RESPONSE` (`#if DEBUG`) decodes the recap JSON and feeds the
+shell's mock polisher, so `RecapFlowTests` drives prepare → polish → copy
+deterministically. The UI suite runs on its own — deliberately not inside
+`dev.sh`, and CI runs only `dev.sh` — so neither the real model nor Mail is
+ever met on the automated path; the hand-off itself is a hand check on a
+signed build, not an assumption.
 
 The Items screen (`TomKitUI/ItemsView.swift`) is the rail's row between Due
 and Calendar: every open action item from every person, in the core's own
@@ -627,9 +630,9 @@ panels (the panel service otherwise remembers the last *committed* directory
 per bundle id across launches). No test ever touches the user's container or
 the real network — the scratch space is `/private/tmp/tom-ui-tests`, and the
 seams are the only doors into it. The
-release script proves the seams stayed home: every Mach-O in a release bundle
-must name none of the nine keys, and a bundle that names one is refused
-*before* it is signed.
+release script proves the seams stayed home: every Mach-O under the bundle's
+`Contents/MacOS` and `Contents/Frameworks` must name none of the nine keys,
+and a bundle that names one is refused *before* it is signed.
 
 ## Running the macOS app
 
