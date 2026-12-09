@@ -177,7 +177,8 @@ Research behind this design:
   `LanguageModelSession` per request, instructions below,
   `GenerationOptions(samplingMode: .greedy)`, `respond(to:generating:
   Recap.self)`, arrays mapped back into the draft's sections. One response at
-  a time per session; the sheet gates on `isResponding`.
+  a time is the sheet's gate, not the session's — sessions are per-call, so
+  nothing is shared to gate on.
 - The instructions (the spike's prompt plus both drift fixes):
 
   ```

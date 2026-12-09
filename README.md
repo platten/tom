@@ -143,7 +143,16 @@ hands the draft to the mail app — the human sends it, and TOM never claims
 the send. A recipient that trims to nothing, a missing sharing service, or
 a failed preflight all take the same report path — "The email draft could
 not be opened — Copy Recap is one tap away." — with the sheet kept and the
-draft alive. **Copy Recap** is the universal fallback: the pasteboard and
+draft alive. The report draws *inside* the sheet, not in the app's floating
+banners: the banners ride over the window beneath the modal sheet, and the
+very sentence that tells the writer what to do next would be hidden by the
+sheet it belongs to — only the two sentences that accompany a dismissal
+(the unreadable meeting, the opened draft) publish to the shell's queue.
+The hand-off's lifetime is the sheet's, like the polish request's: the
+first callback claims it and releases both captures, and leaving the sheet
+invalidates it, so a late answer — or a missing one — publishes and
+dismisses nothing over the screen beneath. **Copy Recap** is the universal
+fallback: the pasteboard and
 nothing else, so the model and the mail client are never consulted and the
 words on screen are exactly what gets copied. The degradation cases are
 byte-tested sentences: `.deviceNotEligible` hides Polish Wording entirely

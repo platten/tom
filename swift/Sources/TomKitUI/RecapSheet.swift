@@ -31,10 +31,20 @@ struct RecapTarget: Identifiable {
 /// a time, and the attempt carries a snapshot of the draft it hands over: a
 /// success that lands after newer edits keeps the sheet and says so, because
 /// dismissing would discard the writer's newer words and the mail app already
-/// has the older ones.
+/// has the older ones. The sheet's lifetime owns the hand-off too: leaving
+/// invalidates it and releases its captures, so a late answer — or a missing
+/// one — writes, publishes, and dismisses nothing over the screen beneath.
 ///
 /// **Copy Recap** consults nothing but the pasteboard — the model and the mail
 /// client are never asked, so the words on screen are exactly what gets copied.
+///
+/// **The sheet answers inside itself.** The sentences it owes while it stays
+/// open — a blocked activation, a kept edit, a copy, a failed polish — render
+/// in its own feedback line: the app's report banners float over the window
+/// *beneath* the modal sheet, hidden by the very sheet that owes them. Only
+/// the two sentences that accompany a dismissal (the unreadable meeting, the
+/// opened draft) publish to the shell's queue, where the banner is visible
+/// once the sheet is gone.
 ///
 /// Debug walk: stops `[recipient, subject, body, polish, email, copy, done]`,
 /// parked on its first; field stops park focus and select their whole text,
@@ -61,12 +71,22 @@ struct RecapSheet: View {
     /// Read fresh on appear — the Polish button hides entirely on
     /// `.deviceNotEligible`, and every tap rechecks the rest.
     @State private var polishAvailability: NotesPolishAvailability = .available
+    /// The sheet's own feedback line: what a door answers while the sheet
+    /// stays open — a blocked activation, a kept edit, a copy, a failed
+    /// polish. Rendered inside the sheet because the app's report banners
+    /// float over the window beneath the modal sheet, hidden by the very
+    /// sheet that owes them. nil shows nothing; a polish that re-renders the
+    /// body clears it — the success speaks for itself.
+    @State private var sheetFeedback: String?
     /// The compose hand-off's delegate, retained for the hand-off's length —
     /// and while it is non-nil an attempt is pending: the Open Email Draft
     /// button disables on it and `openEmail()` ignores a second activation,
     /// so one attempt is in flight at a time and a second tap cannot replace
     /// the retained delegate mid-flight. The service's `delegate` is weak;
-    /// the hand-off retains the service so it cannot die mid-flight.
+    /// the hand-off retains the service so it cannot die mid-flight. The
+    /// hand-off answers once — its first callback claims it and releases
+    /// both captures — and the sheet's disappearance invalidates it, so a
+    /// late answer after Done publishes and dismisses nothing.
     @State private var composeHandoff: ComposeHandoff?
     @FocusState private var focused: Stop?
     #if DEBUG
@@ -99,8 +119,8 @@ struct RecapSheet: View {
 
     // MARK: - The pinned statics (RecapSheetRulesTests)
 
-    /// Said when a polish succeeded but the writer's edits are older than the
-    /// request: the cleaned fields landed, the edited body did not.
+    /// Said when a polish succeeded but the writer's edits are newer than
+    /// the request: the cleaned fields landed, the edited body did not.
     static let staleReport = "Wording cleaned — your edits were kept."
     static let emailFailedReport = "The email draft could not be opened — Copy Recap is one tap away."
     static let emailOpenedReport = "The recap draft opened in your mail app."
@@ -111,10 +131,24 @@ struct RecapSheet: View {
     static let emailStaleReport = "The email draft opened with your earlier wording — your edits are kept."
     static let copiedReport = "Copied"
 
-    /// A successful polish replaces the body only when the body at request is
-    /// byte-identical to the body now — the writer touched nothing since.
+    /// A successful polish replaces the body only when the body at request
+    /// and the body now are the same string — the writer touched nothing
+    /// since.
     static func polishReplacesBody(bodyAtRequest: String?, bodyNow: String) -> Bool {
         bodyAtRequest == Optional(bodyNow)
+    }
+
+    /// A blocked compose activation's answer: the guidance the sheet renders
+    /// inside it — the failed-open sentence, the sheet's own answer where
+    /// the app's report banners would be hidden beneath the modal — and the
+    /// draft handed back exactly as it was given. A recipient that trims to
+    /// nothing is the block: the hand-off never reaches the mail app (so
+    /// this fact needs no Mail to test), the sheet keeps the writer's draft,
+    /// and the guidance is the only thing the blocked path writes.
+    static func blockedActivation(
+        recipient raw: String, draft: RecapDraft?
+    ) -> (guidance: String?, draft: RecapDraft?) {
+        (emailRecipient(raw) == nil ? emailFailedReport : nil, draft)
     }
 
     /// The recipient trimmed; blank is no recipient at all.
@@ -148,6 +182,16 @@ struct RecapSheet: View {
 
     var body: some View {
         FormSheet(title: "Recap — 1:1 with \(target.personName)") {
+            if let sheetFeedback {
+                // The sheet's own feedback line — the sentences it owes
+                // while it stays open, rendered where the modal cannot hide
+                // them (the shell's banners float beneath it).
+                Section {
+                    Text(sheetFeedback)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Section {
                 TextField("Recipient", text: $recipient, selection: $recipientSelection)
                     .accessibilityIdentifier(TomIdentifiers.recapRecipient)
@@ -217,10 +261,15 @@ struct RecapSheet: View {
             load()
         }
         .onDisappear {
-            // The sheet's lifetime owns the polish request: leaving cancels
-            // it, so a late answer never writes the body or publishes a
-            // report over the screen beneath.
+            // The sheet's lifetime owns both in-flight things: leaving
+            // cancels the polish request, and invalidates the compose
+            // hand-off — its callbacks capture the sheet's draft state, and
+            // a late answer after Done must neither write the body, publish
+            // a report, nor dismiss over the screen beneath. Releasing the
+            // hand-off here lets its captures go with it.
             polishTask?.cancel()
+            composeHandoff?.invalidate()
+            composeHandoff = nil
         }
         #if DEBUG
         .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
@@ -304,7 +353,7 @@ struct RecapSheet: View {
         let availability = model.notesPolisher.availability
         guard availability == .available else {
             if let sentence = notesPolishUnavailableSentence(availability) {
-                model.publish(sentence)
+                sheetFeedback = sentence
             }
             return
         }
@@ -323,16 +372,20 @@ struct RecapSheet: View {
                 ))
                 guard RecapSheet.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
                 if RecapSheet.polishReplacesBody(bodyAtRequest: bodyAtRequest, bodyNow: bodyText) {
+                    // The success speaks for itself: the body on screen is
+                    // the answer, and any earlier feedback is stale beside
+                    // it.
+                    sheetFeedback = nil
                     bodyText = recapBody(
                         roses: cleaned.roses, thorns: cleaned.thorns, helpNeeded: cleaned.helpNeeded)
                 } else {
-                    model.publish(Self.staleReport)
+                    sheetFeedback = Self.staleReport
                 }
             } catch {
                 guard RecapSheet.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
                 let failure = (error as? NotesPolishError).map(notesPolishFailureSentence)
                     ?? notesPolishFailureSentence(.failed)
-                model.publish(failure)
+                sheetFeedback = failure
             }
         }
     }
@@ -360,18 +413,22 @@ struct RecapSheet: View {
     private func openEmail() {
         guard composeHandoff == nil else { return }
         guard let recipientAddress = Self.emailRecipient(recipient) else {
-            model.publish(Self.emailFailedReport)
+            // The blocked activation: the guidance renders inside the sheet
+            // (the banners float beneath the modal), and the draft — every
+            // field of it — stays exactly as the writer left it: the blocked
+            // path hands no draft over, and rewrites nothing.
+            sheetFeedback = Self.blockedActivation(recipient: recipient, draft: nil).guidance
             return
         }
         guard let service = NSSharingService(named: .composeEmail) else {
-            model.publish(Self.emailFailedReport)
+            sheetFeedback = Self.emailFailedReport
             return
         }
         service.subject = subject
         service.recipients = [recipientAddress]
         let items = [NSItemProvider(object: bodyText as NSString)]
         guard service.canPerform(withItems: items) else {
-            model.publish(Self.emailFailedReport)
+            sheetFeedback = Self.emailFailedReport
             return
         }
         let snapshot = ComposeSnapshot(recipient: recipient, subject: subject, body: bodyText)
@@ -381,15 +438,18 @@ struct RecapSheet: View {
             if RecapSheet.emailDraftIsCurrent(
                 snapshot, recipient: recipient, subject: subject, body: bodyText
             ) {
+                // The one sentence that accompanies the dismissal: the
+                // sheet is gone when it lands, and the shell's banner is
+                // the visible surface then.
                 model.publish(Self.emailOpenedReport)
                 dismiss()
             } else {
-                model.publish(Self.emailStaleReport)
+                sheetFeedback = Self.emailStaleReport
             }
         }
         handoff.onFail = {
             composeHandoff = nil
-            model.publish(Self.emailFailedReport)
+            sheetFeedback = Self.emailFailedReport
         }
         composeHandoff = handoff
         service.delegate = handoff
@@ -398,11 +458,13 @@ struct RecapSheet: View {
 
     /// The pasteboard and nothing else — the words on screen are exactly
     /// what gets copied, and neither the model nor the mail client is asked.
+    /// The confirmation renders inside the sheet: the sheet stays open, and
+    /// the shell's banners float beneath it.
     private func copyRecap() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(bodyText, forType: .string)
-        model.publish(Self.copiedReport)
+        sheetFeedback = Self.copiedReport
     }
 }
 
@@ -423,24 +485,54 @@ struct ComposeSnapshot: Equatable {
 /// otherwise. It retains the service (the service's `delegate` is weak), so
 /// the hand-off cannot die mid-flight; the sheet retains it for the
 /// hand-off's length.
+///
+/// One-shot: the first callback to arrive claims the hand-off, releases both
+/// captures, and answers — the second signal on the same attempt is silence.
+/// And the sheet's disappearance calls `invalidate()`: the attempt is over,
+/// the captures (which hold the sheet's draft state) go, and whatever the
+/// mail app answers later — or never answers — publishes and dismisses
+/// nothing over the screen beneath.
 @MainActor
 final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     let service: NSSharingService
     var onShare: (@MainActor () -> Void)?
     var onFail: (@MainActor () -> Void)?
+    /// The one-shot latch: claimed by the first callback — or by the
+    /// sheet's disappearance, whichever comes first.
+    private var claimed = false
 
     init(service: NSSharingService) {
         self.service = service
         super.init()
     }
 
+    /// The sheet's disappearance: claim the hand-off and release both
+    /// captures, so a late callback answers nothing and the draft state the
+    /// closures hold can go.
+    func invalidate() {
+        claimed = true
+        onShare = nil
+        onFail = nil
+    }
+
     func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
-        onShare?()
+        answer(onShare)
     }
 
     func sharingService(
         _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error
     ) {
-        onFail?()
+        answer(onFail)
+    }
+
+    private func answer(_ callback: (@MainActor () -> Void)?) {
+        guard !claimed else { return }
+        claimed = true
+        // Release both captures before answering: the sheet keeps the
+        // hand-off only for the hand-off's length, and the attempt is over
+        // the moment it answers.
+        onShare = nil
+        onFail = nil
+        callback?()
     }
 }

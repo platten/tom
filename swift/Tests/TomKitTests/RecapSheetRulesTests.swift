@@ -14,7 +14,7 @@ final class RecapSheetRulesTests: XCTestCase {
         // The polish's input is always the stored note fields, never the
         // body — so a success only re-renders the body when the writer has
         // not touched it since the request went out (the body at request
-        // is byte-identical to the body now); an edited body keeps the
+        // and the body now are the same string); an edited body keeps the
         // writer's words and the sheet says so.
         XCTAssertTrue(RecapSheet.polishReplacesBody(bodyAtRequest: "same", bodyNow: "same"))
         XCTAssertFalse(RecapSheet.polishReplacesBody(bodyAtRequest: "same", bodyNow: "edited"))
@@ -85,19 +85,66 @@ final class RecapSheetRulesTests: XCTestCase {
         // callbacks are the service's only signal about the hand-off:
         // `didShareItems` the draft opened in the mail app,
         // `didFailToShareItems` it could not — and each must route to its
-        // own door, never swapped.
+        // own door, never swapped. One-shot: the first callback claims the
+        // hand-off, so the second signal on the same attempt is silence —
+        // each door is proven on its own attempt.
         let service = try XCTUnwrap(NSSharingService(named: .composeEmail))
-        let handoff = ComposeHandoff(service: service)
         var shared = false
         var failed = false
-        handoff.onShare = { shared = true }
-        handoff.onFail = { failed = true }
-        handoff.sharingService(service, didShareItems: [])
+        let shareHandoff = ComposeHandoff(service: service)
+        shareHandoff.onShare = { shared = true }
+        shareHandoff.onFail = { failed = true }
+        shareHandoff.sharingService(service, didShareItems: [])
         XCTAssertTrue(shared)
         XCTAssertFalse(failed)
-        handoff.sharingService(
+        shareHandoff.sharingService(
+            service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
+        XCTAssertFalse(failed, "a claimed hand-off answered twice")
+
+        let failHandoff = ComposeHandoff(service: service)
+        failHandoff.onShare = { shared = true }
+        failHandoff.onFail = { failed = true }
+        failHandoff.sharingService(
             service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
         XCTAssertTrue(failed)
+    }
+
+    func testAnInvalidatedComposeAttemptPublishesAndDismissesNothing() throws {
+        // The sheet's disappearance invalidates the hand-off: the attempt
+        // is over, both captures (which hold the sheet's draft state) are
+        // released, and whatever the mail app answers later — or never
+        // answers — finds a claimed hand-off and answers nothing. Neither
+        // the report nor the dismissal lands on the screen beneath.
+        let service = try XCTUnwrap(NSSharingService(named: .composeEmail))
+        let handoff = ComposeHandoff(service: service)
+        var ran = false
+        handoff.onShare = { ran = true }
+        handoff.onFail = { ran = true }
+        handoff.invalidate()
+        XCTAssertNil(handoff.onShare, "invalidate must release the captures")
+        XCTAssertNil(handoff.onFail)
+        handoff.sharingService(service, didShareItems: [])
+        handoff.sharingService(
+            service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
+        XCTAssertFalse(ran, "an invalidated attempt answered")
+    }
+
+    func testABlockedActivationAnswersInSheetWithTheDraftIntact() throws {
+        // A recipient that trims to nothing blocks the hand-off before the
+        // mail app is ever consulted — this test never needs Mail — and the
+        // sheet answers inside itself: the app's report banners float over
+        // the window beneath the modal sheet, hidden by the very sheet that
+        // owes them. The guidance is the pinned failed-open sentence, and
+        // it is the only thing the blocked path writes: the draft it was
+        // given comes back exactly as it went in.
+        let draft = makeRecapDraft(
+            roses: "- shipped the thing", thorns: "", helpNeeded: "",
+            personName: "Ada", occurredAt: Date(timeIntervalSince1970: 0))
+        let blocked = RecapSheet.blockedActivation(recipient: "   ", draft: draft)
+        XCTAssertEqual(blocked.guidance, RecapSheet.emailFailedReport)
+        XCTAssertEqual(blocked.draft, draft)
+        // A real recipient is no block: the hand-off goes out, no guidance.
+        XCTAssertNil(RecapSheet.blockedActivation(recipient: "ada@example.com", draft: draft).guidance)
     }
 
     func testTheRecapDoorNeedsOneNonBlankNoteField() {
