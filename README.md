@@ -138,12 +138,12 @@ The spike's two drifts (softened blockers, flattened first-person voice)
 are what the instructions fight, and the Edit | Preview toggle is what
 catches the rest: Polish Wording lives in the editor and polishes the
 three fields' *current* state, and a successful polish writes the cleaned
-words only while the writer has touched none of the three since — any of
-them edited while the response is in flight and the cleaned words land
-nowhere, all three keep the writer's words, and the card says "Wording
-cleaned — your edits were kept." The guard reads the three fields and
-nothing else: touching the summary or Other Notes mid-flight is not its
-business. Nothing persists until Save, and Cancel is the undo:
+words only while all three fields still hold their request-time values —
+one of them differing from its snapshot while the response is in flight
+and the cleaned words land nowhere, all three keep the writer's words,
+and the card says "Wording cleaned — your edits were kept." The guard
+reads the three fields and nothing else: touching the summary or Other
+Notes mid-flight is not its business. Nothing persists until Save, and Cancel is the undo:
 the cleanup writes the meeting's own fields, the only write-back the feature
 makes. A validly decoded answer can still drop a section — an empty array
 maps to `""` — so a section the source filled must come back filled or the
