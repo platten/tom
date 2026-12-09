@@ -26,7 +26,7 @@ import TomKit
 /// missing is no recipient, and Mail is the editor — and hands the draft to
 /// `NSSharingService.composeEmail` under the pinned subject; **Copy Recap**
 /// is the pasteboard beside it. All three fields trim-blank closes the door:
-/// the row is drawn disabled with its in-body reason, because the recap is
+/// the buttons give way to the in-body reason alone, because the recap is
 /// built from these three fields and nothing else. The answers — a copy, an
 /// opened draft, a failed open — render in-body near the row, not in the
 /// app's report banners: the banners ride over the window beneath this
@@ -108,7 +108,7 @@ struct MeetingView: View {
         }
     }
 
-    /// The gate over the loaded meeting — the row's `.disabled` and the
+    /// The gate over the loaded meeting — the email row's branch and the
     /// debug walk's activation share this one predicate. The walk dispatches
     /// a stop without checking availability (`FocusWalkModifier` fires
     /// `activate` on its tick), so a closed door must be guarded there too:
@@ -134,8 +134,8 @@ struct MeetingView: View {
     static let copiedReport = "Copied"
     /// The closed door's in-body reason: the recap is built from the three
     /// note fields and nothing else, so a meeting whose only words are
-    /// Other Notes (or none at all) gets the disabled row instead of the
-    /// doors.
+    /// Other Notes (or none at all) gets the reason alone in place of the
+    /// row's two buttons.
     static let recapClosedReason = "Nothing to recap — Roses, Thorns and Help Needed are all blank."
 
     /// The compose hand-off's To: the person's email trimmed. A blank or

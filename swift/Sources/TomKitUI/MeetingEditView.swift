@@ -291,8 +291,9 @@ struct MeetingEditView: View {
             // detail follow beside them, through `FocusWalkModifier` on this
             // chain, like every sheet here. The cleanup's availability is
             // rechecked on every display: a model that became ready
-            // re-enables the button here, and the tap is no longer the
-            // recheck.
+            // re-enables the button here; a tap re-reads and stores the
+            // fresh read too, so a rejection is witnessed on screen
+            // (`polish()`).
             focused = .summary
             polishAvailability = model.notesPolisher.availability
             load()
@@ -447,25 +448,30 @@ struct MeetingEditView: View {
     /// The caption under the grayed Polish Wording button — the reason the
     /// model cannot clean up right now. The button is always drawn (the
     /// dead sheet hid it on `.deviceNotEligible`; its absence is no longer
-    /// the explanation), so every unavailable case answers with a sentence:
-    /// `.deviceNotEligible` and the toggle-off case share the Apple
-    /// Intelligence sentence, `.modelNotReady` gets its own.
+    /// the explanation), so every unavailable case answers with a sentence.
+    /// The sentence's home stays the polisher's: `.appleIntelligenceNotEnabled`
+    /// and `.modelNotReady` answer with `notesPolishUnavailableSentence`
+    /// directly; `.deviceNotEligible` — where the polisher answers nil,
+    /// because the dead sheet explained itself by hiding the button — borrows
+    /// the toggle-off case's sentence: same advice, same bytes, one home.
     static func polishUnavailableCaption(_ availability: NotesPolishAvailability) -> String? {
         switch availability {
         case .available:
             return nil
-        case .deviceNotEligible, .appleIntelligenceNotEnabled:
-            return "Turn on Apple Intelligence in System Settings to clean up the wording."
-        case .modelNotReady:
-            return "The model isn't ready yet — try again in a moment."
+        case .deviceNotEligible:
+            return notesPolishUnavailableSentence(.appleIntelligenceNotEnabled)
+        case .appleIntelligenceNotEnabled, .modelNotReady:
+            return notesPolishUnavailableSentence(availability)
         }
     }
 
     /// Polish: recheck availability — the display is the recheck, but the
-    /// walk activates the action directly and the flag may have gone stale —
-    /// then run the model over the three fields' *current* state, and let
-    /// `polishReplacesFields` decide whether the cleaned words may land.
-    /// No automatic retries, either way.
+    /// walk activates the action directly and the flag may have gone stale;
+    /// the fresh read is *stored* before the guard, so a rejection updates
+    /// the button's own state (grayed, captioned) instead of passing in
+    /// silence — then run the model over the three fields' *current* state,
+    /// and let `polishReplacesFields` decide whether the cleaned words may
+    /// land. No automatic retries, either way.
     ///
     /// The request is tied to the sheet's lifetime: dismissal cancels it,
     /// and a cancelled request answers nothing — neither the fields nor a
@@ -476,11 +482,14 @@ struct MeetingEditView: View {
     private func polish() {
         guard !polishing else { return }
         let availability = model.notesPolisher.availability
-        guard availability == .available else {
-            // The caption under the grayed button already speaks; a walk
-            // activation finds nothing more to say.
-            return
-        }
+        // Store the fresh read before the guard. If availability dropped
+        // after the sheet was presented, the cached state that drives the
+        // button is stale: saving it now disables the button and draws its
+        // caption, so the rejection is witnessed on screen instead of a
+        // silent no-op. The `.onAppear` recheck stays for buttons already
+        // disabled.
+        polishAvailability = availability
+        guard availability == .available else { return }
         polishing = true
         let atRequest = RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
         polishTask = Task { @MainActor in
