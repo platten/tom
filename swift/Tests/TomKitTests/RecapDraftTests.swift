@@ -5,7 +5,7 @@ import XCTest
 /// The recap email's assembly contract: TOM owns the headings and their
 /// order, the three fields project to plain text through the same block
 /// parser the viewer renders with, and an all-blank meeting produces no
-/// draft at all (the viewer disables Prepare Recap on exactly this fact).
+/// draft at all (the viewer's email row disables on exactly this fact).
 final class RecapDraftTests: XCTestCase {
     /// A local instant from plain parts — `ymd` reads on `Calendar.current`,
     /// so the tests state moments on the same clock.
