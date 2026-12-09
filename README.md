@@ -97,6 +97,66 @@ each prefilled from what the detail line shows), because `update_person`
 overwrites both columns. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
 
+The recap email flows out of the saved-meeting viewer: its toolbar's
+**Prepare Recap** (between Edit and Done, enabled only when at least one of
+Roses, Thorns and Help Needed is non-blank) does the Edit handoff's exact
+dismiss-then-present move — one sheet at a time — and opens `RecapSheet`
+(`TomKitUI/RecapSheet.swift`), an editable draft of recipient, subject and
+body. What assembles is the three outcome fields and nothing else: **Other
+Notes** is structurally out of both the model input and the draft — the
+private field stays private — and the recipient is prefilled from the
+person's own `email`, never inferred from `CalendarEvent.attendees` (those
+are ICS attendees, lower-cased, not the meeting's people) and never passed
+to the model. The subject is a pinned sentence — `Recap: 1:1 with {person}
+— {YYYY-MM-DD}` — and the body is plain text, not markdown, because the
+email is the destination: TOM owns the headings ("Roses", "Thorns",
+"Help Needed") and their order, an empty section omits its heading, and the
+fields project through the same block parser the viewer renders with
+(`RecapDraft.swift` over `parseMarkdownBlocks`) so the raw and polished
+paths cannot drift. All three fields blank makes no draft at all — the
+door is disabled — and a meeting carrying only Other Notes gets no recap.
+
+**Polish Wording** is an optional step, never a prerequisite, and entirely
+on-device: `SystemLanguageModel`/`LanguageModelSession` behind the
+`MeetingNotesPolisher` seam (`NotesPolisher.swift`) — no network, no
+entitlement, sandbox-safe, measured at ~3 s per call on this machine. One
+request gets one fresh session with greedy sampling (a copyedit has one
+right answer; temperature would only re-roll wording the writer already
+chose), a copyedit-only instruction set — the hardware spike's prompt plus
+both drift fixes, keep the writer's first-person voice and do not soften a
+blocker — and `@Generable` structured output whose `@Guide` descriptions
+name each section, so the boundary instruction has structure behind it.
+The spike's two drifts (softened blockers, flattened first-person voice)
+are what the instructions fight, and the editable preview is what catches
+the rest: polish always cleans the *stored* fields, never the edited body,
+and a successful polish re-renders the body only while the writer has
+touched nothing since — an edited body keeps the writer's words and the
+sheet says "Wording cleaned — your edits were kept."
+
+**Open Email Draft** is labeled that way because that is what it is:
+`NSSharingService.composeEmail` pre-fills the recipient and subject and
+hands the draft to the mail app — the human sends it, and TOM never claims
+the send. A recipient that trims to nothing, a missing sharing service, or
+a failed preflight all take the same report path — "The email draft could
+not be opened — Copy Recap is one tap away." — with the sheet kept and the
+draft alive. **Copy Recap** is the universal fallback: the pasteboard and
+nothing else, so the model and the mail client are never consulted and the
+words on screen are exactly what gets copied. The degradation cases are
+byte-tested sentences: `.deviceNotEligible` hides Polish Wording entirely
+(the button's absence is the explanation), while the transient cases stay
+tappable because the tap *is* the recheck — "Turn on Apple Intelligence in
+System Settings to clean up the wording." and "The model isn't ready yet —
+try again in a moment." A failed polish says "The model is busy — your
+draft is untouched; try again later." (rate limit) or "Wording cleanup
+failed — your draft is untouched." — no automatic retries either way. The
+recap never persists: the meeting keeps its raw notes, and the draft lives
+only in the sheet.
+
+The seam keeps CI off the model and off Mail: `TOM_TEST_AI_RESPONSE`
+(`#if DEBUG`) decodes the recap JSON and feeds the shell's mock polisher,
+so `RecapFlowTests` drives prepare → polish → copy deterministically, and
+the hand-off itself is a hand check on a signed build, not an assumption.
+
 The Items screen (`TomKitUI/ItemsView.swift`) is the rail's row between Due
 and Calendar: every open action item from every person, in the core's own
 priority order (pinned first, then carry count, then oldest — `list_open_items`
@@ -558,13 +618,17 @@ to a scratch directory (and is what a seed needs — `TOM_TEST_SEED` alone is
 `TOM_TEST_FEED_SPEC` starts an in-app canned feed server (the app hosts it
 because the XCUITest runner is sandboxed without `network.server` and cannot
 bind a port at all), `TOM_TEST_SECTION` opens a named rail section on the
-first frame, and `TOM_TEST_PANEL_DIR`/`TOM_TEST_PANEL_FILE` steer the save/open
+first frame, `TOM_TEST_CALENDAR_MONTH` opens the Calendar on a named
+month, `TOM_TEST_AI_RESPONSE` feeds the recap flow's mocked model answer
+(part of `enabled`'s set, like the database and feed seams: a launch that
+named the model's answer is a test launch too), and `TOM_TEST_PANEL_DIR`/
+`TOM_TEST_PANEL_FILE` steer the save/open
 panels (the panel service otherwise remembers the last *committed* directory
 per bundle id across launches). No test ever touches the user's container or
 the real network — the scratch space is `/private/tmp/tom-ui-tests`, and the
 seams are the only doors into it. The
 release script proves the seams stayed home: every Mach-O in a release bundle
-must name none of the seven keys, and a bundle that names one is refused
+must name none of the nine keys, and a bundle that names one is refused
 *before* it is signed.
 
 ## Running the macOS app
