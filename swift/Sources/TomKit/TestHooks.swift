@@ -141,7 +141,10 @@ public enum TestHooks {
         guard let data = raw.data(using: .utf8),
               let sections = try? JSONDecoder().decode(RecapSections.self, from: data)
         else {
-            NSLog("TOM ignored a malformed TOM_TEST_AI_RESPONSE: \(raw)")
+            // The key only: the payload is the malformed value, and feeding
+            // it through NSLog's format string would let a stray `%` in the
+            // writer's answer eat the diagnostic.
+            NSLog("TOM ignored a malformed TOM_TEST_AI_RESPONSE")
             return nil
         }
         return sections
