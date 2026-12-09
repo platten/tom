@@ -6,13 +6,14 @@ import Foundation
 // paths cannot drift. The email's body renders to HTML (`recapHTML`) — the
 // mail client receives the writer's formatting, not its markers — while the
 // pasteboard keeps the plain projection (`recapBody`) for Copy Recap. One
-// tokenizer feeds both: `inlineRuns` below is the single token walk, so the
-// two projections cannot drift from each other or from the parser. The one
-// deliberate asymmetry is the base Copy contract: star delimiters strip in
-// the plain projection, underscore ones stay literal — so the shared walk
-// styles `_`/`__` in HTML and the plain projection re-emits them as their
-// literal text. Other Notes is structurally out: the recap is about the
-// meeting's outcomes, not its transcript.
+// tokenizer feeds both: `tokenizeInline` + `pairDelimiters` below are the
+// single token walk — the plain projection emits the tokens' source under
+// the base Copy contract (paired star delimiters and code backticks strip,
+// every `_` stays literal, links become `text (url)`), the HTML projection
+// builds styled runs from the same tokens. The one deliberate asymmetry:
+// underscores style in the HTML and stay literal in the plain projection.
+// Other Notes is structurally out: the recap is about the meeting's
+// outcomes, not its transcript.
 
 /// The three note fields as values — the polisher seam's currency. `Codable`
 /// because the hook decodes it; the explicit public init because a Codable
@@ -97,49 +98,61 @@ private func projectMarkdown(_ text: String) -> String {
     return lines.joined(separator: "\n")
 }
 
-/// Inline markdown → plain text: the runs' text, a link's target written
-/// once after its display (`text (url)`). The styling flags ride along for
-/// the HTML projection; this one drops them — the markers strip. The one
-/// exception is the base Copy contract's asymmetry: star delimiters strip,
-/// underscore ones stay literal, so the shared walk consumed `_`/`__` for
-/// the HTML's benefit and this projection re-emits them at the
-/// underscore-emphasis span boundaries.
+/// Inline markdown → plain text: the source's own text under the base Copy
+/// contract — paired star delimiters and code-span backticks strip,
+/// everything else (including every `_`, paired or not) stays verbatim, and
+/// a link's target is written once after its display (`text (url)`). This
+/// walks the same tokens the HTML projection's runs are built from and emits
+/// each token's source, so parity with the base is structural: there are no
+/// style booleans to re-derive markers from, and a marker that lived inside
+/// a link label or beside an unmatched delimiter stays where the source
+/// put it.
 private func projectInline(_ text: String) -> String {
-    var out = ""
-    var prevStrongUnder = false
-    var prevEmphasisUnder = false
-    for run in inlineRuns(text) {
-        if run.strongByUnderscore != prevStrongUnder {
-            if prevStrongUnder { out += "__" }
-            if run.strongByUnderscore { out += "__" }
-        }
-        if run.emphasisByUnderscore != prevEmphasisUnder {
-            if prevEmphasisUnder { out += "_" }
-            if run.emphasisByUnderscore { out += "_" }
-        }
-        out += run.text
-        if run.closesLink, let url = run.url {
-            out += " (\(url))"
-        }
-        prevStrongUnder = run.strongByUnderscore
-        prevEmphasisUnder = run.emphasisByUnderscore
+    let tokens = tokenizeInline(text)
+    let pairs = pairDelimiters(tokens)
+    var openedAs = [Int](repeating: 0, count: tokens.count)
+    var closedAs = [Int](repeating: 0, count: tokens.count)
+    for (opener, closer, length, _) in pairs {
+        openedAs[opener] += length
+        closedAs[closer] += length
     }
-    if prevStrongUnder { out += "__" }
-    if prevEmphasisUnder { out += "_" }
+    var out = ""
+    for (i, token) in tokens.enumerated() {
+        switch token {
+        case .text(let s), .code(let s):
+            out += s
+        case .delimiter(let character, let count, _, _):
+            // Underscores are always literal; a star's paired characters
+            // strip, its unpaired leftovers stay text.
+            if character == "_" {
+                out += String(repeating: character, count: count)
+            } else {
+                let leftover = count - openedAs[i] - closedAs[i]
+                if leftover > 0 { out += String(repeating: character, count: leftover) }
+            }
+        case .link(let linkText, let url):
+            let display = projectInline(linkText)
+            if url.isEmpty {
+                out += display
+            } else if display.isEmpty {
+                out += url
+            } else {
+                out += display + " (\(url))"
+            }
+        }
+    }
     return out
 }
 
 // MARK: - The one token walk
 
 /// One styled run of inline markdown's output: its text and the styling it
-/// sits in. Both projections consume runs — the plain one concatenates the
-/// text (a link's target written once after its display), the HTML one
-/// wraps each run in its tags — so the flanked-run pairing has one home and
-/// the two projections cannot drift.
+/// sits in. The HTML projection consumes runs and wraps each in its tags —
+/// so the flanked-run pairing has one home and the two projections cannot
+/// drift. The plain projection reads the same tokens' source instead (see
+/// `projectInline`).
 struct InlineRun {
     var text: String
-    var strong: Bool
-    var emphasis: Bool
     /// A code span's verbatim content.
     var code: Bool
     /// Non-nil on a link's display runs: the target both projections
@@ -153,14 +166,13 @@ struct InlineRun {
     /// styled, and never merges two adjacent links (same URL or not). Nil
     /// outside a link's display.
     var linkID: Int?
-    /// Whether this run's bold came from `_`/`__` delimiters rather than
-    /// `*`/`**`. The two projections render an underscore-delimited span
-    /// differently — the plain one keeps the underscores literal (the base
-    /// Copy contract strips only star delimiters), the HTML styles it — so
-    /// the run records the origin. Star-originated or unstyled: false.
-    var strongByUnderscore: Bool = false
-    /// Whether this run's italic came from `_` rather than `*`. Ditto.
-    var emphasisByUnderscore: Bool = false
+    /// The emphasis spans this run sits in, outermost first — each an open
+    /// delimiter's width (2 bold, 1 italic) and the character that opened
+    /// it. The HTML projection orders `<strong>`/`<em>` by it, so the
+    /// source's nesting survives the anchor: a style spanning a link stays
+    /// open across it, and a label's internal styling nests inside. Style
+    /// booleans alone cannot say which span is outside.
+    var emphasisSpans: [(length: Int, character: Character)] = []
 }
 
 /// Inline markdown → styled runs: the one token walk. Tokenizes, pairs the
@@ -188,61 +200,50 @@ func inlineRuns(_ text: String) -> [InlineRun] {
     }
 
     // The pairing walk's stack discipline nests every pair, so the active
-    // lengths reconstruct each run's emphasis: a token's own closes apply
+    // stack reconstructs each run's emphasis: a token's own closes apply
     // before its content, its opens after — a run that closes one pair and
     // opens another keeps its leftover characters between the two, as text.
+    // Each run snapshots the stack as its `emphasisSpans`, outermost first:
+    // the HTML projection's tag order reads it, so the source's nesting
+    // survives the anchor (a spanning style stays open, a label's internal
+    // style nests inside).
     var runs: [InlineRun] = []
     var nextLinkID = 0
     var active: [(length: Int, character: Character)] = []
     for (i, token) in tokens.enumerated() {
         for _ in closesAt[i] { active.removeLast() }
-        let strong = active.contains { $0.length == 2 }
-        let emphasis = active.contains { $0.length == 1 }
-        // The delimiter character behind each emphasis: the plain
-        // projection's base contract strips star delimiters and keeps
-        // underscore ones literal, so a run records whether its bold/italic
-        // came from `_` (the HTML styles both characters alike).
-        let strongByUnderscore = active.contains { $0.length == 2 && $0.character == "_" }
-        let emphasisByUnderscore = active.contains { $0.length == 1 && $0.character == "_" }
+        let emphasisSpans = active
         switch token {
         case .text(let s):
             runs.append(InlineRun(
-                text: s, strong: strong, emphasis: emphasis,
-                code: false, url: nil, closesLink: false,
-                strongByUnderscore: strongByUnderscore, emphasisByUnderscore: emphasisByUnderscore))
+                text: s, code: false, url: nil, closesLink: false,
+                emphasisSpans: emphasisSpans))
         case .code(let s):
             runs.append(InlineRun(
-                text: s, strong: strong, emphasis: emphasis,
-                code: true, url: nil, closesLink: false,
-                strongByUnderscore: strongByUnderscore, emphasisByUnderscore: emphasisByUnderscore))
+                text: s, code: true, url: nil, closesLink: false,
+                emphasisSpans: emphasisSpans))
         case .delimiter(let character, let count, _, _):
             let leftover = count - openedAs[i] - closedAs[i]
             if leftover > 0 {
                 runs.append(InlineRun(
                     text: String(repeating: character, count: leftover),
-                    strong: strong, emphasis: emphasis,
                     code: false, url: nil, closesLink: false,
-                    strongByUnderscore: strongByUnderscore, emphasisByUnderscore: emphasisByUnderscore))
+                    emphasisSpans: emphasisSpans))
             }
         case .link(let linkText, let url):
             let id = nextLinkID
             nextLinkID += 1
             let inner = inlineRuns(linkText)
             if url.isEmpty {
-                runs.append(contentsOf: inner.map {
-                    inheriting($0, strong: strong, emphasis: emphasis,
-                               strongByUnderscore: strongByUnderscore, emphasisByUnderscore: emphasisByUnderscore)
-                })
+                runs.append(contentsOf: inner.map { inheriting($0, outerSpans: active) })
             } else if inner.allSatisfy({ $0.text.isEmpty }) {
                 // An empty display keeps the URL alone.
                 runs.append(InlineRun(
-                    text: url, strong: strong, emphasis: emphasis,
-                    code: false, url: nil, closesLink: false, linkID: nil,
-                    strongByUnderscore: strongByUnderscore, emphasisByUnderscore: emphasisByUnderscore))
+                    text: url, code: false, url: nil, closesLink: false,
+                    linkID: nil, emphasisSpans: active))
             } else {
                 for run in inner {
-                    var display = inheriting(run, strong: strong, emphasis: emphasis,
-                                             strongByUnderscore: strongByUnderscore, emphasisByUnderscore: emphasisByUnderscore)
+                    var display = inheriting(run, outerSpans: active)
                     display.url = url
                     display.linkID = id
                     runs.append(display)
@@ -262,28 +263,25 @@ func inlineRuns(_ text: String) -> [InlineRun] {
 }
 
 /// The surrounding emphasis a link's display runs inherit: the recursion
-/// parses the display on its own, so the outer styling is folded back in
-/// here — `*see [docs](url)*` styles the link too — including the delimiter
-/// origin the plain projection's underscore rule keys on.
+/// parses the display on its own, so the outer spans are folded back in
+/// ahead of the display's own — outermost first — `*see [docs](url)*`
+/// styles the link too, and a label's internal styling nests inside.
 private func inheriting(
-    _ run: InlineRun, strong: Bool, emphasis: Bool,
-    strongByUnderscore: Bool, emphasisByUnderscore: Bool
+    _ run: InlineRun, outerSpans: [(length: Int, character: Character)]
 ) -> InlineRun {
     var run = run
-    if strong, !run.strong { run.strongByUnderscore = strongByUnderscore }
-    run.strong = run.strong || strong
-    if emphasis, !run.emphasis { run.emphasisByUnderscore = emphasisByUnderscore }
-    run.emphasis = run.emphasis || emphasis
+    run.emphasisSpans = outerSpans + run.emphasisSpans
     return run
 }
 
 /// Pairs the flanked delimiter runs on a stack — inner pairs close
 /// inner-first, only like characters pair (`*` with `*`, `_` pairs `_`),
-/// and a run that opens or closes nothing is text. Each pair carries the
-/// `length` both sides spend (1 italic, 2 bold) and the delimiter's
-/// `character`: the plain projection strips star delimiters and keeps
-/// underscore ones literal, the HTML one styles both. A shared `***` can
-/// close either first; unspent characters stay text.
+/// and a run that opens or closes nothing is text. A closer reaches past
+/// openers of other characters to the nearest like-character opener, so an
+/// unmatched `_` opener never blocks a later `*` closer from its `*`
+/// (`*one _two*` emphasizes). Each pair carries the `length` both sides
+/// spend (1 italic, 2 bold) and the delimiter's `character`. A shared `***`
+/// can close either first; unspent characters stay text.
 private func pairDelimiters(_ tokens: [InlineToken]) -> [(opener: Int, closer: Int, length: Int, character: Character)] {
     var pairs: [(opener: Int, closer: Int, length: Int, character: Character)] = []
     var stack: [(token: Int, length: Int, character: Character)] = []
@@ -291,18 +289,20 @@ private func pairDelimiters(_ tokens: [InlineToken]) -> [(opener: Int, closer: I
         guard case .delimiter(let character, let count, let canOpen, let canClose) = token else { continue }
         var remaining = count
         if canClose {
-            while remaining > 0, let top = stack.last {
-                // A closer only spends an opener of its own character.
-                guard top.character == character else { break }
+            while remaining > 0,
+                  let matchIndex = stack.lastIndex(where: { $0.character == character }) {
+                let top = stack[matchIndex]
                 let length = min(remaining, top.length, 2)
                 // A lone closer cannot split a bold-only opener.
                 if length == 1, top.length.isMultiple(of: 2) { break }
-                stack.removeLast()
+                if top.length > length {
+                    // A partly spent opener stays on the stack, reduced.
+                    stack[matchIndex] = (token: top.token, length: top.length - length, character: character)
+                } else {
+                    stack.remove(at: matchIndex)
+                }
                 pairs.append((opener: top.token, closer: i, length: length, character: character))
                 remaining -= length
-                if top.length > length {
-                    stack.append((token: top.token, length: top.length - length, character: character))
-                }
             }
         }
         if remaining > 0, canOpen {
@@ -327,6 +327,8 @@ private enum InlineToken {
 /// *matching* `)`, parens included; a delimiter run is every consecutive
 /// `*` or `_`, flagged by its flanking — openable when a non-space
 /// non-punctuation follows (or a boundary does), closable on the mirror.
+/// The one exception is CommonMark's intraword `_` exemption: a `_`
+/// between two word characters is neither (an intraword `*` still flanks).
 private func tokenizeInline(_ text: String) -> [InlineToken] {
     let chars = Array(text)
     var tokens: [InlineToken] = []
@@ -377,11 +379,23 @@ private func tokenizeInline(_ text: String) -> [InlineToken] {
             flush()
             let prev = i > 0 ? chars[i - 1] : nil
             let next = runEnd < chars.count ? chars[runEnd] : nil
+            let leftFlanking = next.map { !$0.isWhitespace && (!isPunctuationish($0) || (prev.map { $0.isWhitespace || isPunctuationish($0) } ?? true)) } ?? false
+            let rightFlanking = prev.map { !$0.isWhitespace && (!isPunctuationish($0) || (next.map { $0.isWhitespace || isPunctuationish($0) } ?? true)) } ?? false
+            // CommonMark's intraword exemption: a `_` between two word
+            // characters neither opens nor closes emphasis, so
+            // `snake_case` stays literal in both projections. Stars keep
+            // the plain flanking rule — an intraword `*` still styles
+            // (TOM's contract).
+            func isWordChar(_ c: Character?) -> Bool {
+                guard let c else { return false }
+                return !c.isWhitespace && !isPunctuationish(c)
+            }
+            let intrawordUnderscore = ch == "_" && isWordChar(prev) && isWordChar(next)
             tokens.append(.delimiter(
                 character: ch,
                 count: runEnd - i,
-                canOpen: next.map { !$0.isWhitespace && (!isPunctuationish($0) || prev.map { $0.isWhitespace || isPunctuationish($0) } ?? true) } ?? false,
-                canClose: prev.map { !$0.isWhitespace && (!isPunctuationish($0) || next.map { $0.isWhitespace || isPunctuationish($0) } ?? true) } ?? false))
+                canOpen: !intrawordUnderscore && leftFlanking,
+                canClose: !intrawordUnderscore && rightFlanking))
             i = runEnd
             continue
         }

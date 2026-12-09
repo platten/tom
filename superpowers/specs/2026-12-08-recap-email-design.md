@@ -379,14 +379,19 @@ formatting gone.
   so no two adjacent blocks can merge (the finding-2 lesson, carried over).
 - **One tokenizer, two projections.** The plain projection's inline walk —
   verbatim zones for link targets and code spans, depth-counted parens,
-  flanked delimiter runs — is refactored into `inlineRuns`, the single token
-  walk; both projections consume its runs, so neither can drift from the
-  other or from the parser. Exact-output tests pin both projections against
-  the same inputs (the drift guard). The one deliberate asymmetry: the token
-  walk recognizes both delimiter characters (`*` and `_`, same flanking
-  rules), the plain projection's rendering is star-only (star delimiters
-  strip, underscore ones stay literal — the base Copy contract), and the
-  HTML projection styles both (`<strong>`/`<em>`).
+  flanked delimiter runs — is refactored into the single token walk
+  (`tokenizeInline` + `pairDelimiters`); the plain projection emits the
+  tokens' source under the base Copy contract, the HTML projection builds
+  styled runs from the same tokens, so neither can drift from the other or
+  from the parser. Exact-output tests pin both projections against the same
+  inputs (the drift guard). The one deliberate asymmetry: the token walk
+  recognizes both delimiter characters (`*` and `_`), the plain projection's
+  rendering is star-only (star delimiters strip, underscore ones stay
+  literal — the base Copy contract), and the HTML projection styles both
+  (`<strong>`/`<em>`). One shared exemption from the flanking rules: an
+  intraword `_` (between two word characters) is neither opener nor closer —
+  CommonMark's rule, matching the viewer — so `snake_case` stays literal in
+  both projections; an intraword `*` still styles (TOM's own contract).
 - **Copy Recap stays plain.** The pasteboard keeps `.string` with
   `recapBody` — the ask named the email, not the copy.
 - **The hand-off rides HTML.** `openEmail` registers the item as

@@ -88,11 +88,11 @@ private func htmlBlocks(_ blocks: [MarkdownBlock]) -> [String] {
 /// styling stack — so emphasis spanning a link (`` *see [docs](url)* ``)
 /// stays open across it — and at a link boundary the styling that ends
 /// closes *before* the anchor opens, so an anchor never wraps a style that
-/// already ended (crossed tags). Inside a label (and between runs), the
-/// styling tags nest by the pinned prefix walk: `<strong>`, `<em>`,
-/// `<code>`, outermost first, closing from the divergence point inward-out
-/// and reopening what is missing, because a run's flags do not record the
-/// source's nesting order and the orders render alike.
+/// already ended (crossed tags). The styling tags nest in the source's own
+/// order — `emphasisSpans` is outermost first — so a span wrapping a link
+/// stays open across the anchor and a label's internal styling closes
+/// inside it; between runs the prefix walk closes from the divergence point
+/// inward-out and reopens what is missing.
 private func inlineHTML(_ text: String) -> String {
     var out = ""
     var open: [(open: String, close: String)] = []
@@ -161,12 +161,17 @@ private func inlineHTML(_ text: String) -> String {
     return out
 }
 
-/// The styling tags one run wants, outermost first — the pinned order. The
-/// link's anchor is not here: it wraps the whole label by link identity.
+/// The styling tags one run wants, in the source's own nesting order —
+/// `emphasisSpans` is outermost first (2 bold, 1 italic), so a span that
+/// wraps a link stays outside the anchor and a label's internal styling
+/// nests inside it; the booleans alone cannot say which is outside. Code is
+/// always innermost. The link's anchor is not here: it wraps the whole
+/// label by link identity.
 private func styleTags(for run: InlineRun) -> [(open: String, close: String)] {
     var tags: [(open: String, close: String)] = []
-    if run.strong { tags.append(("<strong>", "</strong>")) }
-    if run.emphasis { tags.append(("<em>", "</em>")) }
+    for span in run.emphasisSpans {
+        tags.append(span.length == 2 ? ("<strong>", "</strong>") : ("<em>", "</em>"))
+    }
     if run.code { tags.append(("<code>", "</code>")) }
     return tags
 }

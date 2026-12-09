@@ -102,6 +102,19 @@ final class RecapHTMLTests: XCTestCase {
             "*see [docs](https://x) and more*", plain: "see docs (https://x) and more",
             html: "<p><em>see <a href=\"https://x\">docs</a> and more</em></p>"
         )
+        // A style that ends INSIDE a link's label closes inside the anchor
+        // (round-3 finding): the spanning emphasis stays open across the
+        // anchor, the label's internal styling nests inside it — no crossed
+        // tags, no style closing after `</a>`.
+        assertBothProjections(
+            "*see [a __b__ c](https://x) more*", plain: "see a __b__ c (https://x) more",
+            html: "<p><em>see <a href=\"https://x\">a <strong>b</strong> c</a> more</em></p>"
+        )
+        // The mirror: strong spans the anchor, the label's italic nests.
+        assertBothProjections(
+            "**see [a *b* c](https://x) more**", plain: "see a b c (https://x) more",
+            html: "<p><strong>see <a href=\"https://x\">a <em>b</em> c</a> more</strong></p>"
+        )
         // Styling that ends at the link boundary closes BEFORE the anchor
         // opens — no crossed tags: `` `code`[label](url) `` must not emit
         // `<code>code<a …></code>label</a>`.
@@ -121,13 +134,15 @@ final class RecapHTMLTests: XCTestCase {
             "**bold**, *italic*, and `code`", plain: "bold, italic, and code",
             html: "<p><strong>bold</strong>, <em>italic</em>, and <code>code</code></p>"
         )
-        // The asymmetry (round-2 ruling): the token walk is shared and the
-        // HTML styles both delimiter characters, but the base Copy contract
-        // strips star delimiters and keeps underscore ones literal — so the
-        // plain projection re-emits `_`/`__` as text while the HTML renders
-        // `<em>`/`<strong>`. Underscore runs pair under the same flanking
-        // rules as stars — an intraword `_` pair included — and the plain
-        // projection's bytes stay the base's either way.
+        // The asymmetry (round-2 ruling, round-3 refined): the token walk is
+        // shared and the HTML styles both delimiter characters, but the base
+        // Copy contract strips star delimiters and keeps underscore ones
+        // literal — the plain projection emits the source's underscores, the
+        // HTML renders `<em>`/`<strong>`. Underscore runs pair under the
+        // same flanking rules as stars EXCEPT the intraword exemption
+        // (round-3 ruling, matching the viewer): a `_` between two word
+        // characters is neither opener nor closer, so `snake_case` stays
+        // literal in both; an intraword `*` still styles (TOM's contract).
         assertBothProjections(
             "__bold__ and _em_", plain: "__bold__ and _em_",
             html: "<p><strong>bold</strong> and <em>em</em></p>"
@@ -138,7 +153,20 @@ final class RecapHTMLTests: XCTestCase {
         )
         assertBothProjections(
             "snake_case_word", plain: "snake_case_word",
-            html: "<p>snake<em>case</em>word</p>"
+            html: "<p>snake_case_word</p>"
+        )
+        // The base Copy contract's parity is universal, not corpus luck
+        // (round-3 finding): markers keep the source's place — an
+        // underscore span inside a link label copies with its underscores
+        // attached to the label, and nested underscore spans keep every
+        // inner marker. The HTML styles them.
+        assertBothProjections(
+            "[_docs_](https://x)", plain: "_docs_ (https://x)",
+            html: "<p><a href=\"https://x\"><em>docs</em></a></p>"
+        )
+        assertBothProjections(
+            "_a _b_ c_", plain: "_a _b_ c_",
+            html: "<p><em>a <em>b</em> c</em></p>"
         )
         // The code span's `*` is verbatim — the tags wrap, the content survives.
         assertBothProjections(
@@ -171,16 +199,18 @@ final class RecapHTMLTests: XCTestCase {
         )
         assertBothProjections(
             "*outer **inner***", plain: "outer inner",
-            html: "<p><em>outer </em><strong><em>inner</em></strong></p>"
+            html: "<p><em>outer <strong>inner</strong></em></p>"
         )
         // A shared `***` opener splits into its units; the closers spend
         // them in the order they meet, and the tail keeps the styling the
         // still-open units carry — the `**` closer leaves the italic open
-        // (so the bold closes and the italic reopens around the tail), the
-        // `*` closer leaves the bold open (so the tail stays inside it).
+        // around the tail (the bold closes inside it), the `*` closer
+        // leaves the bold open around the tail. The runs carry the
+        // source's nesting order, so the tags nest the way the source
+        // nested: whichever unit closes LAST is outermost.
         assertBothProjections(
             "***both** italic*", plain: "both italic",
-            html: "<p><strong><em>both</em></strong><em> italic</em></p>"
+            html: "<p><em><strong>both</strong> italic</em></p>"
         )
         assertBothProjections(
             "***both* bold**", plain: "both bold",
@@ -205,6 +235,13 @@ final class RecapHTMLTests: XCTestCase {
         assertBothProjections(
             "*word_", plain: "*word_",
             html: "<p>*word_</p>"
+        )
+        // The mirror (round-3 finding): an unmatched `_` opener must not
+        // block a later `*` closer from reaching its `*` opener — the star
+        // emphasis pairs across it, the `_` stays literal inside.
+        assertBothProjections(
+            "*one _two*", plain: "one _two",
+            html: "<p><em>one _two</em></p>"
         )
     }
 

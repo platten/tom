@@ -131,14 +131,21 @@ is emitted per recap section, the writer's heading block per parsed block, so
 the two stay structurally apart even at the same level), lists as
 `<ul>`/`<ol>`, quotes, rules, paragraphs, bold/italic/code/links, `&`/`<`/`>`
 escaped, everything outside the subset degrading to escaped paragraph text.
-One tokenizer feeds both projections — `inlineRuns` in `RecapDraft.swift` is
-the single token walk — so the raw and polished paths cannot drift, and
-**Copy Recap** stays plain: the pasteboard keeps `recapBody`'s stripped text
-— the ask that moved the email to HTML named the email, not the copy. The one
-deliberate asymmetry the shared walk carries: the token walk recognizes both
-delimiter characters (`*` and `_`, the same flanking rules) and the HTML
-projection styles both, but the plain projection strips star delimiters and
-keeps underscore ones literal — the base Copy bytes are the contract. Empty
+One tokenizer feeds both projections — `tokenizeInline` + `pairDelimiters`
+in `RecapDraft.swift` are the single token walk: the plain projection emits
+the tokens' source, the HTML projection builds styled runs from the same
+tokens — so the raw and polished paths cannot drift, and **Copy Recap**
+stays plain: the pasteboard keeps `recapBody`'s stripped text — the ask that
+moved the email to HTML named the email, not the copy. The plain
+projection's output is the source under the base Copy contract: paired star
+delimiters and code backticks strip, everything else stays verbatim. The one
+deliberate asymmetry: the token walk recognizes both delimiter characters
+(`*` and `_`) and the HTML projection styles both, but the plain projection
+strips star delimiters and keeps underscore ones literal — the base Copy
+bytes are the contract. One shared exemption from the flanking rules: a `_`
+between two word characters is neither opener nor closer (CommonMark's
+intraword rule, matching the viewer), so `snake_case` stays literal in both
+projections; an intraword `*` still styles — TOM's own contract. Empty
 sections omit their heading in both. The row's answers render in-body, beside
 it — the app's report banners ride over the window beneath this modal sheet,
 and the very sentence that tells the reader what to do next would be hidden
