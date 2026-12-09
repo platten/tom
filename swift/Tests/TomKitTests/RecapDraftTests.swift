@@ -188,6 +188,49 @@ final class RecapDraftTests: XCTestCase {
         )
     }
 
+    // MARK: Block separation and fences (the final review's finding 2)
+
+    func testParagraphBreaksSurviveAsBlankLines() {
+        // Two paragraph blocks side by side can only have come from a blank
+        // line in the source — consecutive non-blank lines merge into one
+        // paragraph — so the writer's paragraph break projects as one.
+        XCTAssertEqual(
+            recapBody(roses: "First\n\nSecond", thorns: "", helpNeeded: ""),
+            "Roses\nFirst\n\nSecond"
+        )
+        // Three, and the breaks between each survive too.
+        XCTAssertEqual(
+            recapBody(roses: "a\n\nb\n\nc", thorns: "", helpNeeded: ""),
+            "Roses\na\n\nb\n\nc"
+        )
+        // Merged lines inside one paragraph are line breaks, not paragraph
+        // breaks — the separation the source did not have does not appear.
+        XCTAssertEqual(
+            recapBody(roses: "a\nb", thorns: "", helpNeeded: ""),
+            "Roses\na\nb"
+        )
+    }
+
+    func testAFencePassesThroughVerbatim() {
+        // The subset has no fenced code: a triple-backtick run is not a
+        // code span's delimiter, so the fence survives as text — the plan's
+        // literal fallback, the same degradation a table row takes.
+        XCTAssertEqual(
+            recapBody(roses: "```\nlet x = 1\n```", thorns: "", helpNeeded: ""),
+            "Roses\n```\nlet x = 1\n```"
+        )
+        // A lone fence line survives whole, and a fence after prose keeps
+        // the prose's paragraph break beside it.
+        XCTAssertEqual(
+            recapBody(roses: "```\n```", thorns: "", helpNeeded: ""),
+            "Roses\n```\n```"
+        )
+        XCTAssertEqual(
+            recapBody(roses: "prose\n\n```\ncode\n```", thorns: "", helpNeeded: ""),
+            "Roses\nprose\n\n```\ncode\n```"
+        )
+    }
+
     func testInlineEmphasisAndCodeMarkersStrip() {
         XCTAssertEqual(
             recapBody(roses: "**bold**, *italic*, and `code`", thorns: "", helpNeeded: ""),

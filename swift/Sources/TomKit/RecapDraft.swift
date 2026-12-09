@@ -63,15 +63,25 @@ public func makeRecapDraft(
 // MARK: - The projection
 
 /// Markdown → plain text, block by block. Reuses `parseMarkdownBlocks` so
-/// the projection cannot drift from what the viewer renders.
+/// the projection cannot drift from what the viewer renders. Block
+/// separation survives: two paragraph blocks side by side can only have
+/// come from a blank line in the source — consecutive non-blank lines
+/// merge into one paragraph — so the break between them is the writer's
+/// paragraph break and projects as one; every other adjacency is a line
+/// break.
 private func projectMarkdown(_ text: String) -> String {
-    let lines = parseMarkdownBlocks(text).map { block -> String in
+    let blocks = parseMarkdownBlocks(text)
+    var lines: [String] = []
+    for (index, block) in blocks.enumerated() {
+        if index > 0, case .paragraph = block, case .paragraph = blocks[index - 1] {
+            lines.append("")
+        }
         switch block {
-        case .unorderedItem(let inline): "- \(projectInline(inline))"
-        case .orderedItem(let number, let inline): "\(number). \(projectInline(inline))"
+        case .unorderedItem(let inline): lines.append("- \(projectInline(inline))")
+        case .orderedItem(let number, let inline): lines.append("\(number). \(projectInline(inline))")
         case .quote(let inline), .heading(_, let inline), .paragraph(let inline):
-            projectInline(inline)
-        case .rule: "---"
+            lines.append(projectInline(inline))
+        case .rule: lines.append("---")
         }
     }
     return lines.joined(separator: "\n")
@@ -157,11 +167,24 @@ private func tokenizeInline(_ text: String) -> [InlineToken] {
     while i < chars.count {
         let ch = chars[i]
 
-        if ch == "`", let close = chars[(i + 1)...].firstIndex(of: "`") {
-            flush()
-            tokens.append(.code(String(chars[(i + 1)..<close])))
-            i = close + 1
-            continue
+        if ch == "`" {
+            // A run of three or more backticks is a fence's marker, not a
+            // code span's delimiter: the subset has no fenced code, so the
+            // run passes through as text — the plan's literal fallback for
+            // fences, the same degradation a table row takes.
+            var runEnd = i
+            while runEnd < chars.count, chars[runEnd] == "`" { runEnd += 1 }
+            if runEnd - i >= 3 {
+                plain.append(contentsOf: chars[i..<runEnd])
+                i = runEnd
+                continue
+            }
+            if let close = chars[(i + 1)...].firstIndex(of: "`") {
+                flush()
+                tokens.append(.code(String(chars[(i + 1)..<close])))
+                i = close + 1
+                continue
+            }
         }
 
         if ch == "[",
