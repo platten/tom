@@ -102,6 +102,18 @@ final class RecapHTMLTests: XCTestCase {
             "*see [docs](https://x) and more*", plain: "see docs (https://x) and more",
             html: "<p><em>see <a href=\"https://x\">docs</a> and more</em></p>"
         )
+        // Styling that ends at the link boundary closes BEFORE the anchor
+        // opens — no crossed tags: `` `code`[label](url) `` must not emit
+        // `<code>code<a …></code>label</a>`.
+        assertBothProjections(
+            "`code`[label](https://x)", plain: "codelabel (https://x)",
+            html: "<p><code>code</code><a href=\"https://x\">label</a></p>"
+        )
+        // The mirror: a code span after a clickable link opens fresh.
+        assertBothProjections(
+            "[label](https://x) `code`", plain: "label (https://x) code",
+            html: "<p><a href=\"https://x\">label</a> <code>code</code></p>"
+        )
     }
 
     func testEmphasisAndCodeRenderAsTagsInHTMLAndStripInPlain() {
@@ -109,17 +121,24 @@ final class RecapHTMLTests: XCTestCase {
             "**bold**, *italic*, and `code`", plain: "bold, italic, and code",
             html: "<p><strong>bold</strong>, <em>italic</em>, and <code>code</code></p>"
         )
-        // The underscore delimiters are text, not markers: the base plain
-        // projection tokenized star runs only, and Copy Recap's bytes are
-        // the contract — `__bold__`, `_em_`, and an intraword `_` all stay
-        // literal in both renderings.
+        // The asymmetry (round-2 ruling): the token walk is shared and the
+        // HTML styles both delimiter characters, but the base Copy contract
+        // strips star delimiters and keeps underscore ones literal — so the
+        // plain projection re-emits `_`/`__` as text while the HTML renders
+        // `<em>`/`<strong>`. Underscore runs pair under the same flanking
+        // rules as stars — an intraword `_` pair included — and the plain
+        // projection's bytes stay the base's either way.
         assertBothProjections(
             "__bold__ and _em_", plain: "__bold__ and _em_",
-            html: "<p>__bold__ and _em_</p>"
+            html: "<p><strong>bold</strong> and <em>em</em></p>"
+        )
+        assertBothProjections(
+            "_em phasis_ and __bold words__", plain: "_em phasis_ and __bold words__",
+            html: "<p><em>em phasis</em> and <strong>bold words</strong></p>"
         )
         assertBothProjections(
             "snake_case_word", plain: "snake_case_word",
-            html: "<p>snake_case_word</p>"
+            html: "<p>snake<em>case</em>word</p>"
         )
         // The code span's `*` is verbatim — the tags wrap, the content survives.
         assertBothProjections(
@@ -130,6 +149,12 @@ final class RecapHTMLTests: XCTestCase {
         assertBothProjections(
             "*see [docs](https://example.com/a*b)*", plain: "see docs (https://example.com/a*b)",
             html: "<p><em>see <a href=\"https://example.com/a*b\">docs</a></em></p>"
+        )
+        // Underscore emphasis spanning a link: the display inherits it, and
+        // the plain projection keeps the underscores literal (the asymmetry).
+        assertBothProjections(
+            "_see [docs](https://x)_", plain: "_see docs (https://x)_",
+            html: "<p><em>see <a href=\"https://x\">docs</a></em></p>"
         )
         // The closer never hides inside a link target or a code span.
         assertBothProjections(

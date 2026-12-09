@@ -382,7 +382,11 @@ formatting gone.
   flanked delimiter runs — is refactored into `inlineRuns`, the single token
   walk; both projections consume its runs, so neither can drift from the
   other or from the parser. Exact-output tests pin both projections against
-  the same inputs (the drift guard).
+  the same inputs (the drift guard). The one deliberate asymmetry: the token
+  walk recognizes both delimiter characters (`*` and `_`, same flanking
+  rules), the plain projection's rendering is star-only (star delimiters
+  strip, underscore ones stay literal — the base Copy contract), and the
+  HTML projection styles both (`<strong>`/`<em>`).
 - **Copy Recap stays plain.** The pasteboard keeps `.string` with
   `recapBody` — the ask named the email, not the copy.
 - **The hand-off rides HTML.** `openEmail` registers the item as

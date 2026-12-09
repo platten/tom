@@ -86,10 +86,12 @@ private func htmlBlocks(_ blocks: [MarkdownBlock]) -> [String] {
 /// and two adjacent links never merge even at the same URL. The anchor
 /// opens at the link's first run and closes when the link ends, outside the
 /// styling stack — so emphasis spanning a link (`` *see [docs](url)* ``)
-/// stays open across it. Inside a label (and between runs), the styling
-/// tags nest by the pinned prefix walk: `<strong>`, `<em>`, `<code>`,
-/// outermost first, closing from the divergence point inward-out and
-/// reopening what is missing, because a run's flags do not record the
+/// stays open across it — and at a link boundary the styling that ends
+/// closes *before* the anchor opens, so an anchor never wraps a style that
+/// already ended (crossed tags). Inside a label (and between runs), the
+/// styling tags nest by the pinned prefix walk: `<strong>`, `<em>`,
+/// `<code>`, outermost first, closing from the divergence point inward-out
+/// and reopening what is missing, because a run's flags do not record the
 /// source's nesting order and the orders render alike.
 private func inlineHTML(_ text: String) -> String {
     var out = ""
@@ -117,18 +119,20 @@ private func inlineHTML(_ text: String) -> String {
     }
 
     for run in inlineRuns(text) {
-        if run.linkID != openLinkID {
+        let linkChanged = run.linkID != openLinkID
+        let wanted = styleTags(for: run)
+
+        // A link that ends here: its anchor closes — the styling it opened
+        // inside closes with it — before this run's styling is touched.
+        if linkChanged {
             closeLink()
             openLinkID = run.linkID
             openLinkURL = run.url
-            if let url = run.url, isClickable(url) {
-                out += "<a href=\"\(escapeHTML(url))\">"
-                anchorOpen = true
-                anchorStyleDepth = open.count
-            }
         }
-        guard !run.text.isEmpty else { continue }
-        let wanted = styleTags(for: run)
+
+        // Close the styling that ends at this boundary BEFORE a new anchor
+        // opens: an anchor must never wrap a style that already ended
+        // (crossed tags — `` `code`[label](url) ``).
         var shared = 0
         while shared < min(open.count, wanted.count), open[shared].open == wanted[shared].open {
             shared += 1
@@ -136,6 +140,16 @@ private func inlineHTML(_ text: String) -> String {
         while open.count > shared {
             out += open.removeLast().close
         }
+
+        // A clickable link starts here: its anchor opens inside the styling
+        // that spans it (the ending styling already closed above).
+        if linkChanged, let url = run.url, isClickable(url) {
+            out += "<a href=\"\(escapeHTML(url))\">"
+            anchorOpen = true
+            anchorStyleDepth = open.count
+        }
+
+        guard !run.text.isEmpty else { continue }
         for tag in wanted[shared...] {
             out += tag.open
             open.append(tag)

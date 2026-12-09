@@ -134,7 +134,11 @@ escaped, everything outside the subset degrading to escaped paragraph text.
 One tokenizer feeds both projections — `inlineRuns` in `RecapDraft.swift` is
 the single token walk — so the raw and polished paths cannot drift, and
 **Copy Recap** stays plain: the pasteboard keeps `recapBody`'s stripped text
-— the ask that moved the email to HTML named the email, not the copy. Empty
+— the ask that moved the email to HTML named the email, not the copy. The one
+deliberate asymmetry the shared walk carries: the token walk recognizes both
+delimiter characters (`*` and `_`, the same flanking rules) and the HTML
+projection styles both, but the plain projection strips star delimiters and
+keeps underscore ones literal — the base Copy bytes are the contract. Empty
 sections omit their heading in both. The row's answers render in-body, beside
 it — the app's report banners ride over the window beneath this modal sheet,
 and the very sentence that tells the reader what to do next would be hidden
