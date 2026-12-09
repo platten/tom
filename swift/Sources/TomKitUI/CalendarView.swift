@@ -175,7 +175,19 @@ public struct CalendarView: View {
         }
         #endif
         .navigationTitle("Calendar")
-        .onAppear { reload() }
+        .onAppear {
+            reload()
+            // A request raised from another section arrives here: the
+            // destination view is fresh, and a change the view was not on
+            // screen for is one onChange never saw.
+            if let day = model.consumeAddEventRequest() { sheet = .add(day: day) }
+        }
+        .onChange(of: model.addEventRequest) {
+            // The same door for the case onChange can see: the request raised
+            // while the calendar is already up. Consuming clears it, so the
+            // second firing (the clear) finds nothing.
+            if let day = model.consumeAddEventRequest() { sheet = .add(day: day) }
+        }
         // The same settling rule the feeds screen runs: an automatic pass
         // changes exactly what this screen shows, and once the pass is over
         // is when the new events have arrived.

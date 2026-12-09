@@ -174,6 +174,29 @@ public final class AppModel: @unchecked Sendable {
         settingsOpenTick += 1
     }
 
+    /// The one-shot request behind "Schedule new 1:1": the day the calendar
+    /// should present its add-event sheet for. A trigger, not state — the
+    /// view consumes it (see `consumeAddEventRequest`), so a request raised
+    /// while the calendar is up presents at once and one raised from another
+    /// section presents when the calendar appears.
+    public private(set) var addEventRequest: Date?
+
+    /// The schedule door's one move — the status menu's and the File menu's
+    /// "Schedule new 1:1": select Calendar first, then raise the request, so
+    /// the sheet opens *on* the calendar, not at a section that then jumps.
+    public func scheduleNew1on1() {
+        selection = .calendar
+        addEventRequest = Date()
+    }
+
+    /// Takes the request if one stands. The view's door: called from
+    /// `CalendarView`'s appear and change handlers, and only there.
+    public func consumeAddEventRequest() -> Date? {
+        let raised = addEventRequest
+        addEventRequest = nil
+        return raised
+    }
+
     /// Bumped whenever rows the screens show have changed through the model.
     /// The queue and the people list used to refresh in one read, because
     /// they shared a screen; the split views cannot, so

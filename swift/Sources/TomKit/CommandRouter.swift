@@ -25,6 +25,9 @@ public enum TomCommand: String, CaseIterable, Sendable {
     case search
     case calendarFeeds
     case refreshFeeds
+    // No key, deliberately — like undoRestore: the letter nobody would guess
+    // is worse than the absence, and the door is the menu and the status item.
+    case schedule1on1
 
     /// As macOS writes it: an ellipsis on anything that asks a question first.
     public var label: String {
@@ -37,6 +40,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         case .search: "Search…"
         case .calendarFeeds: "Calendar Feeds…"
         case .refreshFeeds: "Refresh Feeds Now"
+        case .schedule1on1: "Schedule new 1:1"
         }
     }
 
@@ -53,6 +57,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         case .calendarFeeds: "Sync the calendars your 1:1s come from"
         case .refreshFeeds:
             "Ask every URL feed for its calendar again, without waiting for the schedule"
+        case .schedule1on1: "Put a 1:1 on the calendar"
         }
     }
 
@@ -68,6 +73,7 @@ public enum TomCommand: String, CaseIterable, Sendable {
         case .search: "F"
         case .calendarFeeds: "F"
         case .refreshFeeds: "R"
+        case .schedule1on1: nil
         }
     }
 

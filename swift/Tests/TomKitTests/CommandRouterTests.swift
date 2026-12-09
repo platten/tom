@@ -76,10 +76,11 @@ final class CommandRouterTests: XCTestCase {
     func testMenuContentIsTheSingleDeclaration() {
         XCTAssertEqual(
             TomCommand.allCases,
-            [.addPerson, .exportBackup, .exportMeetings, .restoreBackup, .undoRestore, .search, .calendarFeeds, .refreshFeeds]
+            [.addPerson, .exportBackup, .exportMeetings, .restoreBackup, .undoRestore, .search, .calendarFeeds, .refreshFeeds, .schedule1on1]
         )
-        XCTAssertEqual(TomCommand.allCases.map(\.key), ["N", "E", "E", "O", nil, "F", "F", "R"])
+        XCTAssertEqual(TomCommand.allCases.map(\.key), ["N", "E", "E", "O", nil, "F", "F", "R", nil])
         XCTAssertNil(TomCommand.undoRestore.key)  // deliberately keyless
+        XCTAssertNil(TomCommand.schedule1on1.key)  // deliberately keyless, like undoRestore
         XCTAssertEqual(TomCommand.allCases.filter(\.shift), [.exportMeetings, .calendarFeeds])
         XCTAssertEqual(
             TomCommand.allCases.compactMap(\.chord),
@@ -105,6 +106,7 @@ final class CommandRouterTests: XCTestCase {
             (.search, "Search…", "Find people, meetings and items by text"),
             (.calendarFeeds, "Calendar Feeds…", "Sync the calendars your 1:1s come from"),
             (.refreshFeeds, "Refresh Feeds Now", "Ask every URL feed for its calendar again, without waiting for the schedule"),
+            (.schedule1on1, "Schedule new 1:1", "Put a 1:1 on the calendar"),
         ]
         XCTAssertEqual(expected.map(\.0), TomCommand.allCases)
         for (command, label, tooltip) in expected {

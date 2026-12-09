@@ -1408,4 +1408,33 @@ final class AppModelTests: XCTestCase {
         )
         XCTAssertFalse(model.reports.visible[0].problem)
     }
+
+    /// The schedule door's one move: from any section, "Schedule new 1:1"
+    /// selects Calendar and raises the one-shot add-event request.
+    func testScheduleNew1on1SelectsCalendarAndRaisesRequest() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.selection = .people
+
+        model.scheduleNew1on1()
+
+        XCTAssertEqual(model.selection, .calendar)
+        XCTAssertNotNil(model.addEventRequest)
+    }
+
+    /// The request is a trigger, not state: consuming hands the day over
+    /// once, and a second consume finds nothing.
+    func testConsumeAddEventRequestClears() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.scheduleNew1on1()
+
+        XCTAssertNotNil(model.consumeAddEventRequest())
+        XCTAssertNil(model.consumeAddEventRequest())
+        XCTAssertNil(model.addEventRequest)
+    }
 }
