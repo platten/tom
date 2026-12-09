@@ -35,6 +35,11 @@ public final class AppModel: @unchecked Sendable {
     /// `polish` is called, and a hand-over mock is exactly the mock.
     public let notesPolisher: any MeetingNotesPolisher
 
+    /// The login clock, injected at construction: the status menu's toggle
+    /// reads and flips through this one seam, so every test hands it a fake
+    /// and the real model is only ever reached behind the protocol.
+    public let launchAtLogin: any LaunchAtLogin
+
     /// The section on screen, or nil for nothing in particular — the rail
     /// needs a value to light up, and nil is the honest answer for the first
     /// beat and for any future window that shows no section at all.
@@ -219,13 +224,15 @@ public final class AppModel: @unchecked Sendable {
         fetcher: any FeedFetching = FeedFetcher(),
         now: @escaping @Sendable () -> Date = Date.init,
         notifierArming: any NotificationArming = SystemNotificationArming(),
-        notesPolisher: any MeetingNotesPolisher = SystemNotesPolisher()
+        notesPolisher: any MeetingNotesPolisher = SystemNotesPolisher(),
+        launchAtLogin: any LaunchAtLogin = SystemLaunchAtLogin()
     ) {
         self.bridge = bridge
         self.service = service
         self.router = CommandRouter()
         self.reports = ReportQueue()
         self.notesPolisher = notesPolisher
+        self.launchAtLogin = launchAtLogin
         // The notifier rides the same scheduler and clock as the refresher:
         // one seam the tests can freeze, and construction arms nothing —
         // like the refresher, the first pass happens in `start()`.
