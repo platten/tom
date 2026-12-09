@@ -12,7 +12,7 @@ import XCTest
 // labels empty, titles populated, no accessibility identifiers), so membership
 // in "File" versus "View" cannot be queried — the same limitation
 // `TomAppSession.menu` documents when it clicks a closed leaf by title. What
-// *is* observable is the relative order of TOM's seven items in the flattened
+// *is* observable is the relative order of TOM's eight items in the flattened
 // bar, which follows menu-bar order left to right (the GREEN run asserted it
 // against this order and passed), and enabled state: SwiftUI's `.disabled`
 // reaches `isEnabled` even while every menu is closed (the GREEN run read the
@@ -39,12 +39,13 @@ import XCTest
 
 @MainActor
 final class MenuBarTests: XCTestCase {
-    /// TOM's seven items in menu-bar order: File makes a record and pairs the
-    /// two halves of the backup with their undo, View says where you are
-    /// looking and how it got there. Spelled out from the old command catalog, not
-    /// imported from the Swift enum — call-site literals, see the file header.
+    /// TOM's eight items in menu-bar order: File makes a record — a person or a
+    /// scheduled 1:1 — and pairs the two halves of the backup with their undo,
+    /// View says where you are looking and how it got there. Spelled out from
+    /// the old command catalog, not imported from the Swift enum — call-site
+    /// literals, see the file header.
     private static let tomTitles = [
-        "New Person…", "Export Backup…", "Restore from Backup…", "Undo Last Restore",
+        "New Person…", "Schedule new 1:1", "Export Backup…", "Restore from Backup…", "Undo Last Restore",
         "Search…", "Calendar Feeds…", "Refresh Feeds Now",
     ]
 
@@ -54,21 +55,25 @@ final class MenuBarTests: XCTestCase {
 
         let leaves = app.descendants(matching: .menuItem)
         // The RED gate: until the commands exist, none of TOM's titles will.
-        // The failure message dumps what the bar *does* hold of TOM's seven.
+        // The failure message dumps what the bar *does* hold of TOM's items.
         let undo = leaves.matching(NSPredicate(format: "title == %@", "Undo Last Restore")).firstMatch
         XCTAssertTrue(
             undo.waitForExistence(timeout: 10),
             "TOM's menu bar carries no commands of its own yet. Bar:\n\(Self.describe(leaves))"
         )
 
-        // Seven titles, in menu-bar order, filtered out of the flattened bar
+        // Eight titles, in menu-bar order, filtered out of the flattened bar
         // (the bar also holds the system's own items; those are the system's
-        // to order).
+        // to order). The status menu is a second surface carrying the same
+        // declaration — its "Schedule new 1:1" leaf flattens into the bar too
+        // (after the app menu's, menu-bar order left to right) — so the
+        // assertion pins the app menu's sequence as the bar's opening run.
         let titles = leaves.allElementsBoundByIndex.map(\.title)
+        let filtered = titles.filter { Self.tomTitles.contains($0) }
         XCTAssertEqual(
-            titles.filter { Self.tomTitles.contains($0) },
+            Array(filtered.prefix(Self.tomTitles.count)),
             Self.tomTitles,
-            "expected the seven titles in order; bar:\n\(Self.describe(leaves))"
+            "expected TOM's titles in order; bar:\n\(Self.describe(leaves))"
         )
 
         // A fresh database has written no undo copy, so the app knows it
@@ -78,6 +83,111 @@ final class MenuBarTests: XCTestCase {
         // CommandRouter.setAvailable for why only undo is pre-greyed), so
         // none of them is grey here.
         XCTAssertFalse(undo.isEnabled, "fresh database, nothing to undo; saw \(Self.describe(undo))")
+    }
+
+    /// The residency: ⌘Q closes the open windows and keeps the process —
+    /// the schedule and the notifier ring on behind the status item — and
+    /// only the status menu's Quit TOM ends the app. The typed-key channel
+    /// (the harness's proven one) fires ⌘Q; the status item is clicked like
+    /// any menu-bar leaf.
+    func testQuitKeepsTheAppAliveAndTheStatusItemEndsIt() throws {
+        let app = TomAppSession.launch(dbDirectory: TomAppSession.scratch(prefix: "residency"))
+        defer { app.terminate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+
+        // ⌘Q: the windows close, the app stays. The state itself is not the
+        // contract — "the process outlived its window" is.
+        app.typeKey("q", modifierFlags: .command)
+        let main = app.windows.matching(identifier: "tom-main").firstMatch
+        XCTAssertTrue(main.waitForNonExistence(timeout: 10), "⌘Q left the main window open")
+        XCTAssertNotEqual(app.state, .notRunning, "the process did not outlive its window")
+
+        // The status item: the second menu bar — the app's own menu bar is
+        // the first (witnessed by the 2026-12-09 probe; its item carries the
+        // symbol's accessibility label, "Two People", so it is found by
+        // position, never by title). Its leaves are queried inside its own
+        // tree, not app-wide: the app menu carries a same-named "Quit TOM"
+        // leaf that stays frameless while the status menu is open.
+        let statusItem = app.menuBars.element(boundBy: 1)
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 10), "no status item in the menu bar")
+        statusItem.click()
+        let open = statusItem.descendants(matching: .any)
+            .matching(NSPredicate(format: "title == %@", "Open TOM")).firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the status menu carries no Open TOM")
+        open.click()
+        let reopened = app.windows.matching(identifier: "tom-main").firstMatch
+        XCTAssertTrue(reopened.waitForExistence(timeout: 10), "Open TOM did not bring the window back")
+        XCTAssertEqual(
+            app.windows.matching(identifier: "tom-main").count, 1,
+            "Open TOM brought back a second window instead of the one"
+        )
+
+        statusItem.click()
+        let quit = statusItem.descendants(matching: .any)
+            .matching(NSPredicate(format: "title == %@", "Quit TOM")).firstMatch
+        XCTAssertTrue(quit.waitForExistence(timeout: 10), "the status menu carries no Quit TOM")
+        quit.click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "Quit TOM did not end the app")
+    }
+
+    /// The other half of the quit rule: the first ⌘Q (window open) closes
+    /// the window and keeps the process — pinned in
+    /// `testQuitKeepsTheAppAliveAndTheStatusItemEndsIt` — and the second ⌘Q,
+    /// with no window standing, ends the app: it is already quit to the menu
+    /// bar, so ⌘Q means get out.
+    func testTheSecondQuitEndsWhatTheFirstLeftAlive() throws {
+        let app = TomAppSession.launch(dbDirectory: TomAppSession.scratch(prefix: "residency"))
+        defer { app.terminate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+
+        app.typeKey("q", modifierFlags: .command)
+        let main = app.windows.matching(identifier: "tom-main").firstMatch
+        XCTAssertTrue(main.waitForNonExistence(timeout: 10), "⌘Q left the main window open")
+        XCTAssertNotEqual(app.state, .notRunning, "the process did not outlive its window")
+
+        // No window stands: the app is already quit to the menu bar — the
+        // second ⌘Q terminates.
+        app.activate()
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10), "the second ⌘Q did not end the app")
+    }
+
+    /// The status menu's Schedule leaf is the same declaration the File menu
+    /// reads: from another section it navigates to Calendar and the add-event
+    /// sheet stands for today. Saved, not cancelled — the chip on today's
+    /// cell is the proof the request's day arrived. The walk's save stop
+    /// activation IS the button's real action, and the person comes
+    /// pre-filled (Ada is the seeded database's only one).
+    func testScheduleNew1on1FromTheStatusItemNavigatesAndPresentsTheSheet() throws {
+        let spec = try! seed(["people": [["name": "Ada", "cadence": "none"]]])
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "schedule"),
+            seed: spec,
+            section: "due"
+        )
+        defer { app.terminate() }
+
+        let statusItem = app.menuBars.element(boundBy: 1)
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 10), "no status item in the menu bar")
+        statusItem.click()
+        let schedule = statusItem.descendants(matching: .any)
+            .matching(NSPredicate(format: "title == %@", "Schedule new 1:1")).firstMatch
+        XCTAssertTrue(schedule.waitForExistence(timeout: 10), "the status menu carries no Schedule new 1:1")
+        schedule.click()
+
+        // Navigated to Calendar, and the sheet is up for today — the same
+        // add sheet the calendar's own create door opens.
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").waitForExistence(timeout: 10),
+            "Schedule new 1:1 presented no add-event sheet"
+        )
+
+        try TomAppSession.focus(app, identifier: "add-event-save")
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.element(app, identifier: "calendar-event-1").waitForExistence(timeout: 10),
+            "the save created no event on today's cell"
+        )
     }
 
     /// A compact dump for failure messages: every flattened item answering to

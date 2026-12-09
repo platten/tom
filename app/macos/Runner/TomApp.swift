@@ -5,8 +5,10 @@ import TomKitUI
 
 /// The native TOM shell. The window holds the real split view (`TomRootView`:
 /// sidebar destinations over a detail); the menu bar is `TomCommands`
-/// — the seven commands declared once in `TomCommand`, read here and nowhere
-/// rewritten.
+/// — the commands declared once in `TomCommand`, read here and nowhere
+/// rewritten. The status item (`TomStatusMenu`) is the app's anchor while no
+/// window is open, and the one that owns the true Quit: closing the window
+/// (or ⌘Q) keeps the process, the schedule and the notifier alive.
 ///
 /// The shell opens its database at launch — the production path
 /// (`openDefaultTom` against the real home), which the debug `TestHooks`
@@ -20,6 +22,11 @@ import TomKitUI
 @main
 struct TomApp: App {
     let model: AppModel?
+
+    /// The quit model's AppKit half: ⌘Q closes the open windows and keeps
+    /// the process; the status menu's Quit TOM is the one terminator (see
+    /// `TomAppDelegate`).
+    @NSApplicationDelegateAdaptor(TomAppDelegate.self) private var appDelegate
 
     init() {
         // AppKit instantiates the App object on the main thread — that is
@@ -127,6 +134,7 @@ struct TomApp: App {
                     },
                     .calendarFeeds: { model.openFeedsSettings() },
                     .refreshFeeds: { await model.refreshFeedsFromHome() },
+                    .schedule1on1: { model.scheduleNew1on1() },
                 ])
                 // Started last: everything its first tick can touch is in place.
                 model.startSchedule()
@@ -243,6 +251,13 @@ struct TomApp: App {
         }
         .defaultSize(width: 700, height: 520)
         .windowResizability(.contentMinSize)
+        // The status item: the app's anchor while no window is open, and the
+        // one that owns the true Quit. The schedule and the notifier keep
+        // ringing behind it — the whole point of the residency.
+        MenuBarExtra("TOM", systemImage: "person.2") {
+            TomStatusMenu(model: model, appDelegate: appDelegate)
+        }
+        .menuBarExtraStyle(.menu)
     }
 }
 
@@ -252,9 +267,10 @@ struct TomApp: App {
 /// and here there is no second writing at all: the buttons read the enum, so
 /// a changed label or chord is a changed menu with nothing to keep in step.
 ///
-/// The groups keep the separators as laid out: File makes a record, then
-/// the two export doors, then the backup pair and their undo; View says
-/// where you are looking, then how it got there. Undo is the only item the app knows
+/// The groups keep the separators as laid out: File makes a record — a
+/// person or a scheduled 1:1 — then the two export doors, then the backup
+/// pair and their undo; View says where you are looking, then how it got
+/// there. Undo is the only item the app knows
 /// it cannot honour without trying — greyed exactly while an undo copy
 /// exists beside the database (see `CommandRouter.setAvailable` for why
 /// everything else explains itself when reached instead of guessing grey).
@@ -264,6 +280,7 @@ private struct TomCommands: Commands {
     var body: some Commands {
         CommandGroup(after: .newItem) {
             commandButton(.addPerson)
+            commandButton(.schedule1on1)
             Divider()
             commandButton(.exportBackup)
             commandButton(.exportMeetings)
@@ -308,7 +325,90 @@ private struct TomCommands: Commands {
     /// present and does nothing, the honest answer for a shell that is
     /// already broken in a way the log says out loud.
     private func fire(_ command: TomCommand) {
-        guard let model else { return }
-        Task { await model.router.invoke(command) }
+        fireTomCommand(command, from: model)
+    }
+}
+
+/// The fire shape both menus share, for the reason `TomCommands.fire` gives:
+/// menu actions may not be async, and the router's handlers are.
+private func fireTomCommand(_ command: TomCommand, from model: AppModel?) {
+    guard let model else { return }
+    Task { await model.router.invoke(command) }
+}
+
+/// The status item's menu — the app's anchor while no window is open: Open
+/// TOM, Schedule new 1:1, Start at Login, and the one true Quit. The window
+/// actions fire the same declaration the app menu reads; the login toggle
+/// rides `AppModel`'s seam, and the checkmark is the truth, not a promise —
+/// a failed flip logs and re-reads on the next open. A nil model is the
+/// broken shell's honest shape: the items that need the model are absent,
+/// the shell-wide ones stay.
+private struct TomStatusMenu: View {
+    let model: AppModel?
+    /// The quit model's AppKit half, handed over by the shell: the menu
+    /// writes `allowTerminate` on the reference it was given, never through
+    /// an `NSApp.delegate` cast — the cast came back nil inside the menu
+    /// action once (2026-12-09 witness: Quit TOM closed the window and left
+    /// the app alive), and a handed reference cannot miss.
+    let appDelegate: TomAppDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Open TOM") { openMainWindow() }
+        if let model {
+            Button("Schedule new 1:1") { fireTomCommand(.schedule1on1, from: model) }
+            Toggle("Start at Login", isOn: Binding(
+                get: { model.launchAtLogin.isEnabled },
+                set: { enabled in
+                    do { try model.launchAtLogin.setEnabled(enabled) }
+                    catch { NSLog("TOM could not change its login item: \(error)") }
+                }
+            ))
+        }
+        Divider()
+        Button("Quit TOM") { quitForReal() }
+    }
+
+    /// The window's door: activate, then the scene action, then the window
+    /// the debug focus walk carries — so a closed window comes back and a
+    /// live one focuses, either way the scene action alone behaves.
+    private func openMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(id: "tom-main")
+        if let window = NSApp.windows.first(where: {
+            $0.isVisible && $0.identifier?.rawValue.hasPrefix("tom-main") == true
+        }) {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func quitForReal() {
+        appDelegate.allowTerminate = true
+        NSApp.terminate(nil)
+    }
+}
+
+/// The quit model's AppKit half. ⌘Q (and the app menu's Quit item, which
+/// keeps its label while its action changes) close the open windows and keep
+/// the process; the status menu's Quit TOM sets `allowTerminate` first, and
+/// only that terminate goes through. With no window open, ⌘Q terminates —
+/// the app is already "quit to the menu bar", so ⌘Q means get out.
+private final class TomAppDelegate: NSObject, NSApplicationDelegate {
+    var allowTerminate = false
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !allowTerminate else { return .terminateNow }
+        // Found by scene id, never by title: the title follows the screen.
+        let main = NSApp.windows.first(where: {
+            $0.isVisible && $0.identifier?.rawValue.hasPrefix("tom-main") == true
+        })
+        let settings = NSApp.windows.first(where: {
+            $0.isVisible
+                && $0.identifier?.rawValue.hasPrefix("com_apple_SwiftUI_Settings") == true
+        })
+        var closedAny = false
+        if let main { main.close(); closedAny = true }
+        if let settings { settings.close(); closedAny = true }
+        return closedAny ? .terminateCancel : .terminateNow
     }
 }
