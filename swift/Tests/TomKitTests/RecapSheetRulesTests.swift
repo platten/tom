@@ -40,5 +40,38 @@ final class RecapSheetRulesTests: XCTestCase {
         )
         XCTAssertEqual(RecapSheet.emailOpenedReport, "The recap draft opened in your mail app.")
         XCTAssertEqual(RecapSheet.copiedReport, "Copied")
+        // The body field's heading and accessibility label are the same
+        // pinned bytes — the flow test finds the heading by value, and a
+        // `TextField("")` vends no value of its own.
+        XCTAssertEqual(RecapSheet.emailBodyLabel, "Email body")
+    }
+
+    func testACancelledPolishRequestAnswersNothing() {
+        // The sheet's dismissal cancels the running polish request (Done and
+        // the email hand-off both dismiss while the model may still be
+        // thinking); a cancelled request writes neither the body nor a
+        // report, so a late answer never lands on the screen beneath.
+        XCTAssertTrue(RecapSheet.polishRequestIsLive(cancelled: false))
+        XCTAssertFalse(RecapSheet.polishRequestIsLive(cancelled: true))
+    }
+
+    func testTheComposeHandoffRoutesTheServicesTwoSignals() throws {
+        // `perform(withItems:)` answers no Bool, so the delegate's two
+        // callbacks are the service's only signal about the hand-off:
+        // `didShareItems` the draft opened in the mail app,
+        // `didFailToShareItems` it could not — and each must route to its
+        // own door, never swapped.
+        let service = try XCTUnwrap(NSSharingService(named: .composeEmail))
+        let handoff = ComposeHandoff(service: service)
+        var shared = false
+        var failed = false
+        handoff.onShare = { shared = true }
+        handoff.onFail = { failed = true }
+        handoff.sharingService(service, didShareItems: [])
+        XCTAssertTrue(shared)
+        XCTAssertFalse(failed)
+        handoff.sharingService(
+            service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
+        XCTAssertTrue(failed)
     }
 }

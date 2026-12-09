@@ -51,9 +51,18 @@ struct RecapSheet: View {
     @State private var subjectSelection: TextSelection?
     @State private var bodySelection: TextSelection?
     @State private var polishing = false
+    /// The running polish request, tracked so the sheet's dismissal can
+    /// cancel it — a late result must never write over another screen.
+    @State private var polishTask: Task<Void, Never>?
     /// Read fresh on appear — the Polish button hides entirely on
     /// `.deviceNotEligible`, and every tap rechecks the rest.
     @State private var polishAvailability: NotesPolishAvailability = .available
+    /// The compose hand-off's delegate, retained for the hand-off's length:
+    /// the service's `delegate` is weak, and the delegate is the service's
+    /// only signal about the hand-off (`perform(withItems:)` answers no
+    /// Bool). It also retains the service, so the hand-off cannot die
+    /// mid-flight.
+    @State private var composeHandoff: ComposeHandoff?
     @FocusState private var focused: Stop?
     #if DEBUG
     /// Where the walk stands; the claim itself — park, release, tick answers —
@@ -104,6 +113,19 @@ struct RecapSheet: View {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    /// Whether a polish request may still answer. The sheet's dismissal
+    /// cancels the running request, and a cancelled one answers nothing —
+    /// neither the body nor a report — so a late answer never lands on the
+    /// screen beneath (Done and the email hand-off both dismiss while the
+    /// model may still be thinking).
+    static func polishRequestIsLive(cancelled: Bool) -> Bool { !cancelled }
+
+    /// The body field's label — the heading drawn above it and the field's
+    /// own accessibility label, one string so the screen and assistive
+    /// technology say the same words (`TextField("")` vends no value of its
+    /// own).
+    static let emailBodyLabel = "Email body"
+
     var body: some View {
         FormSheet(title: "Recap — 1:1 with \(target.personName)") {
             Section {
@@ -113,9 +135,15 @@ struct RecapSheet: View {
                 TextField("Subject", text: $subject, selection: $subjectSelection)
                     .accessibilityIdentifier(TomIdentifiers.recapSubject)
                     .focused($focused, equals: .subject)
+                // The body field's heading, `MeetingView`'s pattern — a
+                // `SectionHeader` text rather than a `Section(…)` form header,
+                // which vends no accessibility value on macOS (TomStyle's
+                // recorded finding).
+                SectionHeader(Self.emailBodyLabel)
                 TextField("", text: $bodyText, selection: $bodySelection, axis: .vertical)
                     .labelsHidden()
                     .lineLimit(10...)
+                    .accessibilityLabel(Self.emailBodyLabel)
                     .accessibilityIdentifier(TomIdentifiers.recapBody)
                     .focused($focused, equals: .body)
                     .returnInsertsNewLine(text: $bodyText, selection: $bodySelection)
@@ -166,6 +194,12 @@ struct RecapSheet: View {
             focused = .body
             polishAvailability = model.notesPolisher.availability
             load()
+        }
+        .onDisappear {
+            // The sheet's lifetime owns the polish request: leaving cancels
+            // it, so a late answer never writes the body or publishes a
+            // report over the screen beneath.
+            polishTask?.cancel()
         }
         #if DEBUG
         .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
@@ -236,8 +270,16 @@ struct RecapSheet: View {
     /// runtime), then run the model over the *stored* fields — never the
     /// body — and let `polishReplacesBody` decide whether the cleaned fields
     /// may re-render the draft. No automatic retries, either way.
+    ///
+    /// The request is tied to the sheet's lifetime: dismissal cancels it, and
+    /// a cancelled request answers nothing — neither the body nor a report —
+    /// so a late answer never lands on the screen beneath (`onDisappear`).
+    /// The busy guard lives here and not only on the button, because the
+    /// debug walk activates the stop's action directly and would otherwise
+    /// start overlapping requests.
     private func polish() {
         guard let meeting else { return }
+        guard !polishing else { return }
         let availability = model.notesPolisher.availability
         guard availability == .available else {
             if let sentence = notesPolishUnavailableSentence(availability) {
@@ -247,13 +289,18 @@ struct RecapSheet: View {
         }
         polishing = true
         let bodyAtRequest = bodyText
-        Task { @MainActor in
+        polishTask = Task { @MainActor in
+            defer {
+                polishing = false
+                polishTask = nil
+            }
             do {
                 let cleaned = try await model.notesPolisher.polish(RecapSections(
                     roses: meeting.rosesMd,
                     thorns: meeting.thornsMd,
                     helpNeeded: meeting.helpNeededMd
                 ))
+                guard RecapSheet.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
                 if RecapSheet.polishReplacesBody(bodyAtRequest: bodyAtRequest, bodyNow: bodyText) {
                     bodyText = recapBody(
                         roses: cleaned.roses, thorns: cleaned.thorns, helpNeeded: cleaned.helpNeeded)
@@ -261,20 +308,25 @@ struct RecapSheet: View {
                     model.publish(Self.staleReport)
                 }
             } catch {
+                guard RecapSheet.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
                 let failure = (error as? NotesPolishError).map(notesPolishFailureSentence)
                     ?? notesPolishFailureSentence(.failed)
                 model.publish(failure)
             }
-            polishing = false
         }
     }
 
-    /// The compose hand-off: a trimmed recipient or a missing sharing service
-    /// is the same failure — the report names Copy Recap as the way around,
-    /// and the sheet stays. The SDK's `perform(items:)` answers no Bool (the
-    /// brief's "verify at build" landed here: `performWithItems:` is void),
-    /// so a performed service *is* the opened draft — the report says so and
-    /// the sheet dismisses; the send itself belongs to the mail app.
+    /// The compose hand-off: three ways to fail — a recipient that trims to
+    /// nothing, a missing sharing service, and the service's own preflight
+    /// answer to the exact payload — and all three are the same report, with
+    /// the sheet kept and Copy Recap one tap away.
+    ///
+    /// `perform(withItems:)` answers no Bool (the brief's "verify at build"
+    /// landed here: `performWithItems:` is void), so the delegate is the
+    /// service's only signal: `didShareItems` is the hand-off completing —
+    /// for composeEmail, the draft opened in the mail app — and
+    /// `didFailToShareItems` the hand-off failing, which keeps the sheet and
+    /// the draft. The send itself belongs to the mail app.
     private func openEmail() {
         guard let recipientAddress = Self.emailRecipient(recipient) else {
             model.publish(Self.emailFailedReport)
@@ -286,9 +338,22 @@ struct RecapSheet: View {
         }
         service.subject = subject
         service.recipients = [recipientAddress]
-        service.perform(withItems: [NSItemProvider(object: bodyText as NSString)])
-        model.publish(Self.emailOpenedReport)
-        dismiss()
+        let items = [NSItemProvider(object: bodyText as NSString)]
+        guard service.canPerform(withItems: items) else {
+            model.publish(Self.emailFailedReport)
+            return
+        }
+        let handoff = ComposeHandoff(service: service)
+        handoff.onShare = {
+            model.publish(Self.emailOpenedReport)
+            dismiss()
+        }
+        handoff.onFail = {
+            model.publish(Self.emailFailedReport)
+        }
+        composeHandoff = handoff
+        service.delegate = handoff
+        service.perform(withItems: items)
     }
 
     /// The pasteboard and nothing else — the words on screen are exactly
@@ -298,5 +363,34 @@ struct RecapSheet: View {
         pasteboard.clearContents()
         pasteboard.setString(bodyText, forType: .string)
         model.publish(Self.copiedReport)
+    }
+}
+
+/// The compose hand-off's delegate: `perform(withItems:)` answers no Bool,
+/// so these two callbacks are the service's only signal about the hand-off —
+/// `didShareItems` the draft opened in the mail app, `didFailToShareItems`
+/// it could not, and the sheet keeps the draft either way until told
+/// otherwise. It retains the service (the service's `delegate` is weak), so
+/// the hand-off cannot die mid-flight; the sheet retains it for the
+/// hand-off's length.
+@MainActor
+final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
+    let service: NSSharingService
+    var onShare: (@MainActor () -> Void)?
+    var onFail: (@MainActor () -> Void)?
+
+    init(service: NSSharingService) {
+        self.service = service
+        super.init()
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        onShare?()
+    }
+
+    func sharingService(
+        _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error
+    ) {
+        onFail?()
     }
 }
