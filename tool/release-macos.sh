@@ -28,10 +28,11 @@ while IFS= read -r bundle; do
   # a shipping app that answers a hidden environment variable is exactly what
   # this gate exists to refuse. The bundle fails before signing, not after:
   # a bundle nobody proved clean does not get an identity stamped into it.
-  # All seven keys are named, not the plan's original two: SECTION, SEED,
+  # All nine keys are named, not the plan's original two: SECTION, SEED,
   # FEED_SPEC, PANEL_DIR and PANEL_FILE arrived with the later tasks' seams
-  # (the ledger's Task 13 and 17 rulings), and a leak of any one of them is
-  # the same shipping refusal.
+  # (the ledger's Task 13 and 17 rulings), CALENDAR_MONTH with the calendar,
+  # and AI_RESPONSE with the recap's model seam — and a leak of any one of
+  # them is the same shipping refusal.
   # The Mach-O test is `file -b --mime-type`, the one `sign-macos.sh`'s
   # coverage check already uses: plain `file` answers a universal binary with
   # three lines and the two "(for architecture …)" ones are not paths — the
@@ -44,7 +45,7 @@ while IFS= read -r bundle; do
       *x-mach-binary*) ;;
       *) continue ;;
     esac
-    count=$(strings "$binary" | grep -cE 'TOM_TEST_(DB_DIR|FEED_BASE|FEED_SPEC|SECTION|SEED|PANEL_DIR|PANEL_FILE|CALENDAR_MONTH)' || true)
+    count=$(strings "$binary" | grep -cE 'TOM_TEST_(DB_DIR|FEED_BASE|FEED_SPEC|SECTION|SEED|PANEL_DIR|PANEL_FILE|CALENDAR_MONTH|AI_RESPONSE)' || true)
     hooks=$((hooks + count))
   done < <(find "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" -type f -print0)
   [ "$hooks" -eq 0 ] || { echo "release bundle $bundle names $hooks TOM_TEST_* hook strings" >&2; exit 1; }
