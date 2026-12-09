@@ -160,9 +160,11 @@ pasteboard and nothing else, so the model and the mail client are never
 consulted and the stored fields are exactly what gets copied, confirmed by
 "Copied."
 
-**Polish Wording** is always drawn, and a grayed button carries its reason
-beneath it — "Turn on Apple Intelligence in System Settings to clean up
-the wording." for the device-ineligible case and the toggle-off case alike,
+**Polish Wording** sits with **Edit | Preview**, above the notes, so it
+is visible when the editor opens. It is always drawn, and a grayed button
+carries its reason beneath it — "Turn on Apple Intelligence in System
+Settings to clean up the wording." for the device-ineligible case and the
+toggle-off case alike,
 "The model isn't ready yet — try again in a moment." for a model still
 downloading — and availability is rechecked whenever the edit sheet
 displays, so a model that becomes ready re-enables the button on the next

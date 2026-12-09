@@ -48,7 +48,8 @@ struct MeetingEditTarget: Identifiable {
 /// published sentence.
 ///
 /// The cleanup lives here, on the words themselves: **Polish Wording** is
-/// ALWAYS drawn (the dead sheet used to hide it on `.deviceNotEligible`;
+/// ALWAYS drawn with Edit | Preview above the note fields (the dead sheet
+/// used to hide it on `.deviceNotEligible`;
 /// now the grayed button carries its reason sentence beneath it, and
 /// availability is rechecked whenever the sheet displays — a model that
 /// becomes ready re-enables the button on the next display). The model
@@ -121,13 +122,13 @@ struct MeetingEditView: View {
     #endif
 
     /// The walk's stops in body order: toolbar delete first, then the date,
-    /// the three prose fields, the notes area's Edit | Preview toggle, the
-    /// four note fields, the cleanup button beside them, then the bottom
-    /// row's Cancel and Save.
+    /// the three prose fields, the notes area's Edit | Preview toggle and
+    /// cleanup button, the four note fields, then the bottom row's Cancel
+    /// and Save.
     private enum Stop: Hashable {
         case delete, date, summary, duration, channel
-        case previewToggle, roses, thorns, help, notes
-        case polish, cancel, save
+        case previewToggle, polish, roses, thorns, help, notes
+        case cancel, save
     }
 
     init(target: MeetingEditTarget, model: AppModel) {
@@ -160,6 +161,17 @@ struct MeetingEditView: View {
                 .focused($focused, equals: .channel)
                 .onSubmit { save() }
             }
+            // The cleanup, always drawn — the dead sheet used to hide the
+            // button on `.deviceNotEligible`, and its absence was the
+            // explanation; now the grayed button carries its reason sentence
+            // beneath it, and the sheet's display is the recheck. The answer
+            // — the stale rule's card, a failure sentence — renders in-body
+            // with the notes controls: the app's report banners ride over
+            // the window beneath this modal sheet. Nothing persists until
+            // Save; Edit | Preview is the review surface, and Cancel is the
+            // undo.
+            // Keep the cleanup with the toggle so the note fields cannot
+            // push the action or its explanation below the opening fold.
             Section {
                 Picker("Notes", selection: $previewing) {
                     Text("Edit").tag(false)
@@ -168,6 +180,25 @@ struct MeetingEditView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .focused($focused, equals: .previewToggle)
+                VStack(alignment: .leading, spacing: 6) {
+                    Button("Polish Wording") { polish() }
+                        .buttonStyle(.borderless)
+                        .disabled(polishing || polishAvailability != .available)
+                        .accessibilityIdentifier(TomIdentifiers.meetingEditPolish)
+                        .focused($focused, equals: .polish)
+                    if polishAvailability != .available,
+                       let caption = Self.polishUnavailableCaption(polishAvailability) {
+                        Text(caption)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let polishFeedback {
+                        Text(polishFeedback)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if previewing {
                 notesPreview
@@ -207,36 +238,6 @@ struct MeetingEditView: View {
                         .focused($focused, equals: .notes)
                         .returnInsertsNewLine(text: $notes, selection: $notesSelection)
                 }
-            }
-            // The cleanup, always drawn — the dead sheet used to hide the
-            // button on `.deviceNotEligible`, and its absence was the
-            // explanation; now the grayed button carries its reason sentence
-            // beneath it, and the sheet's display is the recheck. The answer
-            // — the stale rule's card, a failure sentence — renders in-body
-            // here: the app's report banners ride over the window beneath
-            // this modal sheet. Nothing persists until Save; the
-            // Edit | Preview toggle is the review surface, and Cancel is the
-            // undo.
-            Section {
-                VStack(alignment: .leading, spacing: 6) {
-                    Button("Polish Wording") { polish() }
-                        .buttonStyle(.borderless)
-                        .disabled(polishing || polishAvailability != .available)
-                        .accessibilityIdentifier(TomIdentifiers.meetingEditPolish)
-                        .focused($focused, equals: .polish)
-                    if polishAvailability != .available,
-                       let caption = Self.polishUnavailableCaption(polishAvailability) {
-                        Text(caption)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let polishFeedback {
-                        Text(polishFeedback)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         } hidden: {
             #if DEBUG
@@ -359,11 +360,11 @@ struct MeetingEditView: View {
 
     #if DEBUG
     /// The walk's stops, in body order — delete, date, the three prose
-    /// fields, the toggle, the four note fields, the cleanup button, the
-    /// bottom row's two buttons; static and never empty.
+    /// fields, the toggle, the cleanup button, the four note fields, and
+    /// the bottom row's two buttons; static and never empty.
     private static let walkStops: [Stop] = [
         .delete, .date, .summary, .duration, .channel,
-        .previewToggle, .roses, .thorns, .help, .notes, .polish, .cancel, .save,
+        .previewToggle, .polish, .roses, .thorns, .help, .notes, .cancel, .save,
     ]
 
     /// The date stop reports as "date" — the New sibling of the sheets'
