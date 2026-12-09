@@ -79,127 +79,141 @@ private func projectMarkdown(_ text: String) -> String {
 
 /// Inline markdown → plain text. Links keep their text and URL (`text (url)`;
 /// empty text keeps the URL alone, empty url the text alone); code spans keep
-/// their contents verbatim. Emphasis strips *only matched* pairs — and link
-/// targets and code spans take no part in the matching, so a URL's `*` and a
-/// code span's contents survive; nested pairs close inner-first.
+/// their contents verbatim. Emphasis strips *only matched* delimiters: star
+/// runs pair up on a stack — inner pairs close inner-first, and a run that
+/// opens or closes nothing is text — while link targets and code spans are
+/// verbatim zones no emphasis run ever sees, so a URL's `*` and a code
+/// span's contents survive.
 private func projectInline(_ text: String) -> String {
+    let tokens = tokenizeInline(text)
+
+    // Pair the star runs: a closer pops openers while they fit, consuming
+    // stars from both. `removed[i]` counts token i's stars spent as
+    // delimiters; an opener that never closes keeps its stars — text.
+    var removed = [Int](repeating: 0, count: tokens.count)
+    var stack: [(token: Int, length: Int)] = []
+    for (i, token) in tokens.enumerated() {
+        guard case .stars(let count, let canOpen, let canClose) = token else { continue }
+        var remaining = count
+        if canClose {
+            while remaining > 0, let top = stack.last, top.length <= remaining {
+                stack.removeLast()
+                removed[top.token] += top.length
+                removed[i] += top.length
+                remaining -= top.length
+            }
+        }
+        if remaining > 0, canOpen {
+            // A leftover run of three opens a bold and an italic; both close
+            // together later, inner-first.
+            while remaining > 0 {
+                let length = min(remaining, 2)
+                stack.append((token: i, length: length))
+                remaining -= length
+            }
+        }
+    }
+
     var out = ""
-    var i = text.startIndex
-
-    while i < text.endIndex {
-        let ch = text[i]
-
-        if ch == "*" {
-            // A run of stars: one opens italic, two open bold. An unmatched
-            // run is text.
-            var runEnd = i
-            var runLength = 0
-            while runEnd < text.endIndex, text[runEnd] == "*" {
-                runLength += 1
-                runEnd = text.index(after: runEnd)
-            }
-            let openerLength = runLength >= 2 ? 2 : 1
-            if let span = emphasisSpan(
-                from: runEnd, openerLength: openerLength, in: Substring(text)) {
-                out += projectInline(span.content)
-                i = span.end
-            } else {
-                out += String(text[i..<runEnd])
-                i = runEnd
-            }
-            continue
+    for (i, token) in tokens.enumerated() {
+        switch token {
+        case .text(let s), .code(let s):
+            out += s
+        case .link(let linkText, let url):
+            let projected = projectInline(linkText)
+            if projected.isEmpty { out += url }
+            else if url.isEmpty { out += projected }
+            else { out += "\(projected) (\(url))" }
+        case .stars(let count, _, _):
+            out += String(repeating: "*", count: max(count - removed[i], 0))
         }
-
-        if ch == "[" {
-            // A link, if this brackets one: `[text](url)`.
-            if let closeBracket = text[i...].firstIndex(of: "]"),
-               text.index(after: closeBracket) < text.endIndex,
-               text[text.index(after: closeBracket)] == "(",
-               let closeParen = text[text.index(after: closeBracket)...].firstIndex(of: ")") {
-                let linkText = projectInline(String(text[text.index(after: i)..<closeBracket]))
-                let url = String(
-                    text[text.index(after: text.index(after: closeBracket))..<closeParen])
-                if linkText.isEmpty { out += url }
-                else if url.isEmpty { out += linkText }
-                else { out += "\(linkText) (\(url))" }
-                i = text.index(after: closeParen)
-            } else {
-                out += "["
-                i = text.index(after: i)
-            }
-            continue
-        }
-
-        if ch == "`" {
-            // A code span keeps its contents verbatim — an unmatched backtick
-            // is text, not markup.
-            if let close = text[text.index(after: i)...].firstIndex(of: "`") {
-                out += text[text.index(after: i)..<close]
-                i = text.index(after: close)
-            } else {
-                out += "`"
-                i = text.index(after: i)
-            }
-            continue
-        }
-
-        out.append(ch)
-        i = text.index(after: i)
     }
     return out
 }
 
-/// The content and the end of an emphasis span opened by a star run of at
-/// least `openerLength`: its closer is a run of at least `openerLength`
-/// stars, found past link targets and code spans — neither takes part in the
-/// matching — with a nested lone-`*` italic closing inner-first.
-private func emphasisSpan(
-    from start: String.Index, openerLength: Int, in text: Substring
-) -> (content: String, end: String.Index)? {
-    var i = start
-    while i < text.endIndex {
-        let ch = text[i]
+/// One piece of inline markdown: text, a code span's verbatim content, a
+/// link (its text is inline markdown of its own), or a run of stars with
+/// whether it flanks openable/closable position.
+private enum InlineToken {
+    case text(String)
+    case code(String)
+    case link(text: String, url: String)
+    case stars(count: Int, canOpen: Bool, canClose: Bool)
+}
+
+/// Splits inline markdown into tokens. A code span runs to the next
+/// backtick (an unmatched one is text); a link's target runs to its
+/// *matching* `)`, parens included; a star run is every consecutive `*`,
+/// flagged by its flanking — openable when a non-space non-punctuation
+/// follows (or a boundary does), closable on the mirror.
+private func tokenizeInline(_ text: String) -> [InlineToken] {
+    let chars = Array(text)
+    var tokens: [InlineToken] = []
+    var plain = ""
+    func flush() {
+        if !plain.isEmpty { tokens.append(.text(plain)); plain = "" }
+    }
+
+    var i = 0
+    while i < chars.count {
+        let ch = chars[i]
+
+        if ch == "`", let close = chars[(i + 1)...].firstIndex(of: "`") {
+            flush()
+            tokens.append(.code(String(chars[(i + 1)..<close])))
+            i = close + 1
+            continue
+        }
+
+        if ch == "[",
+           let closeBracket = chars[(i + 1)...].firstIndex(of: "]"),
+           closeBracket + 1 < chars.count, chars[closeBracket + 1] == "(",
+           let closeParen = matchingParen(chars, from: closeBracket + 2) {
+            flush()
+            tokens.append(.link(
+                text: String(chars[(i + 1)..<closeBracket]),
+                url: String(chars[(closeBracket + 2)..<closeParen])))
+            i = closeParen + 1
+            continue
+        }
 
         if ch == "*" {
             var runEnd = i
-            var runLength = 0
-            while runEnd < text.endIndex, text[runEnd] == "*" {
-                runLength += 1
-                runEnd = text.index(after: runEnd)
-            }
-            if runLength >= openerLength {
-                let end = text.index(i, offsetBy: openerLength, limitedBy: text.endIndex)!
-                return (String(text[start..<i]), end)
-            }
-            // A shorter run inside a bold search is a nested italic: skip
-            // its whole span when it closes, else step over the stars.
-            if let nested = emphasisSpan(from: runEnd, openerLength: 1, in: text) {
-                i = nested.end
-            } else {
-                i = runEnd
-            }
+            while runEnd < chars.count, chars[runEnd] == "*" { runEnd += 1 }
+            flush()
+            let prev = i > 0 ? chars[i - 1] : nil
+            let next = runEnd < chars.count ? chars[runEnd] : nil
+            tokens.append(.stars(
+                count: runEnd - i,
+                canOpen: next.map { !$0.isWhitespace && (!isPunctuationish($0) || prev.map { $0.isWhitespace || isPunctuationish($0) } ?? true) } ?? false,
+                canClose: prev.map { !$0.isWhitespace && (!isPunctuationish($0) || next.map { $0.isWhitespace || isPunctuationish($0) } ?? true) } ?? false))
+            i = runEnd
             continue
         }
 
-        if ch == "`" {
-            guard let close = text[text.index(after: i)...].firstIndex(of: "`") else { return nil }
-            i = text.index(after: close)
-            continue
-        }
+        plain.append(ch)
+        i += 1
+    }
+    flush()
+    return tokens
+}
 
-        if ch == "[" {
-            if let closeBracket = text[i...].firstIndex(of: "]"),
-               text.index(after: closeBracket) < text.endIndex,
-               text[text.index(after: closeBracket)] == "(",
-               let closeParen = text[text.index(after: closeBracket)...].firstIndex(of: ")") {
-                i = text.index(after: closeParen)
-            } else {
-                i = text.index(after: i)
-            }
-            continue
+/// The index of the `)` matching the `(` that opens a link target — depth
+/// counted, so a URL may hold parens of its own.
+private func matchingParen(_ chars: [Character], from start: Int) -> Int? {
+    var depth = 0
+    for i in start..<chars.count {
+        if chars[i] == "(" { depth += 1 }
+        else if chars[i] == ")" {
+            if depth == 0 { return i }
+            depth -= 1
         }
-
-        i = text.index(after: i)
     }
     return nil
+}
+
+/// Punctuation for the flanking rules: anything that is not a letter, a
+/// number, or whitespace.
+private func isPunctuationish(_ ch: Character) -> Bool {
+    !ch.isLetter && !ch.isNumber && !ch.isWhitespace
 }

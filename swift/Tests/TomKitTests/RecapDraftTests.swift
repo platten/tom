@@ -117,6 +117,37 @@ final class RecapDraftTests: XCTestCase {
             recapBody(roses: "*see [docs](https://example.com/a*b)*", thorns: "", helpNeeded: ""),
             "Roses\nsee docs (https://example.com/a*b)"
         )
+        XCTAssertEqual(
+            recapBody(roses: "*see `2 * 3`*", thorns: "", helpNeeded: ""),
+            "Roses\nsee 2 * 3"
+        )
+    }
+
+    func testALinkTargetWithParensStaysWhole() {
+        // The target runs to its *matching* `)`, parens included: the URL's
+        // own parens and star take no part in the emphasis.
+        XCTAssertEqual(
+            recapBody(roses: "*see [docs](https://example.com/a(b)*c)*", thorns: "", helpNeeded: ""),
+            "Roses\nsee docs (https://example.com/a(b)*c)"
+        )
+    }
+
+    func testReverseNestedEmphasisStripsFully() {
+        // The bold's opener is not the italic's closer: the trailing run
+        // closes the bold first, then the italic — inner-first, both gone.
+        XCTAssertEqual(
+            recapBody(roses: "*outer **inner***", thorns: "", helpNeeded: ""),
+            "Roses\nouter inner"
+        )
+    }
+
+    func testALiteralStarThatOpensNoPairStaysText() {
+        // The lone star is space-flanked: it neither opens nor closes, so it
+        // is text — and the bold around it still strips.
+        XCTAssertEqual(
+            recapBody(roses: "**2 * 3**", thorns: "", helpNeeded: ""),
+            "Roses\n2 * 3"
+        )
     }
 
     func testNestedEmphasisStripsInnerFirst() {
