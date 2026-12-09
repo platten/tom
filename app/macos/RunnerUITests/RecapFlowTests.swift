@@ -5,7 +5,8 @@ import XCTest
 // **Copy Recap** onto the pasteboard, byte-equal against `recapBody` over
 // the seeded fields; and the meeting row → the viewer → Edit → the editor →
 // **Polish Wording** over the hooked model → the three fields carry the
-// cleaned words → Save → the viewer shows them. The second launch carries
+// cleaned words → Save → the viewer shows them, and the reopened editor
+// returns the untouched Other Notes byte-identical. The second launch carries
 // `TOM_TEST_AI_RESPONSE`, so the shell's polisher is the `MockNotesPolisher`
 // and the model's answer is deterministic bytes.
 //
@@ -94,7 +95,8 @@ final class RecapFlowTests: XCTestCase {
     }
 
     /// Polish Wording in the editor (hooked), then Save: the three fields
-    /// carry the cleaned words, and the viewer shows them.
+    /// carry the cleaned words, the viewer shows them, and the reopened
+    /// editor returns the untouched fourth field byte-identical.
     func testPolishWordingCleansTheEditorFieldsAndSaveWritesThem() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "recap-polish"),
@@ -174,11 +176,7 @@ final class RecapFlowTests: XCTestCase {
         // The viewer shows them: reopen it through the meeting row, and the
         // rendered markdown carries all three cleaned wordings — each
         // distinct from its seeded words ("the API", ", please"), so a
-        // partial write cannot pass. Save writes all four fields (the
-        // editor's save includes Other Notes, MeetingEditView.swift); the
-        // polish never touched the fourth, so its seeded words must come
-        // back byte-identical — asserted exactly, because a substring check
-        // would accept appended text.
+        // partial write cannot pass.
         try TomAppSession.wait(app, identifier: "meeting-1")
         try TomAppSession.focus(app, identifier: "meeting-1", maxHops: 24)
         try TomAppSession.activate(app)
@@ -193,10 +191,28 @@ final class RecapFlowTests: XCTestCase {
                 "the reopened viewer never showed \"\(expected)\""
             )
         }
-        XCTAssertTrue(
-            TomAppSession.textElement(app, "private: other notes text")
-                .waitForExistence(timeout: 10),
-            "the reopened viewer's Other Notes is not exactly the seeded text"
+
+        // The fourth field, asked at its source: Save writes all four
+        // fields (the editor's save includes Other Notes,
+        // MeetingEditView.swift), and the polish never touched it — so
+        // reopen the editor after Save and compare the full field value.
+        // The viewer's rendered markdown only proves one paragraph; an
+        // appended paragraph can leave a rendered element unchanged,
+        // while the editor's field carries the whole saved string. The
+        // round trip must return the seeded words byte-identical.
+        try TomAppSession.focus(app, identifier: "meeting-view-edit", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "notes")
+        let notesDeadline = Date().addingTimeInterval(10)
+        var otherNotes: String?
+        repeat {
+            otherNotes = TomAppSession.text(app, identifier: "notes")
+            if otherNotes == "private: other notes text" { break }
+            usleep(100_000)
+        } while Date() < notesDeadline
+        XCTAssertEqual(
+            otherNotes, "private: other notes text",
+            "the reopened editor's Other Notes field is not the seeded words, byte-identical"
         )
     }
 
@@ -242,22 +258,32 @@ final class RecapFlowTests: XCTestCase {
         // staying open proves nothing (a successful compose leaves it open
         // too), so the row's two buttons are asserted absent beside the
         // reason — the closed branch paints the reason alone. Absence must
-        // be *sustained*: `waitForNonExistence` succeeds the moment the
-        // button is gone and would miss one painting later in the window,
-        // so a beat passes and the absence is re-asserted. The email stop
-        // is *not* activated — this test must never open Mail, and the walk
-        // fires a stop's action whether or not its button paints, so
-        // activation would witness the guard, not the paint.
-        for label in ["Open Email Draft", "Copy Recap"] {
-            XCTAssertTrue(
-                TomAppSession.buttonElement(app, label).waitForNonExistence(timeout: 3),
-                "the closed door painted \"\(label)\" beside the reason"
-            )
-            usleep(1_000_000)
-            XCTAssertFalse(
-                TomAppSession.buttonElement(app, label).exists,
-                "the closed door painted \"\(label)\" a beat after it was gone"
-            )
-        }
+        // be *sustained*, and sampling each button twice a second apart
+        // would miss one that paints and vanishes between the samples, so
+        // both buttons are watched together over one bounded interval:
+        // sampled every 100ms for three seconds, and a single observation
+        // of either fails the test. (No duration-bearing non-existence
+        // waiter exists on this SDK's `XCUIElement` — `waitForNonExistence`
+        // answers the moment the element is gone — so the interval is the
+        // harness's own poll, the same idiom the pasteboard check rides.)
+        // The email stop is *not* activated — this test must never open
+        // Mail, and the walk fires a stop's action whether or not its
+        // button paints, so activation would witness the guard, not the
+        // paint.
+        let absentDeadline = Date().addingTimeInterval(3)
+        var observed: [String] = []
+        repeat {
+            for label in ["Open Email Draft", "Copy Recap"] {
+                if !observed.contains(label),
+                   TomAppSession.buttonElement(app, label).exists {
+                    observed.append(label)
+                }
+            }
+            usleep(100_000)
+        } while Date() < absentDeadline && observed.isEmpty
+        XCTAssertTrue(
+            observed.isEmpty,
+            "the closed door painted \(observed.joined(separator: " and ")) beside the reason"
+        )
     }
 }
