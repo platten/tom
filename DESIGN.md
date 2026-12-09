@@ -145,7 +145,15 @@ strips star delimiters and keeps underscore ones literal — the base Copy
 bytes are the contract. One shared exemption from the flanking rules: a `_`
 between two word characters is neither opener nor closer (CommonMark's
 intraword rule, matching the viewer), so `snake_case` stays literal in both
-projections; an intraword `*` still styles — TOM's own contract. Empty
+projections; an intraword `*` still styles — TOM's own contract. The
+reach-past pairing can also pair an underscore span that CROSSES a star span
+(`**a _b** c_`); the crossing underscore pair is rejected — its underscores
+stay literal in both projections — so the kept pairs never cross, the styling
+stack pops in order, and Copy's star stripping is untouched by the filter.
+The runs carry each span's identity (a per-pair id, unique across the parse
+and its link-label recursion), and the HTML orders its tags by it and matches
+open tags to wanted ones by it, never by tag name — a label's new `<em>`
+never inherits an ended outer span's open tag. Empty
 sections omit their heading in both. The row's answers render in-body, beside
 it — the app's report banners ride over the window beneath this modal sheet,
 and the very sentence that tells the reader what to do next would be hidden

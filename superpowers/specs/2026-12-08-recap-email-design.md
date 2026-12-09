@@ -391,7 +391,15 @@ formatting gone.
   (`<strong>`/`<em>`). One shared exemption from the flanking rules: an
   intraword `_` (between two word characters) is neither opener nor closer —
   CommonMark's rule, matching the viewer — so `snake_case` stays literal in
-  both projections; an intraword `*` still styles (TOM's own contract).
+  both projections; an intraword `*` still styles (TOM's own contract). The
+  reach-past pairing can pair an underscore span that CROSSES a star span
+  (`**a _b** c_`); the crossing underscore pair is rejected — its underscores
+  stay literal in both projections — so the kept pairs never cross and the
+  styling stack pops in order; Copy's star stripping is untouched. The runs
+  carry each span's identity (a per-pair id, unique across the parse and its
+  link-label recursion), and the HTML matches open tags to wanted ones by it,
+  never by tag name — a label's new `<em>` never inherits an ended outer
+  span's open tag.
 - **Copy Recap stays plain.** The pasteboard keeps `.string` with
   `recapBody` — the ask named the email, not the copy.
 - **The hand-off rides HTML.** `openEmail` registers the item as

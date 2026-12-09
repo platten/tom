@@ -115,6 +115,16 @@ final class RecapHTMLTests: XCTestCase {
             "**see [a *b* c](https://x) more**", plain: "see a b c (https://x) more",
             html: "<p><strong>see <a href=\"https://x\">a <em>b</em> c</a> more</strong></p>"
         )
+        // Span identity, not tag name (round-4 finding): the outer emphasis
+        // ENDED before the link, and the label's `<em>` is a different span
+        // — the renderer must not mistake the label's new `<em>` for the
+        // ended outer one's. The outer `<em>` closes before the anchor; the
+        // label's opens inside it.
+        assertBothProjections(
+            "*outer **inner***[_a_ b](https://x)",
+            plain: "outer inner_a_ b (https://x)",
+            html: "<p><em>outer <strong>inner</strong></em><a href=\"https://x\"><em>a</em> b</a></p>"
+        )
         // Styling that ends at the link boundary closes BEFORE the anchor
         // opens — no crossed tags: `` `code`[label](url) `` must not emit
         // `<code>code<a …></code>label</a>`.
@@ -242,6 +252,28 @@ final class RecapHTMLTests: XCTestCase {
         assertBothProjections(
             "*one _two*", plain: "one _two",
             html: "<p><em>one _two</em></p>"
+        )
+        // Crossing delimiter pairs (round-4 finding): the reach-past pairing
+        // can pair an underscore span that CROSSES a star span. The crossing
+        // underscore pair is rejected — its underscores stay literal in HTML
+        // too, like Copy — so the star pairs survive and the stack pops in
+        // order. Copy's bytes are untouched by the rejection either way.
+        assertBothProjections(
+            "**a _b** c_", plain: "a _b c_",
+            html: "<p><strong>a _b</strong> c_</p>"
+        )
+        // The pin-now sibling: the same crossing with a lone star — the
+        // crossing `_`…`_` span no longer drags the tail into emphasis.
+        assertBothProjections(
+            "*a _b* c_", plain: "a _b c_",
+            html: "<p><em>a _b</em> c_</p>"
+        )
+        // The mirror order (the underscore pair forms first, the star pair
+        // later and crosses it): the underscore pair is still the rejected
+        // side — the star pairs are Copy's contract and never lose.
+        assertBothProjections(
+            "_a **b_ c**", plain: "_a b_ c",
+            html: "<p>_a <strong>b_ c</strong></p>"
         )
     }
 

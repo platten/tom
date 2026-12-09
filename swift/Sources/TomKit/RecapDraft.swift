@@ -166,13 +166,17 @@ struct InlineRun {
     /// styled, and never merges two adjacent links (same URL or not). Nil
     /// outside a link's display.
     var linkID: Int?
-    /// The emphasis spans this run sits in, outermost first — each an open
-    /// delimiter's width (2 bold, 1 italic) and the character that opened
-    /// it. The HTML projection orders `<strong>`/`<em>` by it, so the
-    /// source's nesting survives the anchor: a style spanning a link stays
-    /// open across it, and a label's internal styling nests inside. Style
-    /// booleans alone cannot say which span is outside.
-    var emphasisSpans: [(length: Int, character: Character)] = []
+    /// The emphasis spans this run sits in, outermost first — each the pair
+    /// that opened it: its `id` (the pair's identity, unique across one
+    /// parse, a link label's recursion included), the width (2 bold, 1
+    /// italic), and the character that opened it. The HTML projection orders
+    /// `<strong>`/`<em>` by the spans and matches open tags to wanted ones by
+    /// `id`, never by tag name — so the source's nesting survives the anchor
+    /// (a style spanning a link stays open across it, a label's internal
+    /// style nests inside) and a label's new `<em>` is never mistaken for
+    /// the outer span's. Style booleans alone cannot say which span is
+    /// outside, nor which `<em>` is which.
+    var emphasisSpans: [(id: Int, length: Int, character: Character)] = []
 }
 
 /// Inline markdown → styled runs: the one token walk. Tokenizes, pairs the
@@ -180,22 +184,31 @@ struct InlineRun {
 /// text is parsed recursively and inherits the surrounding emphasis; code
 /// spans are verbatim; an empty link display keeps the URL alone and an
 /// empty target the text alone — the plain projection's degradations,
-/// mirrored, so the drift guard holds by construction.
+/// mirrored, so the drift guard holds by construction. `idBase` seeds the
+/// span ids so a label's recursion cannot collide with the outer parse's.
 func inlineRuns(_ text: String) -> [InlineRun] {
+    inlineRuns(text, idBase: 0)
+}
+
+private func inlineRuns(_ text: String, idBase: Int) -> [InlineRun] {
     let tokens = tokenizeInline(text)
     let pairs = pairDelimiters(tokens)
 
     // Per-token spending, by role: a delimiter run spends its leftmost
     // characters as a closer's and its rightmost as an opener's; the
     // leftover characters are text (the old `removed` counts, by role).
+    // Each open pair also carries its id — the pair's identity in this
+    // parse — so the runs can say WHICH span they sit in, not just what
+    // it looks like.
     var openedAs = [Int](repeating: 0, count: tokens.count)
     var closedAs = [Int](repeating: 0, count: tokens.count)
-    var opensAt: [[(length: Int, character: Character)]] = Array(repeating: [], count: tokens.count)
+    var opensAt: [[(id: Int, length: Int, character: Character)]] = Array(repeating: [], count: tokens.count)
     var closesAt: [[(length: Int, character: Character)]] = Array(repeating: [], count: tokens.count)
-    for (opener, closer, length, character) in pairs {
+    for (pairIndex, pair) in pairs.enumerated() {
+        let (opener, closer, length, character) = pair
         openedAs[opener] += length
         closedAs[closer] += length
-        opensAt[opener].append((length: length, character: character))
+        opensAt[opener].append((id: idBase + pairIndex, length: length, character: character))
         closesAt[closer].append((length: length, character: character))
     }
 
@@ -203,13 +216,14 @@ func inlineRuns(_ text: String) -> [InlineRun] {
     // stack reconstructs each run's emphasis: a token's own closes apply
     // before its content, its opens after — a run that closes one pair and
     // opens another keeps its leftover characters between the two, as text.
-    // Each run snapshots the stack as its `emphasisSpans`, outermost first:
-    // the HTML projection's tag order reads it, so the source's nesting
-    // survives the anchor (a spanning style stays open, a label's internal
-    // style nests inside).
+    // Each run snapshots the stack as its `emphasisSpans`, outermost first,
+    // ids and all: the HTML projection's tag order and its open-tag matching
+    // read the ids, so the source's nesting and identity survive the anchor
+    // (a spanning style stays open, a label's internal style nests inside,
+    // and a label's look-alike span never matches the outer one).
     var runs: [InlineRun] = []
     var nextLinkID = 0
-    var active: [(length: Int, character: Character)] = []
+    var active: [(id: Int, length: Int, character: Character)] = []
     for (i, token) in tokens.enumerated() {
         for _ in closesAt[i] { active.removeLast() }
         let emphasisSpans = active
@@ -233,7 +247,7 @@ func inlineRuns(_ text: String) -> [InlineRun] {
         case .link(let linkText, let url):
             let id = nextLinkID
             nextLinkID += 1
-            let inner = inlineRuns(linkText)
+            let inner = inlineRuns(linkText, idBase: idBase + pairs.count)
             if url.isEmpty {
                 runs.append(contentsOf: inner.map { inheriting($0, outerSpans: active) })
             } else if inner.allSatisfy({ $0.text.isEmpty }) {
@@ -267,7 +281,7 @@ func inlineRuns(_ text: String) -> [InlineRun] {
 /// ahead of the display's own — outermost first — `*see [docs](url)*`
 /// styles the link too, and a label's internal styling nests inside.
 private func inheriting(
-    _ run: InlineRun, outerSpans: [(length: Int, character: Character)]
+    _ run: InlineRun, outerSpans: [(id: Int, length: Int, character: Character)]
 ) -> InlineRun {
     var run = run
     run.emphasisSpans = outerSpans + run.emphasisSpans
@@ -279,9 +293,18 @@ private func inheriting(
 /// and a run that opens or closes nothing is text. A closer reaches past
 /// openers of other characters to the nearest like-character opener, so an
 /// unmatched `_` opener never blocks a later `*` closer from its `*`
-/// (`*one _two*` emphasizes). Each pair carries the `length` both sides
-/// spend (1 italic, 2 bold) and the delimiter's `character`. A shared `***`
-/// can close either first; unspent characters stay text.
+/// (`*one _two*` emphasizes). That reach can also pair an underscore span
+/// that CROSSES a star span (`**a _b** c_`), and a crossing pair would make
+/// the walk's stack pop in the wrong order — so a crossing underscore pair
+/// is rejected: its underscores stay literal in both projections (Copy keeps
+/// every `_` literal anyway; the HTML renders them as text), and the star
+/// pairs — Copy's contract — survive untouched. Like-character pairs always
+/// nest (a closer takes the nearest opener of its own character), so a
+/// crossing pair is always one star and one underscore, and after the filter
+/// no two kept pairs cross: the walk's stack discipline nests every pair.
+/// Each pair carries the `length` both sides spend (1 italic, 2 bold) and
+/// the delimiter's `character`. A shared `***` can close either first;
+/// unspent characters stay text.
 private func pairDelimiters(_ tokens: [InlineToken]) -> [(opener: Int, closer: Int, length: Int, character: Character)] {
     var pairs: [(opener: Int, closer: Int, length: Int, character: Character)] = []
     var stack: [(token: Int, length: Int, character: Character)] = []
@@ -309,7 +332,20 @@ private func pairDelimiters(_ tokens: [InlineToken]) -> [(opener: Int, closer: I
             stack.append((token: i, length: remaining, character: character))
         }
     }
-    return pairs
+    // Reject the crossing pairs: an underscore pair that strictly crosses a
+    // star pair loses (both projections keep its underscores literal); the
+    // star pairs are never the rejected side, so Copy's star stripping is
+    // untouched by the filter.
+    return pairs.filter { candidate in
+        guard candidate.character == "_" else { return true }
+        return !pairs.contains { other in
+            guard other.character != "_" else { return false }
+            return (candidate.opener < other.opener && other.opener < candidate.closer
+                    && candidate.closer < other.closer)
+                || (other.opener < candidate.opener && candidate.opener < other.closer
+                    && other.closer < candidate.closer)
+        }
+    }
 }
 
 /// One piece of inline markdown: text, a code span's verbatim content, a

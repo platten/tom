@@ -92,10 +92,12 @@ private func htmlBlocks(_ blocks: [MarkdownBlock]) -> [String] {
 /// order — `emphasisSpans` is outermost first — so a span wrapping a link
 /// stays open across the anchor and a label's internal styling closes
 /// inside it; between runs the prefix walk closes from the divergence point
-/// inward-out and reopens what is missing.
+/// inward-out and reopens what is missing, matching open tags to wanted ones
+/// by span IDENTITY, never by tag name — a label's new `<em>` never
+/// inherits an outer `<em>`'s open tag.
 private func inlineHTML(_ text: String) -> String {
     var out = ""
-    var open: [(open: String, close: String)] = []
+    var open: [(open: String, close: String, id: Int)] = []
     var openLinkID: Int? = nil
     var openLinkURL: String? = nil
     var anchorOpen = false
@@ -132,9 +134,13 @@ private func inlineHTML(_ text: String) -> String {
 
         // Close the styling that ends at this boundary BEFORE a new anchor
         // opens: an anchor must never wrap a style that already ended
-        // (crossed tags — `` `code`[label](url) ``).
+        // (crossed tags — `` `code`[label](url) ``). The shared prefix is
+        // matched by span IDENTITY, not tag name: a label's new `<em>` is a
+        // different span from an outer `<em>` that is still open, so it
+        // closes the outer one and opens its own inside the anchor instead
+        // of inheriting the open tag.
         var shared = 0
-        while shared < min(open.count, wanted.count), open[shared].open == wanted[shared].open {
+        while shared < min(open.count, wanted.count), open[shared].id == wanted[shared].id {
             shared += 1
         }
         while open.count > shared {
@@ -162,17 +168,22 @@ private func inlineHTML(_ text: String) -> String {
 }
 
 /// The styling tags one run wants, in the source's own nesting order —
-/// `emphasisSpans` is outermost first (2 bold, 1 italic), so a span that
-/// wraps a link stays outside the anchor and a label's internal styling
-/// nests inside it; the booleans alone cannot say which is outside. Code is
-/// always innermost. The link's anchor is not here: it wraps the whole
-/// label by link identity.
-private func styleTags(for run: InlineRun) -> [(open: String, close: String)] {
-    var tags: [(open: String, close: String)] = []
+/// `emphasisSpans` is outermost first (2 bold, 1 italic), each tag carrying
+/// its span's identity, so a span that wraps a link stays outside the
+/// anchor and a label's internal styling nests inside it; the booleans alone
+/// cannot say which is outside, nor which `<em>` is which. Code is always
+/// innermost and never nests, so it carries a sentinel id (-1) — two
+/// adjacent code spans render identically merged or split. The link's
+/// anchor is not here: it wraps the whole label by link identity.
+private func styleTags(for run: InlineRun) -> [(open: String, close: String, id: Int)] {
+    var tags: [(open: String, close: String, id: Int)] = []
     for span in run.emphasisSpans {
-        tags.append(span.length == 2 ? ("<strong>", "</strong>") : ("<em>", "</em>"))
+        tags.append((
+            open: span.length == 2 ? "<strong>" : "<em>",
+            close: span.length == 2 ? "</strong>" : "</em>",
+            id: span.id))
     }
-    if run.code { tags.append(("<code>", "</code>")) }
+    if run.code { tags.append(("<code>", "</code>", -1)) }
     return tags
 }
 
