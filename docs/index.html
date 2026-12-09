@@ -4,70 +4,117 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>TOM — your 1:1s, remembered</title>
+  <meta name="description" content="Keep your 1:1s, action items, and calendar together on your Mac. No account, no cloud.">
+  <title>TOM — Your 1:1s, remembered</title>
   <link rel="icon" href="icon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="icon-16.png">
   <link rel="stylesheet" href="style.css">
   <script src="main.js" defer></script>
 </head>
 <body>
-  <header id="hero">
-    <img src="icon-512.png" alt="TOM app icon" width="96" height="96">
-    <h1>TOM</h1>
-    <h2>Your 1:1s, their action items, and your calendar — in one app, on your Mac.</h2>
-    <p class="sub">TOM is a meeting companion for the people you see on a schedule.
-Everything it stores stays on this computer.</p>
+  <header class="masthead wrap">
+    <a class="brand" href="./">
+      <img src="icon-512.png" alt="" width="40" height="40">
+      TOM
+    </a>
+    <div class="masthead-actions">
+      <a class="text-link" href="#get-tom">Get TOM <span aria-hidden="true">↘</span></a>
+      <button id="theme-toggle" type="button" aria-label="Switch between light and dark mode">
+        <span class="sun" aria-hidden="true">☀</span><span class="moon" aria-hidden="true">☾</span>
+      </button>
+    </div>
   </header>
   <main>
-    <section id="features">
-      <h3>What it does</h3>
-      <div class="card">
-        <h4>People you see regularly</h4>
-        <p>Add the people you meet on a cadence — weekly, every other week, monthly — and TOM keeps track of when each of them is next.</p>
+    <section id="hero" class="wrap" aria-labelledby="hero-title">
+      <div class="hero-intro">
+        <div>
+          <p class="eyebrow"><span class="dot"></span> A meeting companion for Mac</p>
+          <h1 id="hero-title">Your 1:1s,<br><em>remembered.</em></h1>
+        </div>
+        <div class="hero-details">
+          <p class="pitch">Your 1:1s, their action items, and your calendar — in one app, on your Mac.</p>
+          <p class="muted">Your notes stay on your Mac. No account needed.</p>
+          <a class="btn" href="#get-tom">Get TOM for Mac <span aria-hidden="true">↓</span></a>
+        </div>
       </div>
-      <div class="card">
-        <h4>Record the meeting</h4>
-        <p>When you meet, write a few lines about it and the action items that came out of it. Thirty seconds, no forms.</p>
-      </div>
-      <div class="card">
-        <h4>See what's due</h4>
-        <p>A daily list of who you're due to meet, who you've missed, and the open items you've agreed to — every open item from every 1:1 in one list, each one able to carry a note.</p>
-      </div>
-      <div class="card">
-        <h4>Your calendar, in the loop</h4>
-        <p>Connect your calendar feeds and see your 1:1s alongside everything else. Search finds any note, meeting, or item.</p>
-      </div>
-      <div class="card">
-        <h4>Take your 1:1s with you</h4>
-        <p>Export everything you've recorded to an Excel file — one sheet per person, every meeting with all its notes. No copy-pasting, nothing lost.</p>
+      <figure class="showcase">
+        <div class="window">
+          <img class="shot-light" src="screenshot.png" alt="TOM’s Due screen on Mac, showing three overdue 1:1s and their next scheduled meetings." width="1280" height="860" fetchpriority="high">
+          <img class="shot-dark" src="screenshot-dark.png" alt="TOM’s Due screen on Mac, showing three overdue 1:1s and their next scheduled meetings." width="1280" height="860">
+        </div>
+        <figcaption><span class="dot"></span> The Due view <span class="caption-detail">See who needs a check-in.</span></figcaption>
+      </figure>
+    </section>
+
+    <section id="features" class="wrap section" aria-labelledby="features-title">
+      <p class="eyebrow">What TOM does</p>
+      <h2 id="features-title">From one 1:1 to the next.</h2>
+      <div class="feature-grid">
+        <article class="feature">
+          <span class="index" aria-hidden="true">01</span>
+          <h3>Keep a rhythm</h3>
+          <p>Set a schedule for each person — weekly, every other week, or monthly. TOM keeps track of who’s next.</p>
+        </article>
+        <article class="feature">
+          <span class="index" aria-hidden="true">02</span>
+          <h3>Make a quick record</h3>
+          <p>Jot down what you talked about and add action items in about 30 seconds.</p>
+        </article>
+        <article class="feature">
+          <span class="index" aria-hidden="true">03</span>
+          <h3>See what’s due</h3>
+          <p>See who’s due for a 1:1 and who you’ve missed. Find every open action item in one list, with room for a note on each.</p>
+        </article>
+        <article class="feature">
+          <span class="index" aria-hidden="true">04</span>
+          <h3>Find the time, then the details</h3>
+          <p>Connect calendar feeds to see 1:1s alongside other events. Search your meetings, notes, and action items.</p>
+        </article>
+        <article class="feature feature-wide">
+          <span class="index" aria-hidden="true">05</span>
+          <h3>Take your notes with you</h3>
+          <p>Export to Excel with one sheet per person, including every meeting and all its notes.</p>
+        </article>
       </div>
     </section>
-    <section id="local-first">
-      <h3>Everything stays on your Mac</h3>
-      <p>TOM keeps your data in a file on your computer. There's no account to create, no cloud to sync to, and no one else's copy of your meetings. You can save and restore backups whenever you like.</p>
+
+    <section id="local-first" class="wrap section" aria-labelledby="local-title">
+      <div class="privacy">
+        <div>
+          <p class="eyebrow"><span class="dot"></span> Local by design</p>
+          <h2 id="local-title">Your conversations<br>stay on your Mac.</h2>
+        </div>
+        <p>TOM keeps your data in a file on your Mac. There’s no account to create and no cloud to sync to. Save a backup and restore it whenever you need to.</p>
+      </div>
     </section>
-    <section id="get-tom">
-      <h3>Get TOM</h3>
-      <h4>With Homebrew</h4>
-      <p>the easy way</p>
-      <div class="command">
-        <code>brew trust platten/cask</code>
-        <button class="copy" aria-label="Copy command">copy</button>
+
+    <section id="get-tom" class="wrap section" aria-labelledby="get-title">
+      <p class="eyebrow">Ready for your next 1:1?</p>
+      <h2 id="get-title">Get TOM.</h2>
+      <div class="install-grid">
+        <div class="install direct">
+          <h3>Download for Mac</h3>
+          <p>Requires macOS 26.</p>
+          <a id="download-btn" class="btn" href="https://github.com/platten/tom/releases/latest">Download TOM <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="install">
+          <h3>Install with Homebrew</h3>
+          <p>Run the trust command only the first time.</p>
+          <div class="command">
+            <code>brew trust platten/cask</code>
+            <button class="copy" type="button" aria-label="Copy Homebrew trust command">copy</button>
+          </div>
+          <div class="command">
+            <code>brew install --cask platten/cask/tom</code>
+            <button class="copy" type="button" aria-label="Copy Homebrew install command">copy</button>
+          </div>
+        </div>
       </div>
-      <p class="note">only the first time</p>
-      <div class="command">
-        <code>brew install --cask platten/cask/tom</code>
-        <button class="copy" aria-label="Copy command">copy</button>
-      </div>
-      <h4>Or download it directly</h4>
-      <a id="download-btn" class="btn"
-         href="https://github.com/platten/tom/releases/latest">Download TOM for macOS</a>
-      <p class="note">Requires macOS 26.</p>
     </section>
   </main>
-  <footer id="footer">
-    TOM — a local-first 1:1 meeting recorder. <a href="https://github.com/platten/tom">GitHub →</a>
+  <footer id="footer" class="wrap">
+    <p><strong>TOM</strong> — A local-first 1:1 meeting recorder.</p>
+    <a class="text-link" href="https://github.com/platten/tom">GitHub <span aria-hidden="true">↗</span></a>
   </footer>
-  <button id="theme-toggle" aria-label="Switch between light and dark mode">☀︎/☾</button>
 </body>
 </html>

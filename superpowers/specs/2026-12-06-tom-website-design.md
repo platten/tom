@@ -8,6 +8,12 @@ Revision 2026-12-06: at the user's call the site folder moved `site/` → `docs/
 `site/` references below mean `docs/`, and `docs/superpowers/` references mean
 `superpowers/`.
 
+Revision 2026-12-09: the page was redesigned at the user's call. Real app
+screenshots — a light and a dark capture of the Due view — now lead the page
+in a framed window whose image swaps with the theme toggle, and the layout is
+fluid from 375px to 1920px in stepped bands instead of one fixed column. The
+icon-only imagery non-goal below is superseded by this revision.
+
 ## Intent
 
 General (non-developer) users land on `https://platten.github.io/tom/`, learn what TOM is in a minute, and install it if they want: Homebrew (primary, lowest friction) or direct DMG download.
@@ -22,12 +28,12 @@ General (non-developer) users land on `https://platten.github.io/tom/`, learn wh
 ## Non-goals
 
 - Multi-page docs, blog, i18n, analytics, JS framework, bundler, form of any kind.
-- App screenshots or generated mockup imagery — the only image on the page is the real app icon.
+- Generated mockup imagery — every image is real: the app icon, and the light and dark app screenshots the 2026-12-09 revision put at the top.
 - Versioned copy: the page must not need edits when a new release ships.
 
 ## Constraints
 
-- GitHub Pages serves the `site/` folder of `main` (branch `main` / directory `site`). `site/` — not `docs/` — because `docs/superpowers/` holds private plans and specs that must never be published.
+- GitHub Pages serves the `docs/` folder of `main` (branch `main` / directory `docs`): `superpowers/` moved to the repo root, so `docs/` holds nothing but the page and its assets.
 - Release DMGs are named `tom-<version>.dmg` (version from `Info.plist`), so no stable `latest/download/<name>` URL exists. The download button resolves the asset's `browser_download_url` client-side from `https://api.github.com/repos/platten/tom/releases/latest`.
 - Homebrew install (from README, already live): `brew trust platten/cask` once, then `brew install --cask platten/cask/tom`.
 - System requirement to state: macOS 26.

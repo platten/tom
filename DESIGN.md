@@ -52,8 +52,10 @@ face.
   `build/`, the disposable derived-data directory dev.sh and the release
   scripts hand to xcodebuild. Nothing else lives here.
 - `docs/` — the GitHub Pages site (`https://platten.github.io/tom/`): one
-  hand-written HTML page plus a small CSS file and a small JS file (theme
-  toggle, live download link, copy buttons). No build step, no dependencies;
+  hand-written HTML page plus a small CSS file, a small JS file (theme
+  toggle, live download link, copy buttons), and two real app screenshots
+  (`screenshot.png` light, `screenshot-dark.png` dark — the Due view; the
+  theme toggle swaps them with the palette). No build step, no dependencies;
   `node --test docs/main.test.js` checks the site's logic. Served by GitHub
   Pages from `main` / `docs`.
 - `superpowers/` — the plans (`plans/`) and design specs (`specs/`), kept
