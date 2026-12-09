@@ -17,16 +17,21 @@ import TomKit
 ///
 /// Toolbar: **Edit** (primary) dismisses the viewer and then presents the
 /// editor for the same meeting — one sheet at a time, the app's existing
-/// feel — and **Done** cancels. No delete: deletion stays in the editor.
+/// feel — **Prepare Recap** (gated on one non-blank note field; the door's
+/// three fields, Other Notes excluded) does the same hand-off to the recap
+/// sheet, and **Done** cancels. No delete: deletion stays in the editor.
 ///
-/// Debug walk: stops `[edit, done]`, parked on Edit, same claim protocol —
-/// the report names are the element identifiers.
+/// Debug walk: stops `[edit, recap, done]`, parked on Edit, same claim
+/// protocol — the report names are the element identifiers.
 @MainActor
 struct MeetingView: View {
     private let target: MeetingEditTarget
     private let model: AppModel
     /// Fires the viewer's Edit door: dismiss here, present the editor there.
     private let onEdit: @MainActor () -> Void
+    /// Fires the viewer's Prepare Recap door: dismiss here, present the
+    /// recap sheet there — the Edit handoff's exact move.
+    private let onRecap: @MainActor () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var meeting: Meeting?
@@ -48,19 +53,32 @@ struct MeetingView: View {
     }
     #endif
 
-    /// The walk's stops in body order: the toolbar's Edit, then Done.
+    /// The walk's stops in body order: the toolbar's Edit, then Prepare
+    /// Recap, then Done.
     private enum Stop: Hashable {
-        case edit, done
+        case edit, recap, done
     }
 
     init(
         target: MeetingEditTarget,
         model: AppModel,
-        onEdit: @escaping @MainActor () -> Void
+        onEdit: @escaping @MainActor () -> Void,
+        onRecap: @escaping @MainActor () -> Void
     ) {
         self.target = target
         self.model = model
         self.onEdit = onEdit
+        self.onRecap = onRecap
+    }
+
+    /// The door's gate: at least one of the three note fields must carry a
+    /// non-blank value — a meeting whose only words are Other Notes gets no
+    /// recap, because the recap is built from these three fields and nothing
+    /// else. Blank means whitespace-only too.
+    static func recapEnabled(roses: String, thorns: String, helpNeeded: String) -> Bool {
+        ![roses, thorns, helpNeeded].allSatisfy {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
     }
 
     var body: some View {
@@ -127,13 +145,23 @@ struct MeetingView: View {
             #endif
         }
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
+            ToolbarItemGroup(placement: .confirmationAction) {
                 Button("Edit") {
                     edit()
                 }
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(TomIdentifiers.meetingViewEdit)
                 .focused($focused, equals: .edit)
+                Button("Prepare Recap") {
+                    prepareRecap()
+                }
+                .disabled(!Self.recapEnabled(
+                    roses: meeting?.rosesMd ?? "",
+                    thorns: meeting?.thornsMd ?? "",
+                    helpNeeded: meeting?.helpNeededMd ?? ""
+                ))
+                .accessibilityIdentifier(TomIdentifiers.meetingViewRecap)
+                .focused($focused, equals: .recap)
             }
             ToolbarItem(placement: .cancellationAction) {
                 Button("Done") {
@@ -160,13 +188,14 @@ struct MeetingView: View {
     }
 
     #if DEBUG
-    /// The two stops, static and never empty — parked on Edit, the sheet's
+    /// The three stops, static and never empty — parked on Edit, the sheet's
     /// primary.
-    private static let walkStops: [Stop] = [.edit, .done]
+    private static let walkStops: [Stop] = [.edit, .recap, .done]
 
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
         case .edit: TomIdentifiers.meetingViewEdit
+        case .recap: TomIdentifiers.meetingViewRecap
         case .done: TomIdentifiers.meetingViewDone
         }
     }
@@ -174,6 +203,7 @@ struct MeetingView: View {
     private func activate(_ stop: Stop) {
         switch stop {
         case .edit: edit()
+        case .recap: prepareRecap()
         case .done: dismiss()
         }
     }
@@ -196,6 +226,15 @@ struct MeetingView: View {
     /// dismissal starts, so the viewer's `onDismiss` always finds it.
     private func edit() {
         onEdit()
+        dismiss()
+    }
+
+    /// Prepare Recap from the viewer: the same dismiss-then-present handoff
+    /// as Edit — the viewer goes first, the recap sheet is presented after,
+    /// one sheet at a time. The target is remembered *before* the dismissal
+    /// starts, so the viewer's `onDismiss` always finds it.
+    private func prepareRecap() {
+        onRecap()
         dismiss()
     }
 

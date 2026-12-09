@@ -99,4 +99,12 @@ final class RecapSheetRulesTests: XCTestCase {
             service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
         XCTAssertTrue(failed)
     }
+
+    func testTheRecapDoorNeedsOneNonBlankNoteField() {
+        XCTAssertTrue(MeetingView.recapEnabled(roses: "- x", thorns: "", helpNeeded: ""))
+        XCTAssertFalse(MeetingView.recapEnabled(roses: "", thorns: "  ", helpNeeded: "\n"))
+        // A meeting carrying only Other Notes gets no recap: the door's gate sees
+        // three fields, and Other Notes is not one of them.
+        XCTAssertFalse(MeetingView.recapEnabled(roses: "", thorns: "", helpNeeded: ""))
+    }
 }
