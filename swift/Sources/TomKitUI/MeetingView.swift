@@ -149,6 +149,22 @@ struct MeetingView: View {
         return [trimmed]
     }
 
+    /// The draft body's shape in Apple's Mail, measured 2026-12-09: a raw
+    /// HTML-typed item arrives as plain text with its tags showing; an
+    /// attributed string under `UTType.html` arrives with an empty body; an
+    /// attributed string parsed from the fragment and carried under
+    /// `UTType.rtf` arrives formatted. When the fragment will not parse the
+    /// plain text rides instead — the markers are ugly, but the words
+    /// survive.
+    static func composeItems(_ body: String) -> [NSItemProvider] {
+        guard let attributed = NSAttributedString(
+            html: body.data(using: .utf8) ?? Data(), documentAttributes: nil)
+        else {
+            return [NSItemProvider(item: body as NSString, typeIdentifier: UTType.plainText.identifier)]
+        }
+        return [NSItemProvider(item: attributed, typeIdentifier: UTType.rtf.identifier)]
+    }
+
     var body: some View {
         FormSheet(title: "1:1 with \(target.personName)") {
             if let meeting {
@@ -343,10 +359,11 @@ struct MeetingView: View {
     /// for the HTML item even when the hand-off completes (measured
     /// 2026-12-09), so the delegate stays the only signal.
     ///
-    /// The draft's body rides as HTML (`UTType.html`), so the mail client
-    /// renders the writer's formatting — headings, lists, quotes, rules,
-    /// emphasis, code, links — instead of receiving its markers as text.
-    /// Copy Recap stays plain: the pasteboard keeps `recapBody`.
+    /// The draft's body rides as an attributed string parsed from the HTML
+    /// fragment (`composeItems`), so the mail client renders the writer's
+    /// formatting — headings, lists, quotes, rules, emphasis, code, links —
+    /// instead of receiving its markers as text. Copy Recap stays plain: the
+    /// pasteboard keeps `recapBody`.
     ///
     /// `perform(withItems:)` answers no Bool, so the delegate is the
     /// service's only signal: `didShareItems` is the hand-off completing —
@@ -372,7 +389,7 @@ struct MeetingView: View {
         }
         service.subject = draft.subject
         service.recipients = Self.emailRecipients(target.personEmail)
-        let items = [NSItemProvider(item: draft.body as NSString, typeIdentifier: UTType.html.identifier)]
+        let items = Self.composeItems(draft.body)
         let handoff = ComposeHandoff(service: service)
         handoff.onShare = {
             composeHandoff = nil
