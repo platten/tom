@@ -52,6 +52,42 @@ final class NotesPolisherTests: XCTestCase {
         XCTAssertTrue(known.contains(availability), "unexpected availability: \(availability)")
     }
 
+    // MARK: The omission rule (the final review's finding 1)
+
+    func testACleanedAnswerThatDropsAFilledSectionIsRejected() {
+        // A validly decoded response can still drop a section: an empty or
+        // whitespace-only array maps to "", and the sheet would silently
+        // erase the section from the draft. No model needed — the rule is a
+        // value check on the seam's currency.
+        let source = RecapSections(roses: "- a", thorns: "- b", helpNeeded: "- c")
+        // Partial omission: Thorns came back blank while the writer filled it.
+        XCTAssertFalse(SystemNotesPolisher.cleanedKeepsEveryFilledSection(
+            source: source,
+            cleaned: RecapSections(roses: "a", thorns: "", helpNeeded: "c")))
+        // Total omission: the whole email blanked — every section lost.
+        XCTAssertFalse(SystemNotesPolisher.cleanedKeepsEveryFilledSection(
+            source: source,
+            cleaned: RecapSections(roses: "", thorns: "  ", helpNeeded: "\n")))
+        // Every filled section kept: the answer stands.
+        XCTAssertTrue(SystemNotesPolisher.cleanedKeepsEveryFilledSection(
+            source: source,
+            cleaned: RecapSections(roses: "a", thorns: "b", helpNeeded: "c")))
+    }
+
+    func testABlankSourceSectionMayComeBackBlank() {
+        // Omission is only a loss where the writer had words: a section the
+        // source left blank may stay blank, and the kept sections ride.
+        let source = RecapSections(roses: "- a", thorns: "  ", helpNeeded: "")
+        XCTAssertTrue(SystemNotesPolisher.cleanedKeepsEveryFilledSection(
+            source: source,
+            cleaned: RecapSections(roses: "a", thorns: "", helpNeeded: "")))
+        // …while a blank source section that the model *filled* is no loss
+        // either — the rule only guards the filled ones.
+        XCTAssertTrue(SystemNotesPolisher.cleanedKeepsEveryFilledSection(
+            source: source,
+            cleaned: RecapSections(roses: "a", thorns: "b", helpNeeded: "c")))
+    }
+
     // MARK: The sentences
 
     func testTheSentencesAreThePinnedBytes() {

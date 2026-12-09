@@ -131,7 +131,11 @@ are what the instructions fight, and the editable preview is what catches
 the rest: polish always cleans the *stored* fields, never the edited body,
 and a successful polish re-renders the body only while the writer has
 touched nothing since — an edited body keeps the writer's words and the
-sheet says "Wording cleaned — your edits were kept."
+sheet says "Wording cleaned — your edits were kept." A validly decoded
+answer can still drop a section — an empty array maps to `""` — so a
+section the source filled must come back filled or the cleanup fails:
+"Wording cleanup failed — your draft is untouched." rather than a
+silently erased Thorns or a blanked email.
 
 **Open Email Draft** is labeled that way because that is what it is:
 `NSSharingService.composeEmail` pre-fills the recipient and subject and

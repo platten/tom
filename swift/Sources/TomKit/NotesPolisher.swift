@@ -8,12 +8,13 @@ import FoundationModels
 // never the edited body, and a successful polish re-renders the body from the
 // cleaned fields.
 //
-// One request gets one fresh session. The sheet's "one response at a time"
-// rule then lives in the session's own `concurrentRequests` error rather than
-// in shared mutable state, and a fresh session is also what keeps a polished
-// draft from dragging the previous request's transcript along. Greedy sampling
-// because a copyedit has one right answer: temperature would only re-roll
-// wording the writer already chose.
+// One request gets one fresh session — which is also what keeps a polished
+// draft from dragging the previous request's transcript along. The "one
+// response at a time" rule is the sheet's own gate (its busy flag and the
+// disabled button), not the session's: sessions are per-call, so a second
+// request never meets the first's session and `concurrentRequests` has
+// nothing to refuse. Greedy sampling because a copyedit has one right
+// answer: temperature would only re-roll wording the writer already chose.
 
 /// Why the model cannot polish right now. Read fresh each time —
 /// `.modelNotReady` flips at runtime while the model downloads, and there is
@@ -60,14 +61,37 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
             let response = try await session.respond(
                 to: prompt, generating: Recap.self,
                 options: GenerationOptions(samplingMode: .greedy))
-            return RecapSections(
+            let cleaned = RecapSections(
                 roses: asBullets(response.content.roses),
                 thorns: asBullets(response.content.thorns),
                 helpNeeded: asBullets(response.content.helpNeeded))
+            // A validly decoded answer can still drop a section: an empty or
+            // whitespace-only array maps to "" and the sheet would silently
+            // erase the section from the draft. A section the source filled
+            // must come back filled — otherwise the cleanup failed, through
+            // the same failure path a thrown error takes.
+            guard Self.cleanedKeepsEveryFilledSection(source: sections, cleaned: cleaned)
+            else { throw NotesPolishError.failed }
+            return cleaned
         } catch {
             if Self.isRateLimited(error) { throw NotesPolishError.rateLimited }
             throw NotesPolishError.failed
         }
+    }
+
+    /// Whether a cleaned answer may stand in for the draft: every section
+    /// the source filled (non-blank after trim) must come back filled too.
+    /// A blank source section may stay blank — omission is only a loss
+    /// where the writer had words.
+    static func cleanedKeepsEveryFilledSection(
+        source: RecapSections, cleaned: RecapSections
+    ) -> Bool {
+        func filled(_ text: String) -> Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return (!filled(source.roses) || filled(cleaned.roses))
+            && (!filled(source.thorns) || filled(cleaned.thorns))
+            && (!filled(source.helpNeeded) || filled(cleaned.helpNeeded))
     }
 
     // MARK: - The model's side of the seam
