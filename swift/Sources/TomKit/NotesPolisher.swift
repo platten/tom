@@ -61,7 +61,7 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
         do {
             let response = try await session.respond(
                 to: prompt, generating: Recap.self,
-                options: GenerationOptions(samplingMode: .greedy))
+                options: Self.greedySampling)
             let cleaned = RecapSections(
                 roses: asBullets(response.content.roses),
                 thorns: asBullets(response.content.thorns),
@@ -136,6 +136,19 @@ public struct SystemNotesPolisher: MeetingNotesPolisher {
         if case LanguageModelSession.GenerationError.rateLimited = error { return true }
         #endif
         return false
+    }
+
+    /// The greedy sampling options, under the same toolchain gate as the
+    /// generation errors: Xcode 27's Foundation Models labels the initializer
+    /// `samplingMode:`, CI's Xcode 26 labels it `sampling:` (measured
+    /// 2026-12-09 — the flip broke CI's dev loop the day the rename gate
+    /// landed, both toolchains compiling the same source otherwise).
+    private static var greedySampling: GenerationOptions {
+        #if compiler(>=6.4)
+        GenerationOptions(samplingMode: .greedy)
+        #else
+        GenerationOptions(sampling: .greedy)
+        #endif
     }
 }
 
