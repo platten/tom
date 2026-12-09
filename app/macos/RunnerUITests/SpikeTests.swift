@@ -3,7 +3,7 @@ import XCTest
 // The Task 4 viability spike: one test per capability XCUITest must have
 // against this app — the debug build runs unsandboxed (see
 // `DebugProfile.entitlements`; the release build keeps the sandbox) —
-// (the README records `osascript` refusing menu
+// (DESIGN.md records `osascript` refusing menu
 // commands with -1719 and `screencapture` being denied — the accessibility
 // APIs are a different mechanism, and these tests are the proof). They are
 // permanent: if a future SDK change or entitlement slip breaks the harness

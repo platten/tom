@@ -16,7 +16,7 @@
 # and packaging into dist/tom-<version>.dmg — then uploads the DMG as the
 # run artifact and creates the GitHub Release with it.
 #
-# Credentials (see README, "Releases"):
+# Credentials (see DESIGN.md, "Continuous integration"):
 #   secrets:
 #     MACOS_CERT_P12      base64 of the Developer ID Application certificate
 #                         bundle (.p12 with its private key). The only secret.
@@ -89,7 +89,7 @@ jobs:
           done
           if [ "$failed" -ne 0 ]; then
             echo "release refused: missing the credentials above" >&2
-            echo "see README, 'Releases', for what to configure" >&2
+            echo "see DESIGN.md, 'Continuous integration', for what to configure" >&2
             exit 1
           fi
 

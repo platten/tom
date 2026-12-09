@@ -2,7 +2,7 @@
 #
 # Two jobs:
 #
-# 1. build-test — ./tool/dev.sh, the exact loop the README tells local
+# 1. build-test — ./tool/dev.sh, the exact loop DESIGN.md tells local
 #    developers to run: cargo test --workspace (Rust + FFI, including the
 #    proptest injection suites), the debug bridge dylib, (cd swift && swift
 #    test) (TomKit + TomKitUI logic), and the Debug xcodebuild of the native
