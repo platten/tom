@@ -85,6 +85,31 @@ final class RecapDraftTests: XCTestCase {
         )
     }
 
+    func testAlternateMarkersProjectToTheCanonicalShapes() {
+        // `+` items and `1)`-style numbers reach the same list cases; the
+        // projection writes the canonical `- ` and `N. ` shapes.
+        XCTAssertEqual(
+            recapBody(roses: "+ bullet", thorns: "", helpNeeded: ""),
+            "Roses\n- bullet"
+        )
+        XCTAssertEqual(
+            recapBody(roses: "1) first", thorns: "", helpNeeded: ""),
+            "Roses\n1. first"
+        )
+    }
+
+    func testMatchedDelimitersOnlyStripAndUrlAndCodeContentsSurvive() {
+        // The URL's `*` is not emphasis; the code span's `*` is not either.
+        XCTAssertEqual(
+            recapBody(roses: "[docs](https://example.com/a*b)", thorns: "", helpNeeded: ""),
+            "Roses\ndocs (https://example.com/a*b)"
+        )
+        XCTAssertEqual(
+            recapBody(roses: "`2 * 3`", thorns: "", helpNeeded: ""),
+            "Roses\n2 * 3"
+        )
+    }
+
     func testARuleProjectsToDashes() {
         XCTAssertEqual(
             recapBody(roses: "---", thorns: "", helpNeeded: ""),
@@ -96,6 +121,32 @@ final class RecapDraftTests: XCTestCase {
         XCTAssertEqual(
             recapBody(roses: "**bold**, *italic*, and `code`", thorns: "", helpNeeded: ""),
             "Roses\nbold, italic, and code"
+        )
+    }
+
+    // MARK: The decode seam (Task 3's TOM_TEST_AI_RESPONSE hook)
+
+    func testWrongTypedSectionValuesThrow() {
+        // The mock's diagnostic path: a wrong-typed value must throw so the
+        // hook can NSLog it, never degrade to an intentional-looking blank.
+        let json = Data(#"{"roses": 5, "thorns": "", "helpNeeded": ""}"#.utf8)
+        XCTAssertThrowsError(try JSONDecoder().decode(RecapSections.self, from: json))
+    }
+
+    func testWellFormedSectionsRoundTrip() {
+        let sections = RecapSections(roses: "- a", thorns: "", helpNeeded: "- c")
+        let data = try! JSONEncoder().encode(sections)
+        XCTAssertEqual(try JSONDecoder().decode(RecapSections.self, from: data), sections)
+    }
+
+    // MARK: The projection boundary
+
+    func testPlainProsePassesThroughWithoutMarkers() {
+        // A section whose inline carries no list marker at all: the
+        // passthrough branch keeps the wording verbatim.
+        XCTAssertEqual(
+            recapBody(roses: "We shipped the recap draft today", thorns: "", helpNeeded: ""),
+            "Roses\nWe shipped the recap draft today"
         )
     }
 

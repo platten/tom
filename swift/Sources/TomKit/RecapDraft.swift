@@ -77,29 +77,74 @@ private func projectMarkdown(_ text: String) -> String {
     return lines.joined(separator: "\n")
 }
 
-private let linkPattern = try! NSRegularExpression(pattern: #"\[([^\]]*)\]\(([^)]*)\)"#)
-
-/// Inline markdown → plain text: a link keeps its text and URL (`text (url)`;
-/// empty text keeps the URL alone, empty url the text alone), then emphasis
-/// and code markers strip.
+/// Inline markdown → plain text. Links keep their text and URL (`text (url)`;
+/// empty text keeps the URL alone, empty url the text alone); code spans and
+/// emphasis strip *only their matched delimiters* — paired backticks, paired
+/// `**`, paired `*` — so a URL's `*` and a code span's contents survive.
 private func projectInline(_ text: String) -> String {
-    let ns = text as NSString
-    let matches = linkPattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
-    var projected = text
-    // Replace back-to-front so earlier match ranges stay valid.
-    for match in matches.reversed() {
-        guard let textRange = Range(match.range(at: 1), in: text),
-              let urlRange = Range(match.range(at: 2), in: text) else { continue }
-        let linkText = String(text[textRange])
-        let url = String(text[urlRange])
-        let replacement: String
-        if linkText.isEmpty { replacement = url }        // `[](url)` → the url alone
-        else if url.isEmpty { replacement = linkText }   // `[text]()` → the text alone
-        else { replacement = "\(linkText) (\(url))" }
-        projected = (projected as NSString).replacingCharacters(in: match.range, with: replacement)
+    var out = ""
+    var rest = Substring(text)
+
+    while let special = rest.firstIndex(where: { "[`*".contains($0) }) {
+        out += rest[rest.startIndex..<special]
+        let ch = rest[special]
+        // `**` is one delimiter, counted as a pair — never as two lone `*`.
+        let doubleStar = ch == "*"
+            && rest.index(after: special) < rest.endIndex
+            && rest[rest.index(after: special)] == "*"
+        let afterOpener = rest.index(special, offsetBy: doubleStar ? 2 : 1)
+        // A trailing delimiter with nothing after it is text, not markup.
+        if afterOpener == rest.endIndex {
+            out += rest[special..<afterOpener]
+            rest = rest[afterOpener...]
+            continue
+        }
+
+        switch ch {
+        case "[":
+            // A link, if this brackets one: `[text](url)`.
+            let body = rest[afterOpener...]
+            if let closeBracket = body.firstIndex(of: "]"),
+               body.index(after: closeBracket) < body.endIndex,
+               body[body.index(after: closeBracket)] == "(",
+               let closeParen = body[body.index(after: closeBracket)...].firstIndex(of: ")") {
+                let openParen = body.index(after: closeBracket)
+                let linkText = projectInline(String(body[body.startIndex..<closeBracket]))
+                let url = String(body[body.index(after: openParen)..<closeParen])
+                if linkText.isEmpty { out += url }
+                else if url.isEmpty { out += linkText }
+                else { out += "\(linkText) (\(url))" }
+                rest = body[body.index(after: closeParen)...]
+            } else {
+                out += "["
+                rest = body
+            }
+
+        case "`":
+            // A code span keeps its contents verbatim — an unmatched backtick
+            // is text, not markup.
+            let body = rest[afterOpener...]
+            if let close = body.firstIndex(of: "`") {
+                out += body[body.startIndex..<close]
+                rest = body[body.index(after: close)...]
+            } else {
+                out += "`"
+                rest = body
+            }
+
+        default:
+            // `**` pairs before a single `*`; the content between the pair
+            // projects like any other inline. An unmatched opener is text.
+            let opener = doubleStar ? "**" : "*"
+            if let close = rest.range(of: opener, range: afterOpener..<rest.endIndex) {
+                out += projectInline(String(rest[afterOpener..<close.lowerBound]))
+                rest = rest[close.upperBound...]
+            } else {
+                out += opener
+                rest = rest[afterOpener...]
+            }
+        }
     }
-    return projected
-        .replacingOccurrences(of: "**", with: "")
-        .replacingOccurrences(of: "*", with: "")
-        .replacingOccurrences(of: "`", with: "")
+    out += rest
+    return out
 }
