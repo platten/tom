@@ -125,7 +125,10 @@ client as an HTML fragment (`UTType.html`) through
 `NSItemProvider(item:typeIdentifier:)`, and `recapHTML`
 (`RecapHTML.swift`) emits the fragment over the same `parseMarkdownBlocks`
 output the viewer renders with — field headings at one pinned level
-(`<h2>`), the writer's own heading blocks at the level they wrote, lists as
+(`<h2>`), the writer's own heading blocks at the level they wrote (a
+writer's `##` is an `<h2>` too, but a different element: TOM's field heading
+is emitted per recap section, the writer's heading block per parsed block, so
+the two stay structurally apart even at the same level), lists as
 `<ul>`/`<ol>`, quotes, rules, paragraphs, bold/italic/code/links, `&`/`<`/`>`
 escaped, everything outside the subset degrading to escaped paragraph text.
 One tokenizer feeds both projections — `inlineRuns` in `RecapDraft.swift` is

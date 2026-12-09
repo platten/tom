@@ -4,7 +4,7 @@
 
 **Goal:** The email handed to the mail program is pre-formatted: the three note fields render through TOM's markdown block parser to HTML, so Mail opens a formatted draft — headings, lists, quotes, rules, bold/italic/code/links — instead of the plain-text projection's stripped lines.
 
-**Why:** Paul: "make sure that the email that is sent to the email program is pre-formatted (rendered Markdown to HTML) and not plain text." The recap shipped with `NSItemProvider(object: draft.body as NSString)` — a plain string — so Mail received the writer's markdown as literal text. The formatting the writer typed was the point; the email must carry it.
+**Why:** Paul: "make sure that the email that is sent to the email program is pre-formatted (rendered Markdown to HTML) and not plain text." The recap shipped with `NSItemProvider(object: draft.body as NSString)` — and the body was `recapBody`'s stripped plain projection — so Mail received the writer's markdown already flattened to plain text. The formatting the writer typed was the point; the email must carry it.
 
 **Spec:** `superpowers/specs/2026-12-08-recap-email-design.md`, amended by this plan. The exposure plan (`2026-12-09-recap-exposure.md`) settled the topology; this plan changes only the body's format.
 
@@ -16,7 +16,7 @@
 - **Copy Recap stays plain.** The pasteboard keeps `.string` with `recapBody` — Paul's ask names the email, not the copy. If the pasteboard should carry rich text too, that is a separate ask.
 - Subject, recipient, gate, report sentences, stale rule, and the hand-off's lifetime rules are unchanged. The closed-door gate is unchanged.
 - User-visible sentences stay byte-tested. No new sentences are expected; if the HTML path needs a report line, it gets one, byte-tested.
-- HTML fragment, not a full document — mail clients render fragments; no `<head>`, no CSS beyond what semantic tags need. TOM owns the headings: the three field headings render as the email's headings (pin one level, e.g. `<h2>`, and use it everywhere — field headings and in-field heading blocks must not collide).
+- HTML fragment, not a full document — mail clients render fragments; no `<head>`, no CSS beyond what semantic tags need. TOM owns the headings: the three field headings render as the email's headings (pin one level, e.g. `<h2>`, and use it everywhere — a writer's own heading block at the same level is a different element, TOM's field heading per section vs the writer's heading block per parsed block, so they stay structurally apart rather than colliding).
 - Commits: `area: lowercase sentence`, on main as the work completes. DESIGN.md is the load-bearing design doc: the email-format paragraph lands in the same work, at its deliberate-detail register — the recap email section's "The body is plain text, not markdown" sentence is what changes.
 
 ## The Task

@@ -60,6 +60,48 @@ final class RecapHTMLTests: XCTestCase {
             "[t](https://x?a=1&b=2)", plain: "t (https://x?a=1&b=2)",
             html: "<p><a href=\"https://x?a=1&amp;b=2\">t</a></p>"
         )
+        // The href is a double-quoted attribute: a quote in a target is
+        // escaped too, so it cannot inject attributes.
+        assertBothProjections(
+            "[t](https://x/a\"b)", plain: "t (https://x/a\"b)",
+            html: "<p><a href=\"https://x/a&quot;b\">t</a></p>"
+        )
+        // Only http/https/mailto stay clickable. mailto anchors; anything
+        // else degrades to its display with the target written once after
+        // it — the plain projection's link shape, in both renderings.
+        assertBothProjections(
+            "[m](mailto:someone@example.com)", plain: "m (mailto:someone@example.com)",
+            html: "<p><a href=\"mailto:someone@example.com\">m</a></p>"
+        )
+        assertBothProjections(
+            "[f](ftp://example.com)", plain: "f (ftp://example.com)",
+            html: "<p>f (ftp://example.com)</p>"
+        )
+        assertBothProjections(
+            "[x](#anchor)", plain: "x (#anchor)",
+            html: "<p>x (#anchor)</p>"
+        )
+    }
+
+    func testOneAnchorPerLinkWithItsStylingInsideAndNoMerging() {
+        // One link whose label carries mixed emphasis is still one anchor —
+        // the label's styling renders inside it, not as separate anchors.
+        assertBothProjections(
+            "[*a* **b**](https://example.com)", plain: "a b (https://example.com)",
+            html: "<p><a href=\"https://example.com\"><em>a</em> <strong>b</strong></a></p>"
+        )
+        // Two adjacent links stay two anchors even at the same URL: the
+        // anchor is keyed on link identity, not the URL.
+        assertBothProjections(
+            "[a](https://x) [b](https://x)", plain: "a (https://x) b (https://x)",
+            html: "<p><a href=\"https://x\">a</a> <a href=\"https://x\">b</a></p>"
+        )
+        // Emphasis spanning a link stays open across it — the anchor opens
+        // and closes outside the styling stack.
+        assertBothProjections(
+            "*see [docs](https://x) and more*", plain: "see docs (https://x) and more",
+            html: "<p><em>see <a href=\"https://x\">docs</a> and more</em></p>"
+        )
     }
 
     func testEmphasisAndCodeRenderAsTagsInHTMLAndStripInPlain() {
@@ -67,10 +109,17 @@ final class RecapHTMLTests: XCTestCase {
             "**bold**, *italic*, and `code`", plain: "bold, italic, and code",
             html: "<p><strong>bold</strong>, <em>italic</em>, and <code>code</code></p>"
         )
-        // The underscore delimiters render the same shapes.
+        // The underscore delimiters are text, not markers: the base plain
+        // projection tokenized star runs only, and Copy Recap's bytes are
+        // the contract — `__bold__`, `_em_`, and an intraword `_` all stay
+        // literal in both renderings.
         assertBothProjections(
-            "__bold__ and _em_", plain: "bold and em",
-            html: "<p><strong>bold</strong> and <em>em</em></p>"
+            "__bold__ and _em_", plain: "__bold__ and _em_",
+            html: "<p>__bold__ and _em_</p>"
+        )
+        assertBothProjections(
+            "snake_case_word", plain: "snake_case_word",
+            html: "<p>snake_case_word</p>"
         )
         // The code span's `*` is verbatim — the tags wrap, the content survives.
         assertBothProjections(
@@ -99,15 +148,18 @@ final class RecapHTMLTests: XCTestCase {
             "*outer **inner***", plain: "outer inner",
             html: "<p><em>outer </em><strong><em>inner</em></strong></p>"
         )
-        // A shared `***` opener can close bold or italic first; whichever
-        // spends first, both delimiters strip in plain and tag in HTML.
+        // A shared `***` opener splits into its units; the closers spend
+        // them in the order they meet, and the tail keeps the styling the
+        // still-open units carry — the `**` closer leaves the italic open
+        // (so the bold closes and the italic reopens around the tail), the
+        // `*` closer leaves the bold open (so the tail stays inside it).
         assertBothProjections(
             "***both** italic*", plain: "both italic",
-            html: "<p><strong><em>both</em> italic</strong></p>"
+            html: "<p><strong><em>both</em></strong><em> italic</em></p>"
         )
         assertBothProjections(
             "***both* bold**", plain: "both bold",
-            html: "<p><strong><em>both</em></strong><em> bold</em></p>"
+            html: "<p><strong><em>both</em> bold</strong></p>"
         )
         // The lone space-flanked star is text in both — the bold still strips.
         assertBothProjections(
@@ -122,6 +174,12 @@ final class RecapHTMLTests: XCTestCase {
         assertBothProjections(
             "**bold*", plain: "**bold*",
             html: "<p>**bold*</p>"
+        )
+        // Unmatched mixed markers: only like characters pair, so a lone
+        // star with an underscore after it has no closer and stays text.
+        assertBothProjections(
+            "*word_", plain: "*word_",
+            html: "<p>*word_</p>"
         )
     }
 
@@ -202,9 +260,10 @@ final class RecapHTMLTests: XCTestCase {
     }
 
     func testTheWriterHeadingBlocksRenderAtTheirOwnLevel() {
-        // TOM's field headings pin to `<h2>` everywhere; the writer's own
-        // heading blocks render at the level they wrote — the two never
-        // collide, and the writer's structure survives.
+        // TOM's field headings pin to `<h2>`; the writer's own heading
+        // blocks render at the level they wrote. A writer's `##` is an
+        // `<h2>` too — a different element, not a colliding one: the two
+        // stay structurally apart, and the writer's structure survives.
         XCTAssertEqual(
             recapHTML(roses: "# Top\n## Mid\n### Deep", thorns: "", helpNeeded: ""),
             """

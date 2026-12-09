@@ -11,9 +11,12 @@ import Foundation
 
 /// The email body for the three fields, as HTML: TOM's headings over the
 /// rendered fields, empty sections omitted. Every field heading pins to
-/// `<h2>` — one level everywhere — so the email's section headings never
-/// collide with the writer's own heading blocks, which render at the level
-/// they wrote (`#`…`######` → `<h1>`…`<h6>`). Block separation is
+/// `<h2>` — one level everywhere — while the writer's own heading blocks
+/// render at the level they wrote (`#`…`######` → `<h1>`…`<h6>`): a
+/// writer's `##` is an `<h2>` too, but a *different element* — TOM's field
+/// heading is emitted per section of the recap, the writer's heading block
+/// per parsed block — so the two stay structurally apart even at the same
+/// level, and the writer's structure survives. Block separation is
 /// structural: every block emits its own element, so no two adjacent blocks
 /// can merge (the plain projection's finding-2 lesson, carried over).
 public func recapHTML(roses: String, thorns: String, helpNeeded: String) -> String {
@@ -76,19 +79,56 @@ private func htmlBlocks(_ blocks: [MarkdownBlock]) -> [String] {
     return elements
 }
 
-/// Inline markdown → HTML: the runs' styling becomes tags. Tag order is
-/// pinned — `<strong>`, `<em>`, `<a href>`, `<code>`, outermost first —
-/// because a run's flags do not record the source's nesting order (a bold
-/// link and a link wrapping bold build the same run); the orders render
-/// alike and the suite pins one. The pairing walk nests every pair, so the
-/// open tags always share a prefix with the next run's wanted tags: close
-/// from the divergence point inward-out, then open what is missing.
+/// Inline markdown → HTML: the runs' styling becomes tags, and each parsed
+/// link becomes one anchor. The anchor is keyed on the link's *identity*
+/// (`InlineRun.linkID`), not its URL or styling: one link whose label
+/// carries mixed emphasis is still one anchor with the styling inside it,
+/// and two adjacent links never merge even at the same URL. The anchor
+/// opens at the link's first run and closes when the link ends, outside the
+/// styling stack — so emphasis spanning a link (`` *see [docs](url)* ``)
+/// stays open across it. Inside a label (and between runs), the styling
+/// tags nest by the pinned prefix walk: `<strong>`, `<em>`, `<code>`,
+/// outermost first, closing from the divergence point inward-out and
+/// reopening what is missing, because a run's flags do not record the
+/// source's nesting order and the orders render alike.
 private func inlineHTML(_ text: String) -> String {
     var out = ""
     var open: [(open: String, close: String)] = []
+    var openLinkID: Int? = nil
+    var openLinkURL: String? = nil
+    var anchorOpen = false
+    var anchorStyleDepth = 0
+    func closeLink() {
+        if anchorOpen {
+            // The label's styling opened inside the anchor closes with it;
+            // styling that predates the link (spanning it) stays open.
+            while open.count > anchorStyleDepth {
+                out += open.removeLast().close
+            }
+            out += "</a>"
+            anchorOpen = false
+        } else if let url = openLinkURL, !isClickable(url) {
+            // A non-clickable link degrades to its display with the target
+            // written once after it — the plain projection's link shape.
+            out += " (\(escapeHTML(url)))"
+        }
+        openLinkID = nil
+        openLinkURL = nil
+    }
+
     for run in inlineRuns(text) {
+        if run.linkID != openLinkID {
+            closeLink()
+            openLinkID = run.linkID
+            openLinkURL = run.url
+            if let url = run.url, isClickable(url) {
+                out += "<a href=\"\(escapeHTML(url))\">"
+                anchorOpen = true
+                anchorStyleDepth = open.count
+            }
+        }
         guard !run.text.isEmpty else { continue }
-        let wanted = tags(for: run)
+        let wanted = styleTags(for: run)
         var shared = 0
         while shared < min(open.count, wanted.count), open[shared].open == wanted[shared].open {
             shared += 1
@@ -102,24 +142,44 @@ private func inlineHTML(_ text: String) -> String {
         }
         out += escapeHTML(run.text)
     }
+    closeLink()
     while let tag = open.popLast() { out += tag.close }
     return out
 }
 
-/// The tags one run wants, outermost first — the pinned order.
-private func tags(for run: InlineRun) -> [(open: String, close: String)] {
+/// The styling tags one run wants, outermost first — the pinned order. The
+/// link's anchor is not here: it wraps the whole label by link identity.
+private func styleTags(for run: InlineRun) -> [(open: String, close: String)] {
     var tags: [(open: String, close: String)] = []
     if run.strong { tags.append(("<strong>", "</strong>")) }
     if run.emphasis { tags.append(("<em>", "</em>")) }
-    if let url = run.url { tags.append(("<a href=\"\(escapeHTML(url))\">", "</a>")) }
     if run.code { tags.append(("<code>", "</code>")) }
     return tags
 }
 
-/// The fragment's escaping: `&`, `<`, `>` survive as entities. `&` first,
-/// so the entities it builds survive.
+/// Whether a link stays clickable: its scheme is one the mail client
+/// renders as an anchor — `http`, `https`, `mailto` (case-insensitive).
+/// Anything else — a bare host, an unknown scheme, no scheme at all — is
+/// not clickable, and the projection degrades it to its display text.
+private func isClickable(_ url: String) -> Bool {
+    guard let colon = url.firstIndex(of: ":"), colon > url.startIndex else { return false }
+    let scheme = url[..<colon]
+    let wellFormed = scheme.allSatisfy {
+        $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "."
+    }
+    guard wellFormed else { return false }
+    switch scheme.lowercased() {
+    case "http", "https", "mailto": return true
+    default: return false
+    }
+}
+
+/// The fragment's escaping: `&`, `<`, `>`, `"` survive as entities — the
+/// attribute context needs the quote, the text context is harmless with
+/// it. `&` first, so the entities it builds survive.
 private func escapeHTML(_ text: String) -> String {
     text.replacingOccurrences(of: "&", with: "&amp;")
         .replacingOccurrences(of: "<", with: "&lt;")
         .replacingOccurrences(of: ">", with: "&gt;")
+        .replacingOccurrences(of: "\"", with: "&quot;")
 }

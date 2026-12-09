@@ -358,15 +358,20 @@ existed in the accessibility tree without ever drawing.
 `superpowers/plans/2026-12-09-recap-html-email.md` changes only the body's
 format: the email the mail program receives is pre-formatted — rendered
 Markdown to HTML — because the formatting the writer typed was the point, and
-the recap shipped with `NSItemProvider(object: draft.body as NSString)`, a
-plain string, so Mail received the writer's markdown as literal text.
+the recap shipped with `NSItemProvider(object: draft.body as NSString)`, and
+the draft's body was `recapBody`'s stripped plain projection — so Mail
+received the writer's markdown already flattened to plain text, the
+formatting gone.
 
 - **The draft's body is HTML.** `recapHTML(roses:thorns:helpNeeded:)`
   (`RecapHTML.swift`) emits an HTML *fragment* — no `<head>`, no CSS beyond
   semantic tags — over the same `parseMarkdownBlocks` output the viewer
-  renders with: TOM's field headings at one pinned level (`<h2>` everywhere,
-  so they never collide with the writer's own heading blocks, which render
-  at the level they wrote), lists as `<ul>`/`<ol>` + `<li>`, quotes as
+  renders with: TOM's field headings at one pinned level (`<h2>` everywhere —
+  a writer's own `##` is an `<h2>` too, but a *different element*: TOM's
+  field heading is emitted per recap section, the writer's heading block per
+  parsed block, so the two stay structurally apart even at the same level,
+  and the writer's headings keep the level they wrote), lists as
+  `<ul>`/`<ol>` + `<li>`, quotes as
   `<blockquote>`, rules as `<hr>`, paragraphs as `<p>`, inline
   bold/italic/code/links as their tags; `&`/`<`/`>` escaped; outside-subset
   input degrades to escaped paragraph text — the projection's degradation
