@@ -110,6 +110,24 @@ final class RecapDraftTests: XCTestCase {
         )
     }
 
+    func testAnEmphasisCloserNeverHidesInsideALinkOrCodeSpan() {
+        // The outer `*` must close on the trailing `*`, not on the URL's —
+        // link targets and code spans take no part in emphasis matching.
+        XCTAssertEqual(
+            recapBody(roses: "*see [docs](https://example.com/a*b)*", thorns: "", helpNeeded: ""),
+            "Roses\nsee docs (https://example.com/a*b)"
+        )
+    }
+
+    func testNestedEmphasisStripsInnerFirst() {
+        // `***` at the end is the italic's closer then the bold's: nested
+        // pairs close inner-first, and both delimiters strip.
+        XCTAssertEqual(
+            recapBody(roses: "**outer *inner***", thorns: "", helpNeeded: ""),
+            "Roses\nouter inner"
+        )
+    }
+
     func testARuleProjectsToDashes() {
         XCTAssertEqual(
             recapBody(roses: "---", thorns: "", helpNeeded: ""),

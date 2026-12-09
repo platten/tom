@@ -78,73 +78,128 @@ private func projectMarkdown(_ text: String) -> String {
 }
 
 /// Inline markdown → plain text. Links keep their text and URL (`text (url)`;
-/// empty text keeps the URL alone, empty url the text alone); code spans and
-/// emphasis strip *only their matched delimiters* — paired backticks, paired
-/// `**`, paired `*` — so a URL's `*` and a code span's contents survive.
+/// empty text keeps the URL alone, empty url the text alone); code spans keep
+/// their contents verbatim. Emphasis strips *only matched* pairs — and link
+/// targets and code spans take no part in the matching, so a URL's `*` and a
+/// code span's contents survive; nested pairs close inner-first.
 private func projectInline(_ text: String) -> String {
     var out = ""
-    var rest = Substring(text)
+    var i = text.startIndex
 
-    while let special = rest.firstIndex(where: { "[`*".contains($0) }) {
-        out += rest[rest.startIndex..<special]
-        let ch = rest[special]
-        // `**` is one delimiter, counted as a pair — never as two lone `*`.
-        let doubleStar = ch == "*"
-            && rest.index(after: special) < rest.endIndex
-            && rest[rest.index(after: special)] == "*"
-        let afterOpener = rest.index(special, offsetBy: doubleStar ? 2 : 1)
-        // A trailing delimiter with nothing after it is text, not markup.
-        if afterOpener == rest.endIndex {
-            out += rest[special..<afterOpener]
-            rest = rest[afterOpener...]
+    while i < text.endIndex {
+        let ch = text[i]
+
+        if ch == "*" {
+            // A run of stars: one opens italic, two open bold. An unmatched
+            // run is text.
+            var runEnd = i
+            var runLength = 0
+            while runEnd < text.endIndex, text[runEnd] == "*" {
+                runLength += 1
+                runEnd = text.index(after: runEnd)
+            }
+            let openerLength = runLength >= 2 ? 2 : 1
+            if let span = emphasisSpan(
+                from: runEnd, openerLength: openerLength, in: Substring(text)) {
+                out += projectInline(span.content)
+                i = span.end
+            } else {
+                out += String(text[i..<runEnd])
+                i = runEnd
+            }
             continue
         }
 
-        switch ch {
-        case "[":
+        if ch == "[" {
             // A link, if this brackets one: `[text](url)`.
-            let body = rest[afterOpener...]
-            if let closeBracket = body.firstIndex(of: "]"),
-               body.index(after: closeBracket) < body.endIndex,
-               body[body.index(after: closeBracket)] == "(",
-               let closeParen = body[body.index(after: closeBracket)...].firstIndex(of: ")") {
-                let openParen = body.index(after: closeBracket)
-                let linkText = projectInline(String(body[body.startIndex..<closeBracket]))
-                let url = String(body[body.index(after: openParen)..<closeParen])
+            if let closeBracket = text[i...].firstIndex(of: "]"),
+               text.index(after: closeBracket) < text.endIndex,
+               text[text.index(after: closeBracket)] == "(",
+               let closeParen = text[text.index(after: closeBracket)...].firstIndex(of: ")") {
+                let linkText = projectInline(String(text[text.index(after: i)..<closeBracket]))
+                let url = String(
+                    text[text.index(after: text.index(after: closeBracket))..<closeParen])
                 if linkText.isEmpty { out += url }
                 else if url.isEmpty { out += linkText }
                 else { out += "\(linkText) (\(url))" }
-                rest = body[body.index(after: closeParen)...]
+                i = text.index(after: closeParen)
             } else {
                 out += "["
-                rest = body
+                i = text.index(after: i)
             }
+            continue
+        }
 
-        case "`":
+        if ch == "`" {
             // A code span keeps its contents verbatim — an unmatched backtick
             // is text, not markup.
-            let body = rest[afterOpener...]
-            if let close = body.firstIndex(of: "`") {
-                out += body[body.startIndex..<close]
-                rest = body[body.index(after: close)...]
+            if let close = text[text.index(after: i)...].firstIndex(of: "`") {
+                out += text[text.index(after: i)..<close]
+                i = text.index(after: close)
             } else {
                 out += "`"
-                rest = body
+                i = text.index(after: i)
             }
-
-        default:
-            // `**` pairs before a single `*`; the content between the pair
-            // projects like any other inline. An unmatched opener is text.
-            let opener = doubleStar ? "**" : "*"
-            if let close = rest.range(of: opener, range: afterOpener..<rest.endIndex) {
-                out += projectInline(String(rest[afterOpener..<close.lowerBound]))
-                rest = rest[close.upperBound...]
-            } else {
-                out += opener
-                rest = rest[afterOpener...]
-            }
+            continue
         }
+
+        out.append(ch)
+        i = text.index(after: i)
     }
-    out += rest
     return out
+}
+
+/// The content and the end of an emphasis span opened by a star run of at
+/// least `openerLength`: its closer is a run of at least `openerLength`
+/// stars, found past link targets and code spans — neither takes part in the
+/// matching — with a nested lone-`*` italic closing inner-first.
+private func emphasisSpan(
+    from start: String.Index, openerLength: Int, in text: Substring
+) -> (content: String, end: String.Index)? {
+    var i = start
+    while i < text.endIndex {
+        let ch = text[i]
+
+        if ch == "*" {
+            var runEnd = i
+            var runLength = 0
+            while runEnd < text.endIndex, text[runEnd] == "*" {
+                runLength += 1
+                runEnd = text.index(after: runEnd)
+            }
+            if runLength >= openerLength {
+                let end = text.index(i, offsetBy: openerLength, limitedBy: text.endIndex)!
+                return (String(text[start..<i]), end)
+            }
+            // A shorter run inside a bold search is a nested italic: skip
+            // its whole span when it closes, else step over the stars.
+            if let nested = emphasisSpan(from: runEnd, openerLength: 1, in: text) {
+                i = nested.end
+            } else {
+                i = runEnd
+            }
+            continue
+        }
+
+        if ch == "`" {
+            guard let close = text[text.index(after: i)...].firstIndex(of: "`") else { return nil }
+            i = text.index(after: close)
+            continue
+        }
+
+        if ch == "[" {
+            if let closeBracket = text[i...].firstIndex(of: "]"),
+               text.index(after: closeBracket) < text.endIndex,
+               text[text.index(after: closeBracket)] == "(",
+               let closeParen = text[text.index(after: closeBracket)...].firstIndex(of: ")") {
+                i = text.index(after: closeParen)
+            } else {
+                i = text.index(after: i)
+            }
+            continue
+        }
+
+        i = text.index(after: i)
+    }
+    return nil
 }
