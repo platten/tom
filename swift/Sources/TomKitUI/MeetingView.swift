@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import TomKit
 
@@ -5,8 +6,9 @@ import TomKit
 /// A meeting row's body opens this; the pencil and the context menu's
 /// "Edit meeting" keep opening the editor directly. Same data discipline as
 /// both editors — presented with `MeetingEditTarget` (id + the name its
-/// title needs, never a pre-fetched meeting), it re-reads the meeting on
-/// appear through `getMeeting(id)`, fills typed state, and carries the same
+/// title needs + the person's email its email row prefills, never a
+/// pre-fetched meeting), it re-reads the meeting on appear through
+/// `getMeeting(id)`, fills typed state, and carries the same
 /// publish-and-close failure line.
 ///
 /// The body: the summary as a heading over the subtitle line
@@ -15,26 +17,53 @@ import TomKit
 /// markdown — empty sections hide, and a meeting with no notes at all says
 /// "No notes recorded." rather than drawing four empty headings.
 ///
+/// The recap's door is the email row at the body's bottom, never the
+/// toolbar: the macOS footer paints one button per slot, and the
+/// two-button group that used to carry Edit + Prepare Recap dropped the
+/// second (the button existed in the accessibility tree and never
+/// painted). **Open Email Draft** (primary) assembles the three stored note
+/// fields through `makeRecapDraft`, prefills the person's email — blank or
+/// missing is no recipient, and Mail is the editor — and hands the draft to
+/// `NSSharingService.composeEmail` under the pinned subject; **Copy Recap**
+/// is the pasteboard beside it. All three fields trim-blank closes the door:
+/// the row is drawn disabled with its in-body reason, because the recap is
+/// built from these three fields and nothing else. The answers — a copy, an
+/// opened draft, a failed open — render in-body near the row, not in the
+/// app's report banners: the banners ride over the window beneath this
+/// modal sheet. The hand-off's lifetime is the viewer's: one-shot
+/// completion, invalidated and released on disappear.
+///
 /// Toolbar: **Edit** (primary) dismisses the viewer and then presents the
 /// editor for the same meeting — one sheet at a time, the app's existing
-/// feel — **Prepare Recap** (gated on one non-blank note field; the door's
-/// three fields, Other Notes excluded) does the same hand-off to the recap
-/// sheet, and **Done** cancels. No delete: deletion stays in the editor.
+/// feel — and **Done** cancels. No delete: deletion stays in the editor.
 ///
-/// Debug walk: stops `[edit, recap, done]`, parked on Edit, same claim
-/// protocol — the report names are the element identifiers.
+/// Debug walk: stops `[edit, email, copy, done]`, parked on Edit, same
+/// claim protocol — the report names are the element identifiers.
 @MainActor
 struct MeetingView: View {
     private let target: MeetingEditTarget
     private let model: AppModel
     /// Fires the viewer's Edit door: dismiss here, present the editor there.
     private let onEdit: @MainActor () -> Void
-    /// Fires the viewer's Prepare Recap door: dismiss here, present the
-    /// recap sheet there — the Edit handoff's exact move.
-    private let onRecap: @MainActor () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var meeting: Meeting?
+    /// The row's own feedback line: what a door answers while the viewer
+    /// stays open — a copy, an opened draft, a failed open. Rendered inside
+    /// the body because the app's report banners float over the window
+    /// beneath the modal sheet. nil shows nothing; a success that re-renders
+    /// anything clears it — the words on screen are the answer.
+    @State private var rowFeedback: String?
+    /// The compose hand-off's delegate, retained for the hand-off's length —
+    /// and while it is non-nil an attempt is pending: the Open Email Draft
+    /// button disables on it and `openEmail()` ignores a second activation,
+    /// so one attempt is in flight at a time and a second tap cannot replace
+    /// the retained delegate mid-flight. The service's `delegate` is weak;
+    /// the hand-off retains the service so it cannot die mid-flight. The
+    /// hand-off answers once — its first callback claims it and releases
+    /// both captures — and the viewer's disappearance invalidates it, so a
+    /// late answer publishes nothing over the screen beneath.
+    @State private var composeHandoff: ComposeHandoff?
     @FocusState private var focused: Stop?
     #if DEBUG
     /// Where the walk stands; the claim itself — park, release, tick answers —
@@ -53,22 +82,20 @@ struct MeetingView: View {
     }
     #endif
 
-    /// The walk's stops in body order: the toolbar's Edit, then Prepare
-    /// Recap, then Done.
+    /// The walk's stops in body order: the toolbar's Edit, then the body's
+    /// email row's two doors, then Done.
     private enum Stop: Hashable {
-        case edit, recap, done
+        case edit, email, copy, done
     }
 
     init(
         target: MeetingEditTarget,
         model: AppModel,
-        onEdit: @escaping @MainActor () -> Void,
-        onRecap: @escaping @MainActor () -> Void
+        onEdit: @escaping @MainActor () -> Void
     ) {
         self.target = target
         self.model = model
         self.onEdit = onEdit
-        self.onRecap = onRecap
     }
 
     /// The door's gate: at least one of the three note fields must carry a
@@ -81,11 +108,11 @@ struct MeetingView: View {
         }
     }
 
-    /// The gate over the loaded meeting — the button's `.disabled` and the
+    /// The gate over the loaded meeting — the row's `.disabled` and the
     /// debug walk's activation share this one predicate. The walk dispatches
     /// a stop without checking availability (`FocusWalkModifier` fires
     /// `activate` on its tick), so a closed door must be guarded there too:
-    /// otherwise the walk would open the recap for an Other Notes-only
+    /// otherwise the walk would open the email for an Other Notes-only
     /// meeting, or one still loading.
     private var recapDoorOpen: Bool {
         Self.recapEnabled(
@@ -93,6 +120,32 @@ struct MeetingView: View {
             thorns: meeting?.thornsMd ?? "",
             helpNeeded: meeting?.helpNeededMd ?? ""
         )
+    }
+
+    // MARK: - The pinned statics (RecapExposureRulesTests)
+
+    /// The failed-open report: a missing sharing service or a failed
+    /// preflight answers with it, in-body near the row, with Copy Recap one
+    /// tap away.
+    static let emailFailedReport = "The email draft could not be opened — Copy Recap is one tap away."
+    /// The success report: the one-shot completion's share branch — the
+    /// draft opened in the mail app.
+    static let emailOpenedReport = "The recap draft opened in your mail app."
+    static let copiedReport = "Copied"
+    /// The closed door's in-body reason: the recap is built from the three
+    /// note fields and nothing else, so a meeting whose only words are
+    /// Other Notes (or none at all) gets the disabled row instead of the
+    /// doors.
+    static let recapClosedReason = "Nothing to recap — Roses, Thorns and Help Needed are all blank."
+
+    /// The compose hand-off's To: the person's email trimmed. A blank or
+    /// missing email is no recipient — compose still opens with an empty To
+    /// and Mail is the editor (the dead sheet's blocked-recipient guidance
+    /// went with it; there is no recipient field to block anymore).
+    static func emailRecipients(_ raw: String?) -> [String] {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return [] }
+        return [trimmed]
     }
 
     var body: some View {
@@ -144,6 +197,39 @@ struct MeetingView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                // The recap's door, in the body where it paints — the
+                // FeedsView in-body action row pattern, never a toolbar
+                // group. Open Email Draft is the row's primary (bordered,
+                // like the person card's Complete); Copy Recap is flat. The
+                // gate and the answers render here, in-body: the app's
+                // report banners ride over the window beneath this modal
+                // sheet, and the very sentence that tells the reader what to
+                // do next would be hidden by the sheet it belongs to.
+                Section {
+                    if recapDoorOpen {
+                        HStack(spacing: 12) {
+                            Button("Open Email Draft") { openEmail() }
+                                .buttonStyle(.bordered)
+                                .disabled(composeHandoff != nil)
+                                .accessibilityIdentifier(TomIdentifiers.meetingViewEmail)
+                                .focused($focused, equals: .email)
+                            Button("Copy Recap") { copyRecap() }
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier(TomIdentifiers.meetingViewCopy)
+                                .focused($focused, equals: .copy)
+                            Spacer()
+                        }
+                        if let rowFeedback {
+                            Text(rowFeedback)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text(Self.recapClosedReason)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
         } hidden: {
             #if DEBUG
@@ -166,12 +252,6 @@ struct MeetingView: View {
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(TomIdentifiers.meetingViewEdit)
                 .focused($focused, equals: .edit)
-                Button("Prepare Recap") {
-                    prepareRecap()
-                }
-                .disabled(!recapDoorOpen)
-                .accessibilityIdentifier(TomIdentifiers.meetingViewRecap)
-                .focused($focused, equals: .recap)
             }
             ToolbarItem(placement: .cancellationAction) {
                 Button("Done") {
@@ -190,6 +270,13 @@ struct MeetingView: View {
             focused = .edit
             load()
         }
+        .onDisappear {
+            // The viewer's lifetime owns the hand-off: leaving invalidates
+            // it and releases its captures, so a late answer — or a missing
+            // one — publishes nothing over the screen beneath.
+            composeHandoff?.invalidate()
+            composeHandoff = nil
+        }
         #if DEBUG
         .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
@@ -198,14 +285,15 @@ struct MeetingView: View {
     }
 
     #if DEBUG
-    /// The three stops, static and never empty — parked on Edit, the sheet's
+    /// The four stops, static and never empty — parked on Edit, the sheet's
     /// primary.
-    private static let walkStops: [Stop] = [.edit, .recap, .done]
+    private static let walkStops: [Stop] = [.edit, .email, .copy, .done]
 
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
         case .edit: TomIdentifiers.meetingViewEdit
-        case .recap: TomIdentifiers.meetingViewRecap
+        case .email: TomIdentifiers.meetingViewEmail
+        case .copy: TomIdentifiers.meetingViewCopy
         case .done: TomIdentifiers.meetingViewDone
         }
     }
@@ -213,11 +301,14 @@ struct MeetingView: View {
     private func activate(_ stop: Stop) {
         switch stop {
         case .edit: edit()
-        case .recap:
-            // The walk dispatches without checking availability, so a closed
+        case .email:
+            // The walk dispatches without checking the gate, so a closed
             // door stays closed here: the viewer stays open.
             guard recapDoorOpen else { return }
-            prepareRecap()
+            openEmail()
+        case .copy:
+            guard recapDoorOpen else { return }
+            copyRecap()
         case .done: dismiss()
         }
     }
@@ -243,13 +334,70 @@ struct MeetingView: View {
         dismiss()
     }
 
-    /// Prepare Recap from the viewer: the same dismiss-then-present handoff
-    /// as Edit — the viewer goes first, the recap sheet is presented after,
-    /// one sheet at a time. The target is remembered *before* the dismissal
-    /// starts, so the viewer's `onDismiss` always finds it.
-    private func prepareRecap() {
-        onRecap()
-        dismiss()
+    /// The compose hand-off: `makeRecapDraft` over the three stored fields,
+    /// the person's email prefilled (blank or missing is no recipient —
+    /// compose still opens and Mail is the editor), the pinned subject. A
+    /// missing sharing service or a failed preflight takes the failed-open
+    /// report, and the viewer stays.
+    ///
+    /// `perform(withItems:)` answers no Bool, so the delegate is the
+    /// service's only signal: `didShareItems` is the hand-off completing —
+    /// for composeEmail, the draft opened in the mail app — and
+    /// `didFailToShareItems` the hand-off failing. One attempt at a time:
+    /// while a hand-off is out the button is disabled and this guard answers
+    /// the walk's direct activation. The viewer is read-only, so there is no
+    /// draft that can go stale mid-flight — the dead sheet's snapshot rule
+    /// died with it.
+    private func openEmail() {
+        guard composeHandoff == nil else { return }
+        guard recapDoorOpen, let meeting else { return }
+        guard let draft = makeRecapDraft(
+            roses: meeting.rosesMd,
+            thorns: meeting.thornsMd,
+            helpNeeded: meeting.helpNeededMd,
+            personName: target.personName,
+            occurredAt: meeting.occurredAt
+        ) else { return }
+        guard let service = NSSharingService(named: .composeEmail) else {
+            rowFeedback = Self.emailFailedReport
+            return
+        }
+        service.subject = draft.subject
+        service.recipients = Self.emailRecipients(target.personEmail)
+        let items = [NSItemProvider(object: draft.body as NSString)]
+        guard service.canPerform(withItems: items) else {
+            rowFeedback = Self.emailFailedReport
+            return
+        }
+        let handoff = ComposeHandoff(service: service)
+        handoff.onShare = {
+            composeHandoff = nil
+            rowFeedback = Self.emailOpenedReport
+        }
+        handoff.onFail = {
+            composeHandoff = nil
+            rowFeedback = Self.emailFailedReport
+        }
+        composeHandoff = handoff
+        service.delegate = handoff
+        service.perform(withItems: items)
+    }
+
+    /// The pasteboard and nothing else — the model and the mail client are
+    /// never consulted, so the stored fields are exactly what gets copied.
+    /// The confirmation renders in-body near the row: the viewer stays open,
+    /// and the app's report banners ride beneath it.
+    private func copyRecap() {
+        guard recapDoorOpen, let meeting else { return }
+        let body = recapBody(
+            roses: meeting.rosesMd,
+            thorns: meeting.thornsMd,
+            helpNeeded: meeting.helpNeededMd
+        )
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(body, forType: .string)
+        rowFeedback = Self.copiedReport
     }
 
     /// The row's subtitle wording, verbatim: `ymdHm · 30 min · channel`,
@@ -258,5 +406,64 @@ struct MeetingView: View {
     /// same sentence.
     private func meetingSubtitle(_ meeting: Meeting) -> String {
         meetingSubtitleLine(meeting)
+    }
+}
+
+/// The compose hand-off's delegate: `perform(withItems:)` answers no Bool,
+/// so these two callbacks are the service's only signal about the hand-off —
+/// `didShareItems` the draft opened in the mail app, `didFailToShareItems`
+/// it could not, and the viewer keeps its screen either way until told
+/// otherwise. It retains the service (the service's `delegate` is weak), so
+/// the hand-off cannot die mid-flight; the viewer retains it for the
+/// hand-off's length.
+///
+/// One-shot: the first callback to arrive claims the hand-off, releases both
+/// captures, and answers — the second signal on the same attempt is silence.
+/// And the viewer's disappearance calls `invalidate()`: the attempt is over,
+/// the captures (which hold the viewer's state) go, and whatever the mail
+/// app answers later — or never answers — publishes nothing over the screen
+/// beneath.
+@MainActor
+final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
+    let service: NSSharingService
+    var onShare: (@MainActor () -> Void)?
+    var onFail: (@MainActor () -> Void)?
+    /// The one-shot latch: claimed by the first callback — or by the
+    /// viewer's disappearance, whichever comes first.
+    private var claimed = false
+
+    init(service: NSSharingService) {
+        self.service = service
+        super.init()
+    }
+
+    /// The viewer's disappearance: claim the hand-off and release both
+    /// captures, so a late callback answers nothing and the state the
+    /// closures hold can go.
+    func invalidate() {
+        claimed = true
+        onShare = nil
+        onFail = nil
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        answer(onShare)
+    }
+
+    func sharingService(
+        _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error
+    ) {
+        answer(onFail)
+    }
+
+    private func answer(_ callback: (@MainActor () -> Void)?) {
+        guard !claimed else { return }
+        claimed = true
+        // Release both captures before answering: the viewer keeps the
+        // hand-off only for the hand-off's length, and the attempt is over
+        // the moment it answers.
+        onShare = nil
+        onFail = nil
+        callback?()
     }
 }

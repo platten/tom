@@ -1,0 +1,155 @@
+import XCTest
+
+@testable import TomKit
+@testable import TomKitUI
+
+/// The rules pinned out of the recap's new owners — the viewer's email row
+/// and the editor's cleanup — so they could be tested at all. The dead
+/// sheet carried them as statics for exactly this reason; the re-scope moved
+/// the living ones to their new homes and pinned them here byte-for-byte
+/// (the `CalendarSheetRulesTests` precedent). What died with the sheet is
+/// gone: the blocked-recipient guidance, the draft snapshot's staleness rule,
+/// and the body field's label.
+@MainActor
+final class RecapExposureRulesTests: XCTestCase {
+    // MARK: The viewer's email row
+
+    func testTheRecapDoorNeedsOneNonBlankNoteField() {
+        XCTAssertTrue(MeetingView.recapEnabled(roses: "- x", thorns: "", helpNeeded: ""))
+        // Each of the three fields is independently sufficient — one named
+        // case each, so no field can quietly lose its door.
+        XCTAssertTrue(MeetingView.recapEnabled(roses: "", thorns: "- x", helpNeeded: ""))
+        XCTAssertTrue(MeetingView.recapEnabled(roses: "", thorns: "", helpNeeded: "- x"))
+        XCTAssertFalse(MeetingView.recapEnabled(roses: "", thorns: "  ", helpNeeded: "\n"))
+        // A meeting carrying only Other Notes gets no recap: the door's gate
+        // sees three fields, and Other Notes is not one of them.
+        XCTAssertFalse(MeetingView.recapEnabled(roses: "", thorns: "", helpNeeded: ""))
+    }
+
+    func testAPersonsWithoutAnEmailGetAnEmptyTo() {
+        // The compose hand-off's To: the person's email trimmed — a stray
+        // space around a real address is fine. A blank or missing email is no
+        // recipient at all: the draft still opens compose with an empty To,
+        // and Mail is the editor (the dead sheet's blocked-recipient
+        // guidance went with the recipient field it guarded).
+        XCTAssertEqual(MeetingView.emailRecipients("  ada@example.com "), ["ada@example.com"])
+        XCTAssertEqual(MeetingView.emailRecipients("ada@example.com"), ["ada@example.com"])
+        XCTAssertEqual(MeetingView.emailRecipients("   "), [])
+        XCTAssertEqual(MeetingView.emailRecipients(""), [])
+        XCTAssertEqual(MeetingView.emailRecipients(nil), [])
+    }
+
+    func testTheViewerSentencesAreThePinnedBytes() {
+        // The email row's answers verbatim — the flow tests read them by
+        // value, so any rewording must fail here first.
+        XCTAssertEqual(
+            MeetingView.emailFailedReport,
+            "The email draft could not be opened — Copy Recap is one tap away."
+        )
+        XCTAssertEqual(MeetingView.emailOpenedReport, "The recap draft opened in your mail app.")
+        XCTAssertEqual(MeetingView.copiedReport, "Copied")
+        // The closed door's in-body reason: the recap is built from the three
+        // note fields and nothing else.
+        XCTAssertEqual(
+            MeetingView.recapClosedReason,
+            "Nothing to recap — Roses, Thorns and Help Needed are all blank."
+        )
+    }
+
+    func testTheComposeHandoffRoutesTheServicesTwoSignals() throws {
+        // `perform(withItems:)` answers no Bool, so the delegate's two
+        // callbacks are the service's only signal about the hand-off:
+        // `didShareItems` the draft opened in the mail app,
+        // `didFailToShareItems` it could not — and each must route to its
+        // own door, never swapped. One-shot: the first callback claims the
+        // hand-off, so the second signal on the same attempt is silence —
+        // each door is proven on its own attempt.
+        let service = try XCTUnwrap(NSSharingService(named: .composeEmail))
+        var shared = false
+        var failed = false
+        let shareHandoff = ComposeHandoff(service: service)
+        shareHandoff.onShare = { shared = true }
+        shareHandoff.onFail = { failed = true }
+        shareHandoff.sharingService(service, didShareItems: [])
+        XCTAssertTrue(shared)
+        XCTAssertFalse(failed)
+        shareHandoff.sharingService(
+            service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
+        XCTAssertFalse(failed, "a claimed hand-off answered twice")
+
+        let failHandoff = ComposeHandoff(service: service)
+        failHandoff.onShare = { shared = true }
+        failHandoff.onFail = { failed = true }
+        failHandoff.sharingService(
+            service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
+        XCTAssertTrue(failed)
+    }
+
+    func testAnInvalidatedComposeAttemptPublishesAndDismissesNothing() throws {
+        // The viewer's disappearance invalidates the hand-off: the attempt
+        // is over, both captures (which hold the viewer's state) are
+        // released, and whatever the mail app answers later — or never
+        // answers — finds a claimed hand-off and answers nothing. Neither
+        // the report nor anything else lands on the screen beneath.
+        let service = try XCTUnwrap(NSSharingService(named: .composeEmail))
+        let handoff = ComposeHandoff(service: service)
+        var ran = false
+        handoff.onShare = { ran = true }
+        handoff.onFail = { ran = true }
+        handoff.invalidate()
+        XCTAssertNil(handoff.onShare, "invalidate must release the captures")
+        XCTAssertNil(handoff.onFail)
+        handoff.sharingService(service, didShareItems: [])
+        handoff.sharingService(
+            service, didFailToShareItems: [], error: NSError(domain: "tom.test", code: 1))
+        XCTAssertFalse(ran, "an invalidated attempt answered")
+    }
+
+    // MARK: The editor's cleanup
+
+    func testAPolishWritesTheCleanedFieldsOnlyWhenNothingWasEdited() {
+        // The polish's input is the three fields at request time, and a
+        // success writes the cleaned words only while the writer has not
+        // touched any of them since (the stale rule carries over from the
+        // dead sheet whole-for-whole: an edited field keeps the user's
+        // words, and the report card says so).
+        let atRequest = RecapSections(roses: "- a", thorns: "- b", helpNeeded: "- c")
+        XCTAssertTrue(
+            MeetingEditView.polishReplacesFields(
+                atRequest: atRequest, now: RecapSections(roses: "- a", thorns: "- b", helpNeeded: "- c")))
+        XCTAssertFalse(
+            MeetingEditView.polishReplacesFields(
+                atRequest: atRequest, now: RecapSections(roses: "- edited", thorns: "- b", helpNeeded: "- c")))
+        XCTAssertFalse(
+            MeetingEditView.polishReplacesFields(
+                atRequest: atRequest, now: RecapSections(roses: "- a", thorns: "- b", helpNeeded: "")))
+    }
+
+    func testTheEditorSentencesAreThePinnedBytes() {
+        // The stale rule's card and the grayed button's captions verbatim —
+        // every unavailable case answers with a sentence, because the button
+        // is always drawn and its absence is no longer the explanation.
+        XCTAssertEqual(MeetingEditView.staleReport, "Wording cleaned — your edits were kept.")
+        XCTAssertEqual(
+            MeetingEditView.polishUnavailableCaption(.deviceNotEligible),
+            "Turn on Apple Intelligence in System Settings to clean up the wording."
+        )
+        XCTAssertEqual(
+            MeetingEditView.polishUnavailableCaption(.appleIntelligenceNotEnabled),
+            "Turn on Apple Intelligence in System Settings to clean up the wording."
+        )
+        XCTAssertEqual(
+            MeetingEditView.polishUnavailableCaption(.modelNotReady),
+            "The model isn't ready yet — try again in a moment."
+        )
+        XCTAssertNil(MeetingEditView.polishUnavailableCaption(.available))
+    }
+
+    func testACancelledPolishRequestAnswersNothing() {
+        // The sheet's dismissal cancels the running polish request; a
+        // cancelled request writes neither the fields nor a report, so a
+        // late answer never lands on the screen beneath.
+        XCTAssertTrue(MeetingEditView.polishRequestIsLive(cancelled: false))
+        XCTAssertFalse(MeetingEditView.polishRequestIsLive(cancelled: true))
+    }
+}

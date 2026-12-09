@@ -4,10 +4,13 @@ import TomKit
 /// Which meeting the editor opens, reduced to what its title needs — the
 /// meeting itself is loaded on appear (`MeetingEditView` reads, then edits;
 /// the store holds no stale copy worth threading through the sheet).
+/// `personEmail` rides for the *viewer's* email row, which prefills the
+/// compose To with it; the editor never reads it.
 @MainActor
 struct MeetingEditTarget: Identifiable {
     let id: Int64
     let personName: String
+    let personEmail: String?
 }
 
 /// The meeting editor, a sheet over the detail (Ruling I): titled "1:1 with
@@ -44,6 +47,19 @@ struct MeetingEditTarget: Identifiable {
 /// editor itself close — a failed delete must leave it open under a
 /// published sentence.
 ///
+/// The cleanup lives here, on the words themselves: **Polish Wording** is
+/// ALWAYS drawn (the dead sheet used to hide it on `.deviceNotEligible`;
+/// now the grayed button carries its reason sentence beneath it, and
+/// availability is rechecked whenever the sheet displays — a model that
+/// becomes ready re-enables the button on the next display). The model
+/// polishes the three fields' *current* state — the recipient never reaches
+/// it, Other Notes never does — and the response writes the cleaned words
+/// into the three editor fields. Nothing persists until Save; Cancel is the
+/// undo. The stale rule carries over from the sheet whole-for-whole: a
+/// field edited while the response is in flight keeps the user's words, and
+/// the report card says so. The request dies with the sheet. The
+/// Edit | Preview toggle is the review surface for the cleaned words.
+///
 /// Debug walk: the sheet claims above the detail and parks on its first
 /// declared stop (the toolbar's delete), while *real* focus parks on the
 /// summary field for the typing channels — the two channels are separate by
@@ -65,6 +81,19 @@ struct MeetingEditView: View {
     /// The notes area's Edit | Preview mode — sheet-local, and the Preview
     /// replaces the fields *in place* so the sheet's height never jumps.
     @State private var previewing = false
+    /// The running polish request, tracked so the sheet's lifetime owns it —
+    /// a late answer must never write over another screen.
+    @State private var polishTask: Task<Void, Never>?
+    @State private var polishing = false
+    /// Read fresh whenever the sheet displays — the button's availability
+    /// is the display's business, and `.modelNotReady` flips at runtime.
+    @State private var polishAvailability: NotesPolishAvailability = .available
+    /// The cleanup's answer while the sheet stays open — the stale rule's
+    /// card, a failure sentence. Rendered in-body beside the button: the
+    /// app's report banners float over the window *beneath* this modal
+    /// sheet. nil shows nothing; a polish that lands writes the fields and
+    /// clears it — the fields are the answer.
+    @State private var polishFeedback: String?
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
@@ -93,11 +122,12 @@ struct MeetingEditView: View {
 
     /// The walk's stops in body order: toolbar delete first, then the date,
     /// the three prose fields, the notes area's Edit | Preview toggle, the
-    /// four note fields, then the bottom row's Cancel and Save.
+    /// four note fields, the cleanup button beside them, then the bottom
+    /// row's Cancel and Save.
     private enum Stop: Hashable {
         case delete, date, summary, duration, channel
         case previewToggle, roses, thorns, help, notes
-        case cancel, save
+        case polish, cancel, save
     }
 
     init(target: MeetingEditTarget, model: AppModel) {
@@ -178,6 +208,36 @@ struct MeetingEditView: View {
                         .returnInsertsNewLine(text: $notes, selection: $notesSelection)
                 }
             }
+            // The cleanup, always drawn — the dead sheet used to hide the
+            // button on `.deviceNotEligible`, and its absence was the
+            // explanation; now the grayed button carries its reason sentence
+            // beneath it, and the sheet's display is the recheck. The answer
+            // — the stale rule's card, a failure sentence — renders in-body
+            // here: the app's report banners ride over the window beneath
+            // this modal sheet. Nothing persists until Save; the
+            // Edit | Preview toggle is the review surface, and Cancel is the
+            // undo.
+            Section {
+                VStack(alignment: .leading, spacing: 6) {
+                    Button("Polish Wording") { polish() }
+                        .buttonStyle(.borderless)
+                        .disabled(polishing || polishAvailability != .available)
+                        .accessibilityIdentifier(TomIdentifiers.meetingEditPolish)
+                        .focused($focused, equals: .polish)
+                    if polishAvailability != .available,
+                       let caption = Self.polishUnavailableCaption(polishAvailability) {
+                        Text(caption)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let polishFeedback {
+                        Text(polishFeedback)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         } hidden: {
             #if DEBUG
             // The one-visible-report rule reaches one level deeper than the
@@ -229,9 +289,21 @@ struct MeetingEditView: View {
             // selects, Ruling D) and the read; the walk's park on the first
             // declared stop — the toolbar's delete — and its claim above the
             // detail follow beside them, through `FocusWalkModifier` on this
-            // chain, like every sheet here.
+            // chain, like every sheet here. The cleanup's availability is
+            // rechecked on every display: a model that became ready
+            // re-enables the button here, and the tap is no longer the
+            // recheck.
             focused = .summary
+            polishAvailability = model.notesPolisher.availability
             load()
+        }
+        .onDisappear {
+            // The sheet's lifetime owns the running request: leaving cancels
+            // it, and a cancelled request answers nothing — neither the
+            // fields nor a report — so a late answer never lands on the
+            // screen beneath.
+            polishTask?.cancel()
+            polishTask = nil
         }
         #if DEBUG
         .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
@@ -286,11 +358,11 @@ struct MeetingEditView: View {
 
     #if DEBUG
     /// The walk's stops, in body order — delete, date, the three prose
-    /// fields, the toggle, the four note fields, the bottom row's two
-    /// buttons; static and never empty.
+    /// fields, the toggle, the four note fields, the cleanup button, the
+    /// bottom row's two buttons; static and never empty.
     private static let walkStops: [Stop] = [
         .delete, .date, .summary, .duration, .channel,
-        .previewToggle, .roses, .thorns, .help, .notes, .cancel, .save,
+        .previewToggle, .roses, .thorns, .help, .notes, .polish, .cancel, .save,
     ]
 
     /// The date stop reports as "date" — the New sibling of the sheets'
@@ -309,6 +381,7 @@ struct MeetingEditView: View {
         case .thorns: TomIdentifiers.meetingThorns
         case .help: TomIdentifiers.meetingHelpNeeded
         case .notes: TomIdentifiers.meetingNotes
+        case .polish: TomIdentifiers.meetingEditPolish
         case .cancel: "cancel"
         case .save: TomIdentifiers.meetingSave
         }
@@ -340,11 +413,105 @@ struct MeetingEditView: View {
         case .notes:
             focused = .notes
             notesSelection = .whole(notes)
+        case .polish: polish()
         case .cancel: dismiss()
         case .save: save()
         }
     }
     #endif
+
+    // MARK: - The pinned statics (RecapExposureRulesTests)
+
+    /// Said when a polish succeeded but the writer edited a field while the
+    /// response was in flight: the cleaned words do not land over the newer
+    /// words, and the card says so.
+    static let staleReport = "Wording cleaned — your edits were kept."
+
+    /// A successful polish writes the cleaned words only while all three
+    /// fields at request time and the fields now are the same strings — the
+    /// writer touched nothing since. The stale rule carries over from the
+    /// dead sheet whole-for-whole: an edited field keeps the user's words,
+    /// and the report card speaks.
+    static func polishReplacesFields(
+        atRequest: RecapSections, now: RecapSections
+    ) -> Bool {
+        atRequest == now
+    }
+
+    /// Whether a polish request may still answer. The sheet's dismissal
+    /// cancels the running request, and a cancelled one answers nothing —
+    /// neither the fields nor a report — so a late answer never lands on the
+    /// screen beneath.
+    static func polishRequestIsLive(cancelled: Bool) -> Bool { !cancelled }
+
+    /// The caption under the grayed Polish Wording button — the reason the
+    /// model cannot clean up right now. The button is always drawn (the
+    /// dead sheet hid it on `.deviceNotEligible`; its absence is no longer
+    /// the explanation), so every unavailable case answers with a sentence:
+    /// `.deviceNotEligible` and the toggle-off case share the Apple
+    /// Intelligence sentence, `.modelNotReady` gets its own.
+    static func polishUnavailableCaption(_ availability: NotesPolishAvailability) -> String? {
+        switch availability {
+        case .available:
+            return nil
+        case .deviceNotEligible, .appleIntelligenceNotEnabled:
+            return "Turn on Apple Intelligence in System Settings to clean up the wording."
+        case .modelNotReady:
+            return "The model isn't ready yet — try again in a moment."
+        }
+    }
+
+    /// Polish: recheck availability — the display is the recheck, but the
+    /// walk activates the action directly and the flag may have gone stale —
+    /// then run the model over the three fields' *current* state, and let
+    /// `polishReplacesFields` decide whether the cleaned words may land.
+    /// No automatic retries, either way.
+    ///
+    /// The request is tied to the sheet's lifetime: dismissal cancels it,
+    /// and a cancelled request answers nothing — neither the fields nor a
+    /// report — so a late answer never lands on the screen beneath
+    /// (`onDisappear`). The busy guard lives here and not only on the
+    /// button, because the debug walk activates the stop's action directly
+    /// and would otherwise start overlapping requests.
+    private func polish() {
+        guard !polishing else { return }
+        let availability = model.notesPolisher.availability
+        guard availability == .available else {
+            // The caption under the grayed button already speaks; a walk
+            // activation finds nothing more to say.
+            return
+        }
+        polishing = true
+        let atRequest = RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
+        polishTask = Task { @MainActor in
+            defer {
+                polishing = false
+                polishTask = nil
+            }
+            do {
+                let cleaned = try await model.notesPolisher.polish(atRequest)
+                guard Self.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
+                if Self.polishReplacesFields(
+                    atRequest: atRequest,
+                    now: RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
+                ) {
+                    // The fields on screen are the answer: any earlier
+                    // feedback is stale beside them.
+                    polishFeedback = nil
+                    roses = cleaned.roses
+                    thorns = cleaned.thorns
+                    helpNeeded = cleaned.helpNeeded
+                } else {
+                    polishFeedback = Self.staleReport
+                }
+            } catch {
+                guard Self.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
+                let failure = (error as? NotesPolishError).map(notesPolishFailureSentence)
+                    ?? notesPolishFailureSentence(.failed)
+                polishFeedback = failure
+            }
+        }
+    }
 
     /// The sheet reads the meeting's fields on appear rather than being
     /// handed them. A meeting that cannot be read shows nothing to

@@ -73,19 +73,17 @@ internal enum TomIdentifiers {
     // one).
     static let meetingViewEdit = "meeting-view-edit"
     static let meetingViewDone = "meeting-view-done"
-    // New — the viewer's Prepare Recap toolbar button, screen-named like the
-    // viewer's two (the collision-avoidance rule above: the recap sheet's
-    // `recap-*` keys name its own doors, never the viewer's).
-    static let meetingViewRecap = "meeting-view-recap"
-    // New — the recap sheet's fields and doors, screen-named like the
-    // viewer's (no walk report may collide with the editors' keys).
-    static let recapRecipient = "recap-recipient"
-    static let recapSubject = "recap-subject"
-    static let recapBody = "recap-body"
-    static let recapPolish = "recap-polish"
-    static let recapEmail = "recap-email"
-    static let recapCopy = "recap-copy"
-    static let recapDone = "recap-done"
+    // New — the viewer's in-body email row's two doors, screen-named like
+    // the viewer's toolbar keys: the recap email's exposure re-scope moved
+    // them out of the toolbar group (the macOS footer paints one button per
+    // slot, and the group's second button never painted) and the draft sheet
+    // died with its `recap-*` keys.
+    static let meetingViewEmail = "meeting-view-email"
+    static let meetingViewCopy = "meeting-view-copy"
+    // New — the editor's cleanup button, screen-named for the same reason:
+    // always drawn, grayed with its reason caption when the model is
+    // unavailable.
+    static let meetingEditPolish = "meeting-edit-polish"
     static let pickDate = "pick-date"
     static let pickTime = "pick-time"
     static let recordMeeting = "record-meeting"

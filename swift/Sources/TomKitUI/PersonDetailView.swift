@@ -40,7 +40,7 @@ public struct PersonDetailView: View {
     @State private var doneItems: [ActionItem] = []
     @State private var meetings: [Meeting] = []
     @State private var nextEvent: CalendarEvent?
-    /// The six sheets this screen can present; setting one presents it.
+    /// The five sheets this screen can present; setting one presents it.
     @State private var archiveTarget: ArchiveTarget?
     @State private var itemEditTarget: ItemEditTarget?
     @State private var meetingEditTarget: MeetingEditTarget?
@@ -48,10 +48,6 @@ public struct PersonDetailView: View {
     /// The editor the viewer's Edit door asked for, held until the viewer is
     /// gone — the handoff is dismiss-then-present, never present-over.
     @State private var pendingMeetingEdit: MeetingEditTarget?
-    /// The recap sheet, and the recap the viewer's Prepare Recap door asked
-    /// for, held until the viewer is gone — the same handoff as the editor's.
-    @State private var recapTarget: RecapTarget?
-    @State private var pendingRecap: RecapTarget?
     @State private var recordTarget: RecordTarget?
     @FocusState private var focused: FocusStop?
     #if DEBUG
@@ -129,8 +125,7 @@ public struct PersonDetailView: View {
         .overlay(alignment: .topLeading) {
             if person != nil && archiveTarget == nil && itemEditTarget == nil
                 && meetingEditTarget == nil && meetingViewTarget == nil
-                && recapTarget == nil && recordTarget == nil
-                && !model.personFormPresented, isWalkOwner {
+                && recordTarget == nil && !model.personFormPresented, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -181,21 +176,12 @@ public struct PersonDetailView: View {
         }
         .sheet(item: $meetingViewTarget, onDismiss: {
             presentPendingMeetingEdit()
-            presentPendingRecap()
         }) { target in
-            MeetingView(target: target, model: model, onEdit: {
+            MeetingView(target: target, model: model) {
                 // Edit from the viewer: one sheet at a time — the viewer is
                 // remembered here, and presented only once it is gone.
                 pendingMeetingEdit = target
-            }, onRecap: {
-                // Prepare Recap: the same handoff, and the person's email
-                // rides the target so the recap's recipient prefills.
-                pendingRecap = RecapTarget(
-                    id: target.id, personName: target.personName, personEmail: person?.email)
-            })
-        }
-        .sheet(item: $recapTarget) { target in
-            RecapSheet(target: target, model: model)
+            }
         }
         .sheet(item: $recordTarget) { target in
             RecordView(target: target, model: model)
@@ -627,15 +613,19 @@ public struct PersonDetailView: View {
     /// viewer, where a past 1:1 is read; the pencil and the context menu's
     /// "Edit meeting" call `editMeeting` and keep opening the editor
     /// directly. The meeting exists (the row guards it) and the person is on
-    /// hand — the sheets themselves re-read the meeting on appear.
+    /// hand — the sheets themselves re-read the meeting on appear. The
+    /// person's email rides the viewer's target: its email row prefills the
+    /// compose To with it.
     private func openMeeting(_ id: Int64) {
         guard meetings.contains(where: { $0.id == id }), let person else { return }
-        meetingViewTarget = MeetingEditTarget(id: id, personName: person.name)
+        meetingViewTarget = MeetingEditTarget(
+            id: id, personName: person.name, personEmail: person.email)
     }
 
     private func editMeeting(_ id: Int64) {
         guard meetings.contains(where: { $0.id == id }), let person else { return }
-        meetingEditTarget = MeetingEditTarget(id: id, personName: person.name)
+        meetingEditTarget = MeetingEditTarget(
+            id: id, personName: person.name, personEmail: person.email)
     }
 
     /// The viewer's Edit door, fired when the viewer is gone: present the
@@ -644,14 +634,6 @@ public struct PersonDetailView: View {
         guard let pending = pendingMeetingEdit else { return }
         pendingMeetingEdit = nil
         meetingEditTarget = pending
-    }
-
-    /// The viewer's Prepare Recap door, fired when the viewer is gone: the
-    /// same one-sheet-at-a-time handoff as the editor's.
-    private func presentPendingRecap() {
-        guard let pending = pendingRecap else { return }
-        pendingRecap = nil
-        recapTarget = pending
     }
 
     private func reopen(_ id: Int64) {
