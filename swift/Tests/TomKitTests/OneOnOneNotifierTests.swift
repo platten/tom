@@ -19,17 +19,25 @@ final class OneOnOneNotifierTests: XCTestCase {
         }
 
         let records: Bool
+        /// Ids the "system" holds from a previous life of the app: the seed
+        /// merges them into the ledger before the first diff.
+        let seededIDs: Set<String>
         private let lock = NSLock()
         private var armed: [String: Armed] = [:]
         private var cancelled: [String] = []
+        private var armCounts: [String: Int] = [:]
 
-        init(records: Bool = true) {
+        init(records: Bool = true, seededIDs: Set<String> = []) {
             self.records = records
+            self.seededIDs = seededIDs
         }
 
         func arm(identifier: String, fireDate: Date, title: String, body: String) {
             guard records else { return }
-            lock.withLock { armed[identifier] = Armed(fireDate: fireDate, title: title, body: body) }
+            lock.withLock {
+                armed[identifier] = Armed(fireDate: fireDate, title: title, body: body)
+                armCounts[identifier, default: 0] += 1
+            }
         }
 
         func cancel(identifier: String) {
@@ -43,9 +51,19 @@ final class OneOnOneNotifierTests: XCTestCase {
             lock.withLock { Set(armed.keys) }
         }
 
+        func seedLedger(completion: @escaping @Sendable () -> Void) {
+            lock.withLock {
+                for id in seededIDs where armed[id] == nil {
+                    armed[id] = Armed(fireDate: .distantFuture, title: "", body: "")
+                }
+            }
+            completion()
+        }
+
         var pending: Set<String> { pendingIdentifiers() }
         var armedNow: [String: Armed] { lock.withLock { armed } }
         var cancelledNow: [String] { lock.withLock { cancelled } }
+        var armCountsNow: [String: Int] { lock.withLock { armCounts } }
     }
 
     /// Records what was scheduled so a tick's shape can be checked; these
@@ -265,6 +283,35 @@ final class OneOnOneNotifierTests: XCTestCase {
 
         XCTAssertTrue(arming.cancelledNow.contains("tom.evt-\(event.id)"))
         XCTAssertTrue(arming.pending.isEmpty)
+    }
+
+    /// A previous life armed two requests the system still holds: the ghost
+    /// (its event deleted since) and the live one. `start()` seeds the ledger
+    /// from the system before the first diff, so the ghost is cancelled and
+    /// the live one — already pending — is never re-armed.
+    func testSeedCancelsGhostsFromAPreviousLife() async throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let person = try service.createPerson(draft: PersonDraft(name: "Ada", cadence: .none))
+        let event = try service.createEvent(
+            personId: person.id,
+            summary: "Live",
+            startAt: Date().addingTimeInterval(2 * 86_400),
+            endAt: nil
+        )
+        let liveID = "tom.evt-\(event.id)"
+        let arming = FakeArming(seededIDs: ["tom.ghost", liveID])
+        let notifier = makeNotifier(service: service, arming: arming)
+
+        notifier.start()
+        // The seeded first pass hops to the main actor from the center's
+        // completion; one yield lets it land.
+        await Task.yield()
+
+        XCTAssertEqual(arming.cancelledNow, ["tom.ghost"])
+        XCTAssertTrue(arming.pending.contains(liveID))
+        XCTAssertNil(arming.armCountsNow[liveID], "already pending: the first pass arms it never")
     }
 
     /// A denied authorization means every arm is swallowed: the passes still

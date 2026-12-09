@@ -18,16 +18,23 @@ public protocol NotificationArming: Sendable {
 
     /// Every identifier still pending.
     func pendingIdentifiers() -> Set<String>
+
+    /// Merges the system's pending `tom.`-namespace identifiers into the
+    /// arming's ledger — the seed that lets a relaunch's first diff judge
+    /// requests a previous life armed — then calls `completion`. The ask is
+    /// completion-delivered like the center's own; the fake calls it at once.
+    func seedLedger(completion: @escaping @Sendable () -> Void)
 }
 
 /// The production arming: `UNUserNotificationCenter`, banner and the default
 /// system sound.
 ///
 /// The pending set is this object's own ledger, not a query of the center:
-/// the center's API is completion-based (a synchronous ask would deadlock),
-/// and pending requests do not survive termination — so a ledger that resets
-/// at launch agrees with the system's own state, and `add` replacing a
-/// request of the same identifier makes a re-arm of a live one harmless.
+/// the center's API is completion-based (a synchronous ask would deadlock).
+/// The ledger resets at launch while the system keeps and delivers armed
+/// requests across termination — so `start()` seeds the ledger from the
+/// center before the first diff, and `add` replacing a request of the same
+/// identifier makes a re-arm of a live one harmless.
 public final class SystemNotificationArming: NotificationArming, @unchecked Sendable {
     // The notification center exists only inside a real app process: the
     // unit-test host is a bare xctest process, where the center's accessors
@@ -83,6 +90,15 @@ public final class SystemNotificationArming: NotificationArming, @unchecked Send
     public func pendingIdentifiers() -> Set<String> {
         lock.withLock { pending }
     }
+
+    public func seedLedger(completion: @escaping @Sendable () -> Void) {
+        guard Self.supported else { completion(); return }
+        UNUserNotificationCenter.current().getPendingNotificationRequests { requests in
+            let ids = Set(requests.map(\.identifier)).filter { $0.hasPrefix("tom.") }
+            self.lock.withLock { self.pending.formUnion(ids) }
+            completion()
+        }
+    }
 }
 
 /// Keeps the coming 1:1s announced: every pass reads the next seven days and
@@ -115,12 +131,16 @@ public final class OneOnOneNotifier {
         self.now = now
     }
 
-    /// Asks for permission once, runs the first pass and arms the repeating
-    /// tick. Called from `AppModel.startSchedule` — the one place launched
-    /// behavior is allowed to start.
+    /// Asks for permission once, seeds the ledger from the system (a previous
+    /// life's requests outlive the process), runs the first pass when the
+    /// seed lands, and arms the repeating tick. Called from
+    /// `AppModel.startSchedule` — the one place launched behavior is allowed
+    /// to start.
     public func start() {
         SystemNotificationArming.requestAuthorization()
-        refresh()
+        arming.seedLedger { [weak self] in
+            Task { @MainActor in self?.refresh() }
+        }
         _ = scheduler.schedule(interval: Self.tick, repeats: true) { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
