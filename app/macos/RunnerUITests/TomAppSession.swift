@@ -480,6 +480,24 @@ enum TomAppSession {
         app.buttons.matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
+    /// Whether the button whose visible label is exactly `label` is a
+    /// **painted** control: it exists and is hittable. Existence alone
+    /// carries the original bug's blind spot — the unpainted toolbar button
+    /// vended an accessibility element too — so a flow test that depends on
+    /// a button asks through here before driving it. `isHittable` (the
+    /// element's own paint proof: a real frame, enabled) is the harness's
+    /// scroll-into-view equivalent: this SDK vends no scroll API on the
+    /// element or the query (the round-2 compile proved it), and a button
+    /// clipped below the fold reports false — exactly the case the guard
+    /// must catch.
+    static func hittableButton(
+        _ app: XCUIApplication, _ label: String, timeout: TimeInterval = timeout
+    ) -> Bool {
+        let button = buttonElement(app, label)
+        guard button.waitForExistence(timeout: timeout) else { return false }
+        return button.isHittable
+    }
+
     /// Walks the screen's stops through the debug router — a "TOM Test" >
     /// "Focus Next" menu click is one hop, and each screen's *logical* walk
     /// pointer answers it, reported in the invisible `focus-report` text the

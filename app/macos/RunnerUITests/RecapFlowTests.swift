@@ -13,9 +13,9 @@ import XCTest
 // hand-verified on the signed build (spec §7). The controls' paint is
 // witnessed up front instead: the walk invokes a stop's action without
 // finding the button, so each test first asserts the buttons it depends on
-// exist as painted, titled buttons — the original bug was an accessibility
-// element for an unpainted button, and the guard must cover the paint, not
-// just the handler.
+// are painted AND hittable — the original bug was an accessibility element
+// for an unpainted button, and the guard must cover the paint, not just
+// the element's existence.
 //
 // The last test pins the closed door's face: a meeting whose three note
 // fields are blank — Other Notes is not one of them — gets the in-body
@@ -62,16 +62,17 @@ final class RecapFlowTests: XCTestCase {
             "the meeting viewer never named the person"
         )
 
-        // The paint witness before the walk: the buttons must exist as
-        // painted, titled buttons — the walk would fire their actions even
-        // if neither were drawn.
+        // The paint witness before the walk: each button must be a painted,
+        // hittable control — the walk would fire their actions even if
+        // neither were drawn, and existence alone is the original bug's
+        // blind spot (an unpainted button vended an element too).
         XCTAssertTrue(
-            TomAppSession.buttonElement(app, "Open Email Draft").waitForExistence(timeout: 10),
-            "the viewer never painted Open Email Draft"
+            TomAppSession.hittableButton(app, "Open Email Draft"),
+            "the viewer never painted a hittable Open Email Draft"
         )
         XCTAssertTrue(
-            TomAppSession.buttonElement(app, "Copy Recap").waitForExistence(timeout: 10),
-            "the viewer never painted Copy Recap"
+            TomAppSession.hittableButton(app, "Copy Recap"),
+            "the viewer never painted a hittable Copy Recap"
         )
 
         // Copy Recap: the pasteboard is cleared first — it is system-wide
@@ -130,13 +131,14 @@ final class RecapFlowTests: XCTestCase {
         try TomAppSession.activate(app)
         try TomAppSession.wait(app, identifier: "roses")
 
-        // The paint witness before the walk: the cleanup button must exist
-        // as a painted, titled button — the walk would fire its action even
-        // if it were not drawn. (The hooked mock answers `.available`, so
-        // the button is enabled here, not the grayed caption case.)
+        // The paint witness before the walk: the cleanup button must be a
+        // painted, hittable control — the walk would fire its action even
+        // if it were not drawn, and existence alone is the original bug's
+        // blind spot. (The hooked mock answers `.available`, so the button
+        // is enabled here, not the grayed caption case.)
         XCTAssertTrue(
-            TomAppSession.buttonElement(app, "Polish Wording").waitForExistence(timeout: 10),
-            "the editor never painted Polish Wording"
+            TomAppSession.hittableButton(app, "Polish Wording"),
+            "the editor never painted a hittable Polish Wording"
         )
 
         // Polish Wording (hooked): the three fields carry the deterministic
@@ -172,8 +174,11 @@ final class RecapFlowTests: XCTestCase {
         // The viewer shows them: reopen it through the meeting row, and the
         // rendered markdown carries all three cleaned wordings — each
         // distinct from its seeded words ("the API", ", please"), so a
-        // partial write cannot pass — and the untouched Other Notes rides
-        // along unchanged (Save writes the three fields, not the fourth).
+        // partial write cannot pass. Save writes all four fields (the
+        // editor's save includes Other Notes, MeetingEditView.swift); the
+        // polish never touched the fourth, so its seeded words must come
+        // back byte-identical — asserted exactly, because a substring check
+        // would accept appended text.
         try TomAppSession.wait(app, identifier: "meeting-1")
         try TomAppSession.focus(app, identifier: "meeting-1", maxHops: 24)
         try TomAppSession.activate(app)
@@ -181,7 +186,6 @@ final class RecapFlowTests: XCTestCase {
             "shipped the thing cleanly",
             "was blocked on the API",
             "your take on the retry policy, please",
-            "private: other notes text",
         ] {
             XCTAssertTrue(
                 TomAppSession.textElementContaining(app, expected)
@@ -189,6 +193,11 @@ final class RecapFlowTests: XCTestCase {
                 "the reopened viewer never showed \"\(expected)\""
             )
         }
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "private: other notes text")
+                .waitForExistence(timeout: 10),
+            "the reopened viewer's Other Notes is not exactly the seeded text"
+        )
     }
 
     /// The closed door: all three note fields blank (the seed writes Other
@@ -232,16 +241,22 @@ final class RecapFlowTests: XCTestCase {
         // The door's closed face, on the controls themselves: the viewer
         // staying open proves nothing (a successful compose leaves it open
         // too), so the row's two buttons are asserted absent beside the
-        // reason — the closed branch paints the reason alone. A short
-        // non-existence wait keeps this honest against a late-painting
-        // button: one that appears inside the window fails the test. The
-        // email stop is *not* activated — this test must never open Mail,
-        // and the walk fires a stop's action whether or not its button
-        // paints, so activation would witness the guard, not the paint.
+        // reason — the closed branch paints the reason alone. Absence must
+        // be *sustained*: `waitForNonExistence` succeeds the moment the
+        // button is gone and would miss one painting later in the window,
+        // so a beat passes and the absence is re-asserted. The email stop
+        // is *not* activated — this test must never open Mail, and the walk
+        // fires a stop's action whether or not its button paints, so
+        // activation would witness the guard, not the paint.
         for label in ["Open Email Draft", "Copy Recap"] {
             XCTAssertTrue(
                 TomAppSession.buttonElement(app, label).waitForNonExistence(timeout: 3),
                 "the closed door painted \"\(label)\" beside the reason"
+            )
+            usleep(1_000_000)
+            XCTAssertFalse(
+                TomAppSession.buttonElement(app, label).exists,
+                "the closed door painted \"\(label)\" a beat after it was gone"
             )
         }
     }
