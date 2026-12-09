@@ -77,7 +77,10 @@ enum TomAppSession {
     /// already standing on that file, selected (`TOM_TEST_PANEL_FILE` —
     /// hand-held selection needs a keystroke channel green3 watched arrive
     /// alive in one launch and die in four, so the file is named to the
-    /// launch instead; see TomKit's `TestHooks`). All eight hooks are
+    /// launch instead; see TomKit's `TestHooks`), and when `aiResponse` is
+    /// given the recap's mocked model answers with it (`TOM_TEST_AI_RESPONSE`
+    /// — the recap JSON; the shell's polisher becomes the `MockNotesPolisher`;
+    /// see TomKit's `TestHooks`). All nine hooks are
     /// debug-build behavior — see TomKit's `TestHooks`.
     /// Waits for the main window and for TOM to really be the active app
     /// before returning, so the first click of a test lands on its control
@@ -92,7 +95,7 @@ enum TomAppSession {
     static func launch(
         dbDirectory: URL, feedBase: String? = nil, feedSpec: String? = nil,
         seed: String? = nil, section: String? = nil, calendarMonth: String? = nil,
-        panelDirectory: URL? = nil, panelFile: URL? = nil
+        panelDirectory: URL? = nil, panelFile: URL? = nil, aiResponse: String? = nil
     ) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["TOM_TEST_DB_DIR"] = dbDirectory.path
@@ -116,6 +119,9 @@ enum TomAppSession {
         }
         if let panelFile {
             app.launchEnvironment["TOM_TEST_PANEL_FILE"] = panelFile.path
+        }
+        if let aiResponse {
+            app.launchEnvironment["TOM_TEST_AI_RESPONSE"] = aiResponse
         }
         app.launch()
         let window = mainWindow(app)
