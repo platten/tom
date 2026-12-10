@@ -116,6 +116,13 @@ public struct ItemsView: View {
         .sheet(item: $itemEditTarget) { target in
             ItemEditView(target: target, model: model)
         }
+        // The item editor carries a draft; report it so "Schedule new 1:1"
+        // defers its navigation instead of unmounting the sheet away
+        // (see `AppModel.setDetailSheetPresented`).
+        .onChange(of: itemEditTarget != nil) { _, up in
+            model.setDetailSheetPresented(up)
+        }
+        .onAppear { model.setDetailSheetPresented(itemEditTarget != nil) }
     }
 
     /// One open item: title, the state line (the person's name, then the

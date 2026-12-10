@@ -1424,6 +1424,29 @@ final class AppModelTests: XCTestCase {
         XCTAssertNotNil(model.addEventRequest)
     }
 
+    /// A detail sheet of the current section carries a draft; a schedule
+    /// raised while one is up defers its navigation, so the sheet — and the
+    /// draft in it — is not unmounted away, and the deferred navigation lands
+    /// with the request still standing when the last sheet closes.
+    func testScheduleNew1on1DefersNavigationWhileADetailSheetIsUp() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        model.selection = .people
+
+        model.setDetailSheetPresented(true) // the record sheet is up
+        model.scheduleNew1on1()
+
+        XCTAssertEqual(model.selection, .people, "the navigation was not deferred")
+        XCTAssertNotNil(model.addEventRequest, "the request was not raised")
+
+        model.setDetailSheetPresented(false) // the sheet dismissed
+
+        XCTAssertEqual(model.selection, .calendar, "the deferred navigation did not land")
+        XCTAssertNotNil(model.addEventRequest, "the request did not stand through the deferral")
+    }
+
     /// The request is a trigger, not state: consuming hands the day over
     /// once, and a second consume finds nothing.
     func testConsumeAddEventRequestClears() throws {

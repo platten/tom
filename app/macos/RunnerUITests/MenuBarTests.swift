@@ -229,6 +229,68 @@ final class MenuBarTests: XCTestCase {
         )
     }
 
+    /// Schedule from the status menu while a detail sheet holds a draft: the
+    /// navigation defers, so the record sheet — and the draft typed into it —
+    /// is not unmounted away, and the calendar's add sheet stands for today
+    /// exactly once the sheet is dismissed.
+    func testScheduleNew1on1DefersWhileARecordSheetHoldsADraft() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "schedule-defer"),
+            seed: try seed([
+                "people": [["name": "Ada", "cadence": "weekly", "anchorDaysAgo": 6]],
+            ])
+        )
+        defer { app.terminate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+
+        // Fire the due row: Ada's detail opens, and the record sheet over it.
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        try TomAppSession.focus(app, identifier: "record-meeting", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "summary")
+
+        // Type a draft into Roses.
+        try TomAppSession.focus(app, identifier: "roses", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Shipped the release", identifier: "roses")
+
+        // Schedule from the status menu: the navigation defers.
+        let statusItem = app.menuBars.element(boundBy: 1)
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 10), "no status item in the menu bar")
+        statusItem.click()
+        let schedule = statusItem.descendants(matching: .any)
+            .matching(NSPredicate(format: "title == %@", "Schedule new 1:1")).firstMatch
+        XCTAssertTrue(schedule.waitForExistence(timeout: 10), "the status menu carries no Schedule new 1:1")
+        schedule.click()
+
+        // The record sheet is still up and the draft is intact; the add sheet
+        // has not presented (the navigation is deferred, not lost).
+        let roses = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@", "roses")).firstMatch
+        XCTAssertTrue(
+            roses.waitForExistence(timeout: 5),
+            "the schedule navigation discarded the open record sheet"
+        )
+        XCTAssertEqual(
+            roses.value as? String, "Shipped the release",
+            "the deferred schedule did not preserve the draft"
+        )
+        XCTAssertFalse(
+            TomAppSession.textElement(app, "Add event").exists,
+            "the add sheet presented before the record sheet was dismissed"
+        )
+
+        // Dismiss the record sheet (⌘. is its cancel action): the deferred
+        // navigation lands, and the add sheet stands for today.
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").waitForExistence(timeout: 10),
+            "the deferred schedule never presented the add-event sheet"
+        )
+    }
+
     /// A compact dump for failure messages: every flattened item answering to
     /// one of TOM's titles — enough to see TOM's shape in the bar without
     /// pasting the system's whole 143 leaves into a log.

@@ -30,7 +30,7 @@ face.
   `CalendarDay` and `TomTimestamp` (`Domain.swift`, `Bridge.swift`).
   `AppModel` is the one lifetime object the shell holds: service, router,
   feed schedule, 1:1-time notifier and report stack — created once at launch, and its
-  `startSchedule()` is called only from that launch, never from a view, a rule
+  `startSchedule()` is called from that launch and from the feed-interval choice's re-arm — never from a view, a rule
   kept for the reason it always had (a timer started
   inside a view would fetch for real; view tests stay off the network and off
   launched behavior). `Navigation.swift` holds `TomSection` — the
@@ -627,7 +627,7 @@ longer wants. The whole `tom.` namespace is replaced per pass, so a
 skipped day, a moved series and a deleted 1:1 each lose their notification
 without a separate code path, and a moved 1:1 rings at its new time — a
 live one is re-armed in place, the arming replacing by identifier, so
-exactly one request per event survives. The arming's pending set is its
+exactly one request per event survives. The reconciliation lands on the notifier's next pass, not at the edit: until then the request armed under the old time can still ring, one stale banner at worst. The arming's pending set is its
 own ledger rather than a query of the notification center, because the
 center's ask is completion-based; the
 system keeps its armed requests past the process's death, so the ledger is
@@ -662,8 +662,7 @@ Quit item, which keeps its label and its key — is re-bound at launch to the
 residency's action: close the open windows and keep the process; with no
 window open, ⌘Q terminates, because the app is already quit to the menu bar
 and ⌘Q then means get out. The status menu's Quit TOM ends the process, and
-so does the system's own termination — logout, restart, shutdown, force
-quit — which keeps reaching `terminate:` and is honored as it always was.
+so does the system's own termination — logout, restart and shutdown, which keep reaching `terminate:` and are honored as they always were. Force quit is the exception: it bypasses `terminate:` and ends the process outright — which the re-bind cannot intercept, and need not.
 The seam is an `NSApplicationDelegateAdaptor`: macOS 26 offers no
 app-terminator `CommandGroupPlacement`, so the delegate re-binds the app
 menu's Quit item (found by its ⌘Q, never by its label, which follows the

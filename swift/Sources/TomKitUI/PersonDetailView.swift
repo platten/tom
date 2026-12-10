@@ -186,6 +186,20 @@ public struct PersonDetailView: View {
         .sheet(item: $recordTarget) { target in
             RecordView(target: target, model: model)
         }
+        // A sheet of this view's own carries a draft; report it so "Schedule
+        // new 1:1" defers its navigation instead of unmounting the sheet away
+        // mid-keystroke (see `AppModel.setDetailSheetPresented`).
+        .onChange(of: anyDetailSheetUp) { _, up in
+            model.setDetailSheetPresented(up)
+        }
+        .onAppear { model.setDetailSheetPresented(anyDetailSheetUp) }
+    }
+
+    /// Whether any of this view's own sheets is up — the drafts "Schedule new
+    /// 1:1" must not discard by navigating away.
+    private var anyDetailSheetUp: Bool {
+        archiveTarget != nil || itemEditTarget != nil || meetingEditTarget != nil
+            || meetingViewTarget != nil || recordTarget != nil
     }
 
     #if DEBUG

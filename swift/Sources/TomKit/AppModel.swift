@@ -189,9 +189,43 @@ public final class AppModel: @unchecked Sendable {
     /// The schedule door's one move — the status menu's and the File menu's
     /// "Schedule new 1:1": select Calendar first, then raise the request, so
     /// the sheet opens *on* the calendar, not at a section that then jumps.
+    ///
+    /// The navigation is deferred while a detail sheet is up: selecting
+    /// Calendar unmounts the current detail view, and the sheets it owns
+    /// (the record sheet, the meeting and item editors) carry `@State`
+    /// drafts that unmounting would discard. The request stands through the
+    /// deferral; the navigation lands when the last detail sheet closes (see
+    /// `setDetailSheetPresented`), and the calendar then presents the sheet
+    /// exactly once.
     public func scheduleNew1on1() {
-        selection = .calendar
         addEventRequest = Date()
+        if detailSheetPresented {
+            pendingScheduleNavigation = true
+        } else {
+            selection = .calendar
+        }
+    }
+
+    /// Whether the detail pane currently has a sheet of its own up. Reported
+    /// by the views that own discardable sheets (`PersonDetailView`,
+    /// `ItemsView`) around their `.sheet` presentations; the shell's own
+    /// person form and restore prompt live on `TomRootView` and survive a
+    /// section change, so they are not counted here.
+    private var detailSheetPresented = false
+
+    /// A schedule raised while `detailSheetPresented` was true, waiting for
+    /// the last detail sheet to close.
+    private var pendingScheduleNavigation = false
+
+    /// A detail pane reports its sheets opening and closing. When the last
+    /// one closes and a schedule was deferred by it, the deferred navigation
+    /// lands here — the one place the wait ends.
+    public func setDetailSheetPresented(_ presented: Bool) {
+        detailSheetPresented = presented
+        if !presented && pendingScheduleNavigation {
+            pendingScheduleNavigation = false
+            selection = .calendar
+        }
     }
 
     /// Takes the request if one stands. The view's door: called from
