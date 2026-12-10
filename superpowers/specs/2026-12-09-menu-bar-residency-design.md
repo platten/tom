@@ -78,7 +78,8 @@ existing notifier rides the process it already needs.
 - No dynamic status-menu content (next 1:1, due counts); the menu is the
   four items named above.
 - No template menu-bar icon in this work: the label ships as an SF Symbol;
-  a duet-mark template asset is follow-up if Paul wants the brand up there.
+  a duet-mark template asset was the named follow-up — built 2026-12-10, see
+  the duet spec's menu-bar variant.
 
 ## Constraints (house rules this rides)
 

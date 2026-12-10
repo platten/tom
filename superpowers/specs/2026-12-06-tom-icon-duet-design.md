@@ -90,3 +90,25 @@ Spheres (the colon):
 - Regenerate `app/macos/Runner/Assets.xcassets/AppIcon.appiconset` with the
   script. Verify the 1024px output against this spec and the approved
   mockup. No code, tests, or wire changes anywhere else.
+
+## Menu-bar variant (built 2026-12-10)
+
+The residency work (2026-12-09) left the status item an SF Symbol and named
+a duet-mark template as its follow-up. This is that follow-up: the brand up
+there, in monochrome.
+
+- `tool/make_menubar_icon.swift` mirrors the icon script's CLI and renders
+  the colon flattened to its silhouette — two filled circles, pure alpha, no
+  plate, no glass. Geometry holds the app icon's colon proportions:
+  center-to-center-to-diameter ≈1.35 against the icon's 1.33, with ~10%
+  margins top and bottom, so the mark reads as the same colon at 18pt.
+- The PNGs (18px and 36px @2x) land in `MenuBarMark.imageset`; the shell
+  paints them through `MenuBarExtra`'s label with the image flagged
+  `isTemplate`, so the bar tints it like any system item. The catalog's own
+  `template-rendering-intent` is declared per image in Contents.json, but
+  actool reads it back "automatic" on this toolchain — the runtime flag in
+  `TomStatusMark` is the one place certain, and the pixels keep their one
+  home in the tool.
+- The status item's accessibility label is "TOM", set on the label view:
+  the item's AX identity was the image's resource name before, and a
+  monochrome mark should not make a VoiceOver user hear an asset name.

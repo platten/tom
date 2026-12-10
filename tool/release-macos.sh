@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 swift tool/make_icon.swift app/macos/Runner/Assets.xcassets/AppIcon.appiconset
+swift tool/make_menubar_icon.swift app/macos/Runner/Assets.xcassets/MenuBarMark.imageset
 # The native shell builds through the same scheme the tests drive — the
 # Runner project's "Embed Rust bridge" phase runs the cargo release build and
 # embeds the dylib itself, so the loop below finds the bundle and its dylib

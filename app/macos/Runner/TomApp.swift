@@ -253,11 +253,30 @@ struct TomApp: App {
         .windowResizability(.contentMinSize)
         // The status item: the app's anchor while no window is open, and the
         // one that owns the true Quit. The schedule and the notifier keep
-        // ringing behind it — the whole point of the residency.
-        MenuBarExtra("TOM", systemImage: "person.2") {
+        // ringing behind it — the whole point of the residency. Its mark is
+        // the app icon's Duet colon as a monochrome template
+        // (`tool/make_menubar_icon.swift`), so the bar carries the same mark
+        // as the Dock and tints it like any system item.
+        MenuBarExtra {
             TomStatusMenu(model: model)
+        } label: {
+            Image(nsImage: TomStatusMark.image)
+                .accessibilityLabel("TOM")
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// The status item's mark, flagged as a template so the bar tints it. The
+/// catalog's own template intent reads back "automatic" for the monochrome
+/// PNG on this toolchain (actool and assetutil both), which would leave the
+/// mark black-on-black in dark mode; the flag here is the one place certain.
+/// The pixels stay the tool's — one geometry, one home.
+enum TomStatusMark {
+    static var image: NSImage {
+        let image = NSImage(named: "MenuBarMark") ?? NSImage()
+        image.isTemplate = true
+        return image
     }
 }
 

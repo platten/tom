@@ -591,6 +591,7 @@ git commit -m "docs: the residency section, the README's face, and the file list
 - No new windows; the Settings scene is untouched.
 - No dynamic status-menu content; the menu is the four items named above.
 - No template menu-bar icon in this work — the SF Symbol ships, the duet-mark
-  template is follow-up.
+  template is follow-up (built 2026-12-10 — see the duet spec's menu-bar
+  variant).
 - No keyboard chord for `schedule1on1` — keyless by decision, the undo
   precedent.

@@ -649,7 +649,11 @@ makes the alerts honest — a 1:1 rings at its start instant whether or not
 anyone has the app in front of them.
 
 The status item — a `MenuBarExtra`, the app's anchor while no window is
-open — carries four items: **Open TOM** (reopen the window, or focus it
+open — carries its mark first: the Duet colon as a monochrome template
+(`tool/make_menubar_icon.swift` draws it, the same colon the Dock icon
+wears), tinted by the system like any template item — light in dark mode,
+dark in light — and labelled "TOM" to the accessibility API. It carries
+four items: **Open TOM** (reopen the window, or focus it
 when it is up), **Schedule new 1:1** (the same `schedule1on1` command the
 File menu reads — the calendar comes up with today's add sheet), **Start at
 Login** (a toggle over `SMAppService.mainApp` — sandbox-safe, no login-item
@@ -805,8 +809,9 @@ a local run needs; what a *shipped* bundle looks like is decided afterwards by
 becomes real.
 
 `./tool/release-macos.sh` wraps the Release build and checks the result: it
-regenerates the icon first (`tool/make_icon.swift` draws the PNG plates
-straight into `AppIcon.appiconset`), asserts every built `.app` embeds
+regenerates the icons first (`tool/make_icon.swift` and
+`tool/make_menubar_icon.swift` draw the PNG plates straight into
+`AppIcon.appiconset` and `MenuBarMark.imageset`), asserts every built `.app` embeds
 `libtom_bridge.dylib`, proves no Mach-O in it names a `TOM_TEST_*` hook key
 (see Dev loop — all seven, scanned through `file -b --mime-type` because
 plain `file` answers a universal binary with three lines and two of them are

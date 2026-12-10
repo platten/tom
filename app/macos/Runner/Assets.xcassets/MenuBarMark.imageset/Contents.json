@@ -1,0 +1,22 @@
+{
+  "images" : [
+    {
+      "size" : "18x18",
+      "idiom" : "mac",
+      "filename" : "menubar-mark.png",
+      "scale" : "1x",
+      "template-rendering-intent" : "template"
+    },
+    {
+      "size" : "18x18",
+      "idiom" : "mac",
+      "filename" : "menubar-mark@2x.png",
+      "scale" : "2x",
+      "template-rendering-intent" : "template"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
