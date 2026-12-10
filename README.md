@@ -18,7 +18,8 @@ Requires macOS 26.
 - **Record the meeting.** When you meet, write a few lines about it and the
   action items that came out of it. Thirty seconds, no forms. Notes go into four
   fields — Roses (wins), Thorns (challenges), Help Needed (support), and Other
-  Notes — so a recap writes itself later.
+  Notes — written in markdown and rendered when you read the meeting back, so
+  a recap writes itself later.
 - **See what's due.** A daily list of who you're due to meet, who you've
   missed, and every open item you've agreed to, each one able to carry a note.
 - **Your calendar, in the loop.** Connect your calendar feeds and see your 1:1s
@@ -27,8 +28,8 @@ Requires macOS 26.
 - **A nudge when a 1:1 starts.** TOM posts a notification at the start of
   every event on your calendar — and keeps ringing with the window closed.
 - **Take your 1:1s with you.** Export everything to an Excel file — one sheet
-  per person, every meeting with all its notes — or draft a recap email from a
-  saved meeting, polished on-device if you like.
+  per person, every meeting with all its notes — or draft a formatted recap
+  email from a saved meeting, polished on-device if you like.
 
 ## Install
 
@@ -58,7 +59,8 @@ TOM has four screens in the sidebar, plus search:
   Recurring 1:1s, hand-made 1:1s, and feed events all live here; from an
   event you can cancel a single day, move it, or edit the whole series.
 - **People** — pick someone to see their open items, recently-done items, and
-  recent meetings; record a new 1:1, edit, or archive them from here.
+  recent meetings; open a meeting to read its notes rendered as markdown, and
+  record, edit, or archive the person from here.
 - **Search** (⌘F) — full-text search across every note, meeting, and item,
   available from any screen.
 
@@ -78,12 +80,16 @@ sheet), **Start at Login** (put TOM on the login clock), and **Quit TOM** —
 the one that really quits. A 1:1's notification even rings after a full
 Quit: the system keeps armed notifications for you.
 
-Open a saved meeting to read its notes, then use the email row at the bottom of
-its body: **Open Email Draft** assembles a recap from the Roses, Thorns, and
-Help Needed fields and hands it to your mail app, and **Copy Recap** puts the
-same recap on the pasteboard. In the meeting editor, **Polish Wording** is an
-optional, entirely on-device tidy-up of those three fields — it needs Apple
-Intelligence and never sends anything over the network.
+Open a saved meeting to read its notes rendered as markdown, then use the
+email row at the bottom of its body: **Open Email Draft** assembles a recap
+from the Roses, Thorns, and Help Needed fields — addressed to the person when
+they have an email address, otherwise Mail opens with an empty To for you to
+fill — and hands it to your mail app formatted: the markdown you wrote
+arrives rendered, headings, lists, and bold intact. **Copy Recap** puts the same recap on the pasteboard as plain text. In the
+meeting editor, an Edit | Preview toggle flips between the markdown and how
+it reads; **Polish Wording** beside it is an optional, entirely on-device
+tidy-up of those three fields — it needs Apple Intelligence and never sends
+anything over the network.
 
 ## Keyboard shortcuts
 
