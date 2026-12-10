@@ -14,6 +14,12 @@ in a framed window whose image swaps with the theme toggle, and the layout is
 fluid from 375px to 1920px in stepped bands instead of one fixed column. The
 icon-only imagery non-goal below is superseded by this revision.
 
+Revision 2026-12-10: the feature grid grew with the product — "Take your
+notes with you" now also carries the recap email, and a new wide card, "It
+lives in your menu bar", carries the menu-bar residency; the quick-record
+card names the markdown notes. The section order, the plain-language copy,
+and the no-versioned-copy rule are unchanged.
+
 ## Intent
 
 General (non-developer) users land on `https://platten.github.io/tom/`, learn what TOM is in a minute, and install it if they want: Homebrew (primary, lowest friction) or direct DMG download.
