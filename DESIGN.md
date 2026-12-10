@@ -548,6 +548,7 @@ there is no second writing at all.)
 | Key      | Command               | Menu |
 | -------- | --------------------- | ---- |
 | `⌘N`     | New Person…           | File |
+| —        | Schedule new 1:1      | File |
 | `⌘E`     | Export Backup…        | File |
 | `⌘⇧E`    | Export 1:1s…          | File |
 | `⌘O`     | Restore from Backup…  | File |
@@ -563,7 +564,7 @@ would guess. The five menus are TOM, File, Edit, View and Window — the first
 and last of those are the system's own, and there is no Help menu: a Help menu
 is a search field over the app's help book, and there is no help book. File
 holds SwiftUI's own Close — "New Window" is replaced with nothing, because one
-window is the app — and the four commands above; View holds its three.
+window is the app — and the six commands above; View holds its three.
 The TOM menu's Settings… (⌘,) is SwiftUI's own too, present because the app
 declares a `Settings` scene; it is not a `TomCommand`, since nothing on any
 screen answers it differently.
@@ -576,7 +577,7 @@ those keys stay with the text field because that is simply how App Kit
 behaves.
 
 Who answers is separate from what the commands are, because a menu bar is not a
-view tree. `CommandRouter` holds a claim stack: the shell claims all seven at
+view tree. `CommandRouter` holds a claim stack: the shell claims all nine at
 launch — the floor under every screen, never released, because an application
 has one for its whole life — and screens claim the commands they can answer
 better than the screen underneath, last claim wins, a screen's `dispose`
@@ -624,15 +625,71 @@ an occurrence armed under `tom.<its uid>`, a stored row under
 `tom.evt-<id>` — then cancels whatever it had armed that the new read no
 longer wants. The whole `tom.` namespace is replaced per pass, so a
 skipped day, a moved series and a deleted 1:1 each lose their notification
-without a separate code path, and a live one is never re-armed. The
-arming's pending set is its own ledger rather than a query of the
-notification center, because the center's ask is completion-based and its
-pending requests die with the process — a ledger that resets at launch
-agrees with the system's own state. The app must be running for a 1:1 to
-ring — nothing is armed in the background, and the tick's sixty seconds is
-the alert's resolution — and the banner-and-sound permission is asked once
-at launch; a denial degrades to silence, because an app that re-asks for
-permission it does not have spends attention it cannot spend.
+without a separate code path, and a moved 1:1 rings at its new time — a
+live one is re-armed in place, the arming replacing by identifier, so
+exactly one request per event survives. The arming's pending set is its
+own ledger rather than a query of the notification center, because the
+center's ask is completion-based; the
+system keeps its armed requests past the process's death, so the ledger is
+seeded from the system's pending set before the first diff (see Menu-bar
+residency). The process must have run for a 1:1 to ring — and with
+residency it almost always lives: the window may be closed and the tick
+keeps arming behind it, and armed requests ring even after a full Quit.
+The tick's sixty seconds is the alert's resolution — and the
+banner-and-sound permission is asked once at launch; a denial degrades to
+silence, because an app that re-asks for permission it does not have
+spends attention it cannot spend.
+
+## Menu-bar residency
+
+The process outlives the window. Closing the window — or pressing ⌘Q —
+leaves TOM running: the status item, the Dock icon, the feed schedule, and
+the 1:1 notifier all keep living behind no window at all. That is what
+makes the alerts honest — a 1:1 rings at its start instant whether or not
+anyone has the app in front of them.
+
+The status item — a `MenuBarExtra`, the app's anchor while no window is
+open — carries four items: **Open TOM** (reopen the window, or focus it
+when it is up), **Schedule new 1:1** (the same `schedule1on1` command the
+File menu reads — the calendar comes up with today's add sheet), **Start at
+Login** (a toggle over `SMAppService.mainApp` — sandbox-safe, no login-item
+plist key, and the checkmark reads the system's truth rather than a
+promise: a failed flip logs and re-reads on the next open), and **Quit
+TOM** — the one terminator, plainly named.
+
+Two Quits, then, and the difference is deliberate. ⌘Q — and the app menu's
+Quit item, which keeps its label and its key — is re-bound at launch to the
+residency's action: close the open windows and keep the process; with no
+window open, ⌘Q terminates, because the app is already quit to the menu bar
+and ⌘Q then means get out. The status menu's Quit TOM ends the process, and
+so does the system's own termination — logout, restart, shutdown, force
+quit — which keeps reaching `terminate:` and is honored as it always was.
+The seam is an `NSApplicationDelegateAdaptor`: macOS 26 offers no
+app-terminator `CommandGroupPlacement`, so the delegate re-binds the app
+menu's Quit item (found by its ⌘Q, never by its label, which follows the
+bundle's name) and closes windows by scene identifier (`tom-main`,
+`com_apple_SwiftUI_Settings`) — never by title, which follows the screen. A
+miniaturized window counts as open: it is an open window wearing a Dock
+button.
+
+The notifier's ledger seeds from the system's pending set before the first
+diff of a new life (`seedLedger`): the system keeps and delivers armed
+requests past termination, so a relaunch's first diff judges whatever the
+previous life armed — a ghost, an event deleted while quit, is cancelled,
+and a live one is re-armed in place, the arming replacing by identifier so
+exactly one request per event survives and a moved 1:1 rings at its new
+time. This is also what lets a notification ring after a full Quit: the
+request outlived the process that armed it.
+
+The Dock icon stays — no `LSUIElement`: TOM is a windowed app that happens
+to live in the menu bar, and hiding the Dock presence would trade an
+honest anchor for a cleaner one. SwiftUI reopens the window scene on the
+Dock's reopen event by itself — no `applicationShouldHandleReopen` fallback
+is needed, witnessed on a running build. The residency's own contract is
+pinned by the suite rather than assumed: ⌘Q closes the window and keeps
+the process, a second ⌘Q terminates, Quit TOM ends the app, and the status
+item's Schedule leaf navigates and presents the sheet — all witnessed
+through the accessibility API (`MenuBarTests`).
 
 ## Dates
 

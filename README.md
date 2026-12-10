@@ -24,8 +24,8 @@ Requires macOS 26.
 - **Your calendar, in the loop.** Connect your calendar feeds and see your 1:1s
   alongside everything else on a month grid. Search finds any note, meeting, or
   item.
-- **A nudge when a 1:1 starts.** TOM posts a notification at the start of every
-  event on your calendar while it's running.
+- **A nudge when a 1:1 starts.** TOM posts a notification at the start of
+  every event on your calendar — and keeps ringing with the window closed.
 - **Take your 1:1s with you.** Export everything to an Excel file — one sheet
   per person, every meeting with all its notes — or draft a recap email from a
   saved meeting, polished on-device if you like.
@@ -67,8 +67,16 @@ calendar feeds (15 minutes to a day, or never), and the feeds themselves — add
 one by pasting its ICS, and refresh by hand any time.
 
 When a 1:1 is due to start, TOM posts a system notification (banner and sound)
-at the exact start instant. The app must be running for a 1:1 to ring; it asks
-once for permission at launch.
+at the exact start instant. It asks once for permission at launch.
+
+**The window is optional; the app isn't.** TOM lives in the menu bar. Closing
+the window — or pressing ⌘Q — closes the window, and TOM keeps running: the
+status item, the feed checks, and the 1:1 notifications all stay alive. With
+no window open, ⌘Q quits for good. The status menu carries **Open TOM**
+(bring the window back), **Schedule new 1:1** (the calendar with today's add
+sheet), **Start at Login** (put TOM on the login clock), and **Quit TOM** —
+the one that really quits. A 1:1's notification even rings after a full
+Quit: the system keeps armed notifications for you.
 
 Open a saved meeting to read its notes, then use the email row at the bottom of
 its body: **Open Email Draft** assembles a recap from the Roses, Thorns, and
@@ -82,6 +90,7 @@ Intelligence and never sends anything over the network.
 | Key | Command | Menu |
 | --- | --- | --- |
 | `⌘N` | New Person… | File |
+| — | Schedule new 1:1 | File |
 | `⌘E` | Export Backup… | File |
 | `⌘⇧E` | Export 1:1s… | File |
 | `⌘O` | Restore from Backup… | File |
