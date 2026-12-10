@@ -105,7 +105,9 @@ public final class SystemNotificationArming: NotificationArming, @unchecked Send
 /// leaves exactly one pending notification per event that has not started —
 /// recurring occurrences by their `rec-` uid, stored rows by their id. A
 /// skipped day, a moved series and a deleted 1:1 each lose their identifier
-/// on the next pass; a live one is never re-armed.
+/// on the next pass; a moved 1:1 rings at its new time — `arm` replaces by
+/// identifier, so a live one is re-armed in place and exactly one request
+/// per event survives.
 @MainActor
 public final class OneOnOneNotifier {
     private let service: TomService
@@ -114,10 +116,10 @@ public final class OneOnOneNotifier {
     private let now: @Sendable () -> Date
 
     /// The window a pass reads, in seconds: seven days.
-    private static let window: TimeInterval = 7 * 86_400
+    private nonisolated static let window: TimeInterval = 7 * 86_400
 
     /// The tick, in seconds.
-    private static let tick: TimeInterval = 60
+    private nonisolated static let tick: TimeInterval = 60
 
     public init(
         service: TomService,
@@ -131,18 +133,31 @@ public final class OneOnOneNotifier {
         self.now = now
     }
 
+    private var started = false
+
     /// Asks for permission once, seeds the ledger from the system (a previous
     /// life's requests outlive the process), runs the first pass when the
-    /// seed lands, and arms the repeating tick. Called from
+    /// seed lands, and arms the repeating tick — the tick only once the seed
+    /// has landed, so the first diff judges the inherited requests and the
+    /// first tick never beats the seed. Idempotent: the feed interval's
+    /// setter re-arms the schedule through `AppModel.startSchedule`, and a
+    /// second notifier would be a second timer and a second seed. Called from
     /// `AppModel.startSchedule` — the one place launched behavior is allowed
     /// to start.
     public func start() {
+        guard !started else { return }
+        started = true
         SystemNotificationArming.requestAuthorization()
         arming.seedLedger { [weak self] in
-            Task { @MainActor in self?.refresh() }
-        }
-        _ = scheduler.schedule(interval: Self.tick, repeats: true) { [weak self] in
-            Task { @MainActor in self?.refresh() }
+            guard let self else { return }
+            // The tick is armed once the seed has landed — the first diff
+            // judges the inherited requests, and the first tick never beats
+            // the seed. The schedule call needs no hop: the scheduler is the
+            // seam's own, and its actions arrive on the main actor itself.
+            _ = self.scheduler.schedule(interval: Self.tick, repeats: true) { [weak self] in
+                Task { @MainActor in self?.refresh() }
+            }
+            Task { @MainActor in self.refresh() }
         }
     }
 
@@ -151,9 +166,12 @@ public final class OneOnOneNotifier {
     /// tick retries, and a database that cannot be reached is not a report.
     public func refresh() {
         let now = now()
-        let events = (try? service.eventsBetween(
+        // A failed read is skipped whole — the next tick retries — so a
+        // database that cannot be reached neither arms nor cancels: one bad
+        // read must not retire an inherited reminder.
+        guard let events = try? service.eventsBetween(
             start: now, end: now.addingTimeInterval(Self.window)
-        )) ?? []
+        ) else { return }
 
         // The desired set: one identifier per event that has not started.
         var desired: [String: (fireDate: Date, title: String, body: String)] = [:]
@@ -172,7 +190,10 @@ public final class OneOnOneNotifier {
         for identifier in pending where identifier.hasPrefix("tom.") && desired[identifier] == nil {
             arming.cancel(identifier: identifier)
         }
-        for (identifier, spec) in desired where !pending.contains(identifier) {
+        // Armed unconditionally: `arm` replaces by identifier, so a live one
+        // is re-armed in place — the same request, exactly one per event —
+        // and a moved 1:1 rings at its new time instead of ringing stale.
+        for (identifier, spec) in desired {
             arming.arm(
                 identifier: identifier,
                 fireDate: spec.fireDate,

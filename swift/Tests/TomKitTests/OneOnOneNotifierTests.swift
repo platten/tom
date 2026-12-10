@@ -288,7 +288,8 @@ final class OneOnOneNotifierTests: XCTestCase {
     /// A previous life armed two requests the system still holds: the ghost
     /// (its event deleted since) and the live one. `start()` seeds the ledger
     /// from the system before the first diff, so the ghost is cancelled and
-    /// the live one — already pending — is never re-armed.
+    /// the live one — already pending — is re-armed in place (`arm` replaces
+    /// by identifier), so exactly one request per event survives.
     func testSeedCancelsGhostsFromAPreviousLife() async throws {
         try skipUnlessBridgeBuilt()
         let service = try TestSupport.makeInMemoryService()
@@ -311,7 +312,46 @@ final class OneOnOneNotifierTests: XCTestCase {
 
         XCTAssertEqual(arming.cancelledNow, ["tom.ghost"])
         XCTAssertTrue(arming.pending.contains(liveID))
-        XCTAssertNil(arming.armCountsNow[liveID], "already pending: the first pass arms it never")
+        XCTAssertEqual(
+            arming.armCountsNow[liveID], 1,
+            "the live one is re-armed in place — add replaces by identifier"
+        )
+    }
+
+    /// A stored 1:1 moved while its notification stands: the next pass re-arms
+    /// it in place (`arm` replaces by identifier), so the banner rings at the
+    /// new time instead of ringing stale — the one identifier, the new trigger.
+    func testMovedEventRingsAtItsNewTime() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let person = try service.createPerson(draft: PersonDraft(name: "Ada", cadence: .none))
+        let oldStart = Date().addingTimeInterval(2 * 86_400)
+        let event = try service.createEvent(
+            personId: person.id,
+            summary: "Move",
+            startAt: oldStart,
+            endAt: nil
+        )
+        let liveID = "tom.evt-\(event.id)"
+        let arming = FakeArming()
+        let notifier = makeNotifier(service: service, arming: arming)
+
+        notifier.refresh()
+        XCTAssertEqual(arming.armCountsNow[liveID], 1)
+
+        let newStart = oldStart.addingTimeInterval(3600)
+        _ = try service.editEvent(id: event.id, personId: nil, startAt: newStart, endAt: nil)
+        notifier.refresh()
+
+        XCTAssertEqual(arming.armCountsNow[liveID], 2, "the moved event was not re-armed")
+        let armedFireDate = try XCTUnwrap(arming.armedNow[liveID]?.fireDate)
+        XCTAssertEqual(
+            armedFireDate.timeIntervalSinceReferenceDate,
+            newStart.timeIntervalSinceReferenceDate,
+            accuracy: 1.0,
+            "the banner still rings stale"
+        )
     }
 
     /// A denied authorization means every arm is swallowed: the passes still

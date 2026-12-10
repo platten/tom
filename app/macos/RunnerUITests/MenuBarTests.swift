@@ -39,13 +39,13 @@ import XCTest
 
 @MainActor
 final class MenuBarTests: XCTestCase {
-    /// TOM's eight items in menu-bar order: File makes a record — a person or a
-    /// scheduled 1:1 — and pairs the two halves of the backup with their undo,
-    /// View says where you are looking and how it got there. Spelled out from
-    /// the old command catalog, not imported from the Swift enum — call-site
-    /// literals, see the file header.
+    /// TOM's nine items in menu-bar order: File makes a record — a person or a
+    /// scheduled 1:1 — pairs the two export doors with the backup pair and
+    /// their undo, View says where you are looking and how it got there.
+    /// Spelled out from the old command catalog, not imported from the Swift
+    /// enum — call-site literals, see the file header.
     private static let tomTitles = [
-        "New Person…", "Schedule new 1:1", "Export Backup…", "Restore from Backup…", "Undo Last Restore",
+        "New Person…", "Schedule new 1:1", "Export Backup…", "Export 1:1s…", "Restore from Backup…", "Undo Last Restore",
         "Search…", "Calendar Feeds…", "Refresh Feeds Now",
     ]
 
@@ -62,7 +62,7 @@ final class MenuBarTests: XCTestCase {
             "TOM's menu bar carries no commands of its own yet. Bar:\n\(Self.describe(leaves))"
         )
 
-        // Eight titles, in menu-bar order, filtered out of the flattened bar
+        // Nine titles, in menu-bar order, filtered out of the flattened bar
         // (the bar also holds the system's own items; those are the system's
         // to order). The status menu is a second surface carrying the same
         // declaration — its "Schedule new 1:1" leaf flattens into the bar too
@@ -187,6 +187,45 @@ final class MenuBarTests: XCTestCase {
         XCTAssertTrue(
             TomAppSession.element(app, identifier: "calendar-event-1").waitForExistence(timeout: 10),
             "the save created no event on today's cell"
+        )
+    }
+
+    /// Schedule new 1:1 from residency: with no window open, the status leaf
+    /// raises the window itself and then routes — the request lands somewhere
+    /// seen, the calendar's add sheet standing for today.
+    func testScheduleNew1on1FromResidencyRaisesTheWindow() throws {
+        let spec = try! seed(["people": [["name": "Ada", "cadence": "none"]]])
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "schedule-residency"),
+            seed: spec,
+            section: "due"
+        )
+        defer { app.terminate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+
+        // ⌘Q: the window closes, the process lives.
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(
+            app.windows.matching(identifier: "tom-main").firstMatch.waitForNonExistence(timeout: 10),
+            "⌘Q left the main window open"
+        )
+
+        let statusItem = app.menuBars.element(boundBy: 1)
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 10), "no status item in the menu bar")
+        statusItem.click()
+        let schedule = statusItem.descendants(matching: .any)
+            .matching(NSPredicate(format: "title == %@", "Schedule new 1:1")).firstMatch
+        XCTAssertTrue(schedule.waitForExistence(timeout: 10), "the status menu carries no Schedule new 1:1")
+        schedule.click()
+
+        // The window is raised, and the sheet stands for today.
+        XCTAssertTrue(
+            app.windows.matching(identifier: "tom-main").firstMatch.waitForExistence(timeout: 10),
+            "Schedule new 1:1 did not raise the window"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").waitForExistence(timeout: 10),
+            "Schedule new 1:1 from residency presented no add-event sheet"
         )
     }
 

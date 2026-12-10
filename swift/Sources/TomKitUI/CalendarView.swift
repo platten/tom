@@ -179,14 +179,24 @@ public struct CalendarView: View {
             reload()
             // A request raised from another section arrives here: the
             // destination view is fresh, and a change the view was not on
-            // screen for is one onChange never saw.
-            if let day = model.consumeAddEventRequest() { sheet = .add(day: day) }
+            // screen for is one onChange never saw. Deferred while one of
+            // this screen's own sheets is up — the open sheet keeps its
+            // draft, and the sheet-close door below delivers the request.
+            if sheet == nil, let day = model.consumeAddEventRequest() { sheet = .add(day: day) }
         }
         .onChange(of: model.addEventRequest) {
             // The same door for the case onChange can see: the request raised
             // while the calendar is already up. Consuming clears it, so the
-            // second firing (the clear) finds nothing.
+            // second firing (the clear) finds nothing. Deferred while a sheet
+            // is up — replacing it would discard its draft.
+            guard sheet == nil else { return }
             if let day = model.consumeAddEventRequest() { sheet = .add(day: day) }
+        }
+        .onChange(of: sheet == nil) { _, noSheet in
+            // The deferred request's door: a request raised while a sheet was
+            // up waits for this one to close, then stands for itself.
+            guard noSheet, let day = model.consumeAddEventRequest() else { return }
+            sheet = .add(day: day)
         }
         // The same settling rule the feeds screen runs: an automatic pass
         // changes exactly what this screen shows, and once the pass is over

@@ -255,7 +255,7 @@ struct TomApp: App {
         // one that owns the true Quit. The schedule and the notifier keep
         // ringing behind it — the whole point of the residency.
         MenuBarExtra("TOM", systemImage: "person.2") {
-            TomStatusMenu(model: model, appDelegate: appDelegate)
+            TomStatusMenu(model: model)
         }
         .menuBarExtraStyle(.menu)
     }
@@ -341,30 +341,32 @@ private func fireTomCommand(_ command: TomCommand, from model: AppModel?) {
 /// actions fire the same declaration the app menu reads; the login toggle
 /// rides `AppModel`'s seam, and the checkmark is the truth, not a promise —
 /// a failed flip logs and re-reads on the next open. A nil model is the
-/// broken shell's honest shape: the items that need the model are absent,
-/// the shell-wide ones stay.
+/// broken shell's honest shape: the one item that needs the model is absent,
+/// and the rest stand — none of them needs the database.
 private struct TomStatusMenu: View {
     let model: AppModel?
-    /// The quit model's AppKit half, handed over by the shell: the menu
-    /// writes `allowTerminate` on the reference it was given, never through
-    /// an `NSApp.delegate` cast — the cast came back nil inside the menu
-    /// action once (2026-12-09 witness: Quit TOM closed the window and left
-    /// the app alive), and a handed reference cannot miss.
-    let appDelegate: TomAppDelegate
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Button("Open TOM") { openMainWindow() }
         if let model {
-            Button("Schedule new 1:1") { fireTomCommand(.schedule1on1, from: model) }
-            Toggle("Start at Login", isOn: Binding(
-                get: { model.launchAtLogin.isEnabled },
-                set: { enabled in
-                    do { try model.launchAtLogin.setEnabled(enabled) }
-                    catch { NSLog("TOM could not change its login item: \(error)") }
-                }
-            ))
+            Button("Schedule new 1:1") {
+                // The window is the sheet's home: raise it before the command
+                // routes, so a request from residency lands somewhere seen.
+                openMainWindow()
+                fireTomCommand(.schedule1on1, from: model)
+            }
         }
+        // Start at Login needs no database — the login item is the system's
+        // truth — so it stands even in the broken shell, the one in-app
+        // opt-out a failed database open would otherwise take away.
+        Toggle("Start at Login", isOn: Binding(
+            get: { (model?.launchAtLogin ?? SystemLaunchAtLogin()).isEnabled },
+            set: { enabled in
+                do { try (model?.launchAtLogin ?? SystemLaunchAtLogin()).setEnabled(enabled) }
+                catch { NSLog("TOM could not change its login item: \(error)") }
+            }
+        ))
         Divider()
         Button("Quit TOM") { quitForReal() }
     }
@@ -383,32 +385,48 @@ private struct TomStatusMenu: View {
     }
 
     private func quitForReal() {
-        appDelegate.allowTerminate = true
         NSApp.terminate(nil)
     }
 }
 
-/// The quit model's AppKit half. ⌘Q (and the app menu's Quit item, which
-/// keeps its label while its action changes) close the open windows and keep
-/// the process; the status menu's Quit TOM sets `allowTerminate` first, and
-/// only that terminate goes through. With no window open, ⌘Q terminates —
-/// the app is already "quit to the menu bar", so ⌘Q means get out.
+/// The quit model's AppKit half. The app menu's Quit item keeps its label
+/// and its ⌘Q, but its action is re-bound here to the residency's: close the
+/// open windows and keep the process — with no window open, ⌘Q terminates,
+/// because the app is already "quit to the menu bar", so ⌘Q means get out.
+/// The system's own termination (logout, restart, shutdown, force quit) keeps
+/// reaching `terminate:` and is honored as it always was, and so is the
+/// status menu's Quit TOM.
 private final class TomAppDelegate: NSObject, NSApplicationDelegate {
-    var allowTerminate = false
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Found by its ⌘Q, never by its label — the label follows the
+        // bundle's name. Re-bound at launch, when SwiftUI has built the app
+        // menu and before the first ⌘Q can arrive.
+        guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { return }
+        for item in appMenu.items
+            where item.keyEquivalent == "q" && item.keyEquivalentModifierMask == .command {
+            item.target = self
+            item.action = #selector(tomUserQuit(_:))
+        }
+    }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !allowTerminate else { return .terminateNow }
-        // Found by scene id, never by title: the title follows the screen.
-        let main = NSApp.windows.first(where: {
-            $0.isVisible && $0.identifier?.rawValue.hasPrefix("tom-main") == true
-        })
-        let settings = NSApp.windows.first(where: {
-            $0.isVisible
-                && $0.identifier?.rawValue.hasPrefix("com_apple_SwiftUI_Settings") == true
-        })
+    @objc private func tomUserQuit(_ sender: Any?) {
+        if closeOpenWindows() { return }
+        NSApp.terminate(nil)
+    }
+
+    /// Closes the open windows by scene identifier — never by title, which
+    /// follows the screen — and reports whether any stood to close. A
+    /// miniaturized window stands: it is an open window wearing a Dock
+    /// button.
+    private func closeOpenWindows() -> Bool {
+        let scenes = ["tom-main", "com_apple_SwiftUI_Settings"]
         var closedAny = false
-        if let main { main.close(); closedAny = true }
-        if let settings { settings.close(); closedAny = true }
-        return closedAny ? .terminateCancel : .terminateNow
+        for window in NSApp.windows
+            where (window.isVisible || window.isMiniaturized)
+                && scenes.contains { window.identifier?.rawValue.hasPrefix($0) == true } {
+            window.close()
+            closedAny = true
+        }
+        return closedAny
     }
 }
