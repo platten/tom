@@ -193,13 +193,22 @@ public struct PersonDetailView: View {
             model.setDetailSheetPresented(up)
         }
         .onAppear { model.setDetailSheetPresented(anyDetailSheetUp) }
+        // The owner disappearing — an archive popping the detail, a section
+        // change removing it — tears the sheets down without the change
+        // observer ever running, so release the wait here: a Schedule deferred
+        // by one of these sheets must not strand behind a sheet that is
+        // already gone (see `AppModel.setDetailSheetPresented`).
+        .onDisappear { model.setDetailSheetPresented(false) }
     }
 
     /// Whether any of this view's own sheets is up — the drafts "Schedule new
-    /// 1:1" must not discard by navigating away.
+    /// 1:1" must not discard by navigating away. The viewer's queued editor
+    /// counts too: the viewer-to-editor handoff is one sheet at a time, and
+    /// counting the pending editor keeps Schedule from preempting it mid-flight.
     private var anyDetailSheetUp: Bool {
         archiveTarget != nil || itemEditTarget != nil || meetingEditTarget != nil
             || meetingViewTarget != nil || recordTarget != nil
+            || pendingMeetingEdit != nil
     }
 
     #if DEBUG

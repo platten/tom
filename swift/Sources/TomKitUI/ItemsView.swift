@@ -123,6 +123,10 @@ public struct ItemsView: View {
             model.setDetailSheetPresented(up)
         }
         .onAppear { model.setDetailSheetPresented(itemEditTarget != nil) }
+        // The owner disappearing (a section change removing this view) tears
+        // the sheet down without the change observer running, so release the
+        // wait here: a deferred Schedule must not strand behind a gone sheet.
+        .onDisappear { model.setDetailSheetPresented(false) }
     }
 
     /// One open item: title, the state line (the person's name, then the

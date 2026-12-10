@@ -291,6 +291,61 @@ final class MenuBarTests: XCTestCase {
         )
     }
 
+    /// The archive's release: the detail's own archive confirm sheet carries
+    /// the flag, and confirming it REMOVES the detail — the archived person
+    /// leaves `selectedPersonId`, so the view is torn down and its sheet's
+    /// change observer never runs on the way out. The wait therefore rides the
+    /// view's disappearance, not the sheet's close: a Schedule deferred by the
+    /// confirm sheet is not stranded behind it, and the add sheet lands once
+    /// the detail is gone.
+    func testArchiveRemovingTheDetailReleasesADeferredSchedule() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "schedule-archive-release"),
+            seed: try seed([
+                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 20]],
+            ])
+        )
+        defer { app.terminate() }
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
+
+        // Fire the due row: Alice's detail opens; ask to archive her through
+        // the detail's own toolbar, so the confirm sheet is up over it.
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "edit-person")
+        try TomAppSession.focus(app, identifier: "archive-person", maxHops: 24)
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Archive Alice?").waitForExistence(timeout: 10),
+            "the detail's archive never asked through the shared sheet"
+        )
+
+        // Schedule from the status menu while the confirm sheet is up: the
+        // navigation defers — the sheet's owner holds the flag.
+        let statusItem = app.menuBars.element(boundBy: 1)
+        XCTAssertTrue(statusItem.waitForExistence(timeout: 10), "no status item in the menu bar")
+        statusItem.click()
+        let schedule = statusItem.descendants(matching: .any)
+            .matching(NSPredicate(format: "title == %@", "Schedule new 1:1")).firstMatch
+        XCTAssertTrue(schedule.waitForExistence(timeout: 10), "the status menu carries no Schedule new 1:1")
+        schedule.click()
+
+        // The add sheet has not presented (deferred, not lost).
+        XCTAssertFalse(
+            TomAppSession.textElement(app, "Add event").exists,
+            "the add sheet presented before the archive removed the detail"
+        )
+
+        // Confirm the archive: the detail is removed, and its disappearance —
+        // not the sheet's observer — releases the wait. The add sheet lands.
+        try TomAppSession.focus(app, identifier: "confirm-archive", maxHops: 24)
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Add event").waitForExistence(timeout: 10),
+            "the deferred schedule stranded behind the archive's removed detail"
+        )
+    }
+
     /// A compact dump for failure messages: every flattened item answering to
     /// one of TOM's titles — enough to see TOM's shape in the bar without
     /// pasting the system's whole 143 leaves into a log.

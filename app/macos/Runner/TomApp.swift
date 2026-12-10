@@ -393,9 +393,10 @@ private struct TomStatusMenu: View {
 /// and its ⌘Q, but its action is re-bound here to the residency's: close the
 /// open windows and keep the process — with no window open, ⌘Q terminates,
 /// because the app is already "quit to the menu bar", so ⌘Q means get out.
-/// The system's own termination (logout, restart, shutdown, force quit) keeps
-/// reaching `terminate:` and is honored as it always was, and so is the
-/// status menu's Quit TOM.
+/// The system's own termination — logout, restart, shutdown — keeps reaching
+/// `terminate:` and is honored as it always was, and so is the status menu's
+/// Quit TOM. Force quit is the exception: it bypasses `terminate:` and ends
+/// the process outright — which the re-bind cannot intercept, and need not.
 private final class TomAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Found by its ⌘Q, never by its label — the label follows the
