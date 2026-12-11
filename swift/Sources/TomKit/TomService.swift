@@ -274,6 +274,20 @@ public final class TomService: @unchecked Sendable {
         try callVoid("set_feed_refresh_minutes", params(("minutes", minutes)))
     }
 
+    /// The user's own email address — the recap's CC — or nil when nobody has
+    /// chosen one. Like the interval, a machine choice kept out of the JSON
+    /// backup: a restore leaves it alone.
+    public func userEmail() throws -> String? {
+        try callOptional("user_email")
+    }
+
+    /// Records the address. Blank-is-nothing: nil (or a whitespace-only
+    /// string, cleaned core-side) writes the chosen-blank row, so clearing
+    /// the field is a chosen "no CC", never a deleted row.
+    public func setUserEmail(_ email: String?) throws {
+        try callVoid("set_user_email", params(("email", email)))
+    }
+
     /// The next not-yet-started event matched to a person, or nil — the
     /// sooner of a stored row and the person's own composed occurrence.
     public func nextEventForPerson(personId: Int64) throws -> CalendarEvent? {

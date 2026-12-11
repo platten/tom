@@ -100,6 +100,8 @@ internal enum TomIdentifiers {
     static let feeds = "feeds"
     static let feedIcs = "feed-ics"
     static let feedInterval = "feed-interval"
+    /// The General tab's email field — the recap's CC address.
+    static let userEmail = "user-email"
     static let feedKind = "feed-kind"
     static let feedLabel = "feed-label"
     static let feedProblem = "feed-problem"

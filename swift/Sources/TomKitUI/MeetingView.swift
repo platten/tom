@@ -23,8 +23,9 @@ import UniformTypeIdentifiers
 /// two-button group that used to carry Edit + Prepare Recap dropped the
 /// second (the button existed in the accessibility tree and never
 /// painted). **Open Email Draft** (primary) assembles the three stored note
-/// fields through `makeRecapDraft`, prefills the person's email — blank or
-/// missing is no recipient, and Mail is the editor — and hands the draft to
+/// fields through `makeRecapDraft`, prefills the person's email on To and the
+/// user's own address from Settings on CC — blank or missing is no recipient
+/// on that line, and Mail is the editor — and hands the draft to
 /// `NSSharingService.composeEmail` under the pinned subject; **Copy Recap**
 /// is the pasteboard beside it. All three fields trim-blank closes the door:
 /// the buttons give way to the in-body reason alone, because the recap is
@@ -139,10 +140,13 @@ struct MeetingView: View {
     /// row's two buttons.
     static let recapClosedReason = "Nothing to recap — Roses, Thorns and Help Needed are all blank."
 
-    /// The compose hand-off's To: the person's email trimmed. A blank or
-    /// missing email is no recipient — compose still opens with an empty To
-    /// and Mail is the editor (the dead sheet's blocked-recipient guidance
-    /// went with it; there is no recipient field to block anymore).
+    /// The compose hand-off's To: and CC: — the person's email and the user's
+    /// own, each trimmed. A blank or missing email is no recipient on that
+    /// line — compose still opens with the empty line and Mail is the editor
+    /// (the dead sheet's blocked-recipient guidance went with it; there is no
+    /// recipient field to block anymore). The CC line is the recap's own
+    /// address from Settings, read fresh at compose time so the screen can
+    /// never hand Mail a stale one.
     static func emailRecipients(_ raw: String?) -> [String] {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else { return [] }
@@ -353,7 +357,9 @@ struct MeetingView: View {
 
     /// The compose hand-off: `makeRecapDraft` over the three stored fields,
     /// the person's email prefilled (blank or missing is no recipient —
-    /// compose still opens and Mail is the editor), the pinned subject. A
+    /// compose still opens and Mail is the editor), the user's own address
+    /// from Settings on the CC line (read fresh here, and blank or unreadable
+    /// is no CC), and the pinned subject. A
     /// missing sharing service takes the failed-open report, and the viewer
     /// stays. `canPerform` is deliberately not consulted: it answers false
     /// for the HTML item even when the hand-off completes (measured
@@ -367,7 +373,8 @@ struct MeetingView: View {
     ///
     /// `perform(withItems:)` answers no Bool, so the delegate is the
     /// service's only signal: `didShareItems` is the hand-off completing —
-    /// for composeEmail, the draft opened in the mail app — and
+    /// for composeEmail, the draft opened in the mail app, which is also the
+    /// moment the hand-off fills the Cc field with the user's address — and
     /// `didFailToShareItems` the hand-off failing. One attempt at a time:
     /// while a hand-off is out the button is disabled and this guard answers
     /// the walk's direct activation. The viewer is read-only, so there is no
@@ -389,8 +396,16 @@ struct MeetingView: View {
         }
         service.subject = draft.subject
         service.recipients = Self.emailRecipients(target.personEmail)
+        // The user's own address on the CC line, read fresh at compose time —
+        // an unreadable store answers no CC rather than taking the hand-off
+        // down, the same flattening the settings screen keeps.
+        // `NSSharingService` has no CC of its own (measured 2026-12-11: the
+        // public surface exposes only `recipients`), so the address rides the
+        // hand-off and `didShareItems` fills Mail's Cc field once the draft
+        // is open.
+        let cc = Self.emailRecipients((try? model.service.userEmail()) ?? nil).first
         let items = Self.composeItems(draft.body)
-        let handoff = ComposeHandoff(service: service)
+        let handoff = ComposeHandoff(service: service, ccAddress: cc)
         handoff.onShare = {
             composeHandoff = nil
             rowFeedback = Self.emailOpenedReport
@@ -444,17 +459,38 @@ struct MeetingView: View {
 /// the captures (which hold the viewer's state) go, and whatever the mail
 /// app answers later — or never answers — publishes nothing over the screen
 /// beneath.
+///
+/// The share callback also fills the Cc line: the platform's sharing service
+/// carries no CC of its own, so the user's address rides the hand-off and
+/// lands in Mail's Cc field through System Events once the draft is open.
+/// No address, or an invalidated attempt, fills nothing.
 @MainActor
 final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     let service: NSSharingService
     var onShare: (@MainActor () -> Void)?
     var onFail: (@MainActor () -> Void)?
+    /// The user's own address for the Cc line, or nil for no CC. The
+    /// platform's sharing service carries no CC of its own, so the address
+    /// rides here and the hand-off fills Mail's Cc field once the draft is
+    /// open — the compose window is in the accessibility tree by the time
+    /// the delegate fires, and the field takes the address as a real
+    /// recipient (measured 2026-12-11).
+    let ccAddress: String?
+    /// The fill's runner — (window title, address) — injectable so the suite
+    /// pins the contract without Apple. Nil is the System Events fill.
+    let ccFiller: (@MainActor (String, String) -> Void)?
     /// The one-shot latch: claimed by the first callback — or by the
     /// viewer's disappearance, whichever comes first.
     private var claimed = false
 
-    init(service: NSSharingService) {
+    init(
+        service: NSSharingService,
+        ccAddress: String? = nil,
+        ccFiller: (@MainActor (String, String) -> Void)? = nil
+    ) {
         self.service = service
+        self.ccAddress = ccAddress
+        self.ccFiller = ccFiller
         super.init()
     }
 
@@ -468,6 +504,8 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     }
 
     func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) {
+        guard !claimed else { return }
+        fillCc()
         answer(onShare)
     }
 
@@ -475,6 +513,48 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         _ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error
     ) {
         answer(onFail)
+    }
+
+    /// The CC fill: System Events sets the open draft's Cc field. A missing
+    /// window or a refused automation answers nothing — the draft is open
+    /// either way, and a missing CC is not a failure the viewer reports.
+    private func fillCc() {
+        guard let ccAddress, let window = service.subject, !window.isEmpty else { return }
+        if let ccFiller {
+            ccFiller(window, ccAddress)
+        } else {
+            Self.systemCcFill(window, ccAddress)
+        }
+    }
+
+    static func systemCcFill(_ window: String, _ address: String) {
+        var err: NSDictionary?
+        let script = NSAppleScript(source: ccFillScript(window: window, address: address))
+        _ = script?.executeAndReturnError(&err)
+    }
+
+    /// The fill's script, pinned by the suite: the window is the draft's
+    /// subject (Mail titles the compose window with it), the field is Mail's
+    /// Cc text field, and both strings are AppleScript-escaped — the subject
+    /// carries the person's name, which is free text.
+    static func ccFillScript(window: String, address: String) -> String {
+        func literal(_ raw: String) -> String {
+            let escaped = raw
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+                .replacingOccurrences(of: "\n", with: "\\n")
+            return "\"\(escaped)\""
+        }
+        return """
+        tell application "System Events"
+          tell process "Mail"
+            if exists (window \(literal(window))) then
+              set w to window \(literal(window))
+              set value of text field "Cc:" of w to \(literal(address))
+            end if
+          end tell
+        end tell
+        """
     }
 
     private func answer(_ callback: (@MainActor () -> Void)?) {

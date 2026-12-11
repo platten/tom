@@ -1,9 +1,10 @@
 //! Preferences: one small key/value table, read and written through typed
 //! functions rather than handed out as strings.
 //!
-//! Only one preference exists so far — how often to check URL feeds on the app's
-//! own schedule — so this module is written for that one and the *table* stays the
-//! general part: a second preference adds a function here, not a migration.
+//! Two preferences exist — how often to check URL feeds on the app's own
+//! schedule, and the user's own email address (the recap's CC) — so this
+//! module is written for both and the *table* stays the general part: a
+//! third preference adds a function here, not a migration.
 //!
 //! The three states of a row are the point of the shape (see `0003_settings.sql`):
 //! absent means nobody has ever chosen, `NULL` means the user chose "never", and a
@@ -16,6 +17,9 @@ use crate::error::{Result, TomError};
 
 /// The key the automatic feed check runs on.
 const REFRESH_MINUTES_KEY: &str = "feed_refresh_minutes";
+
+/// The key the user's own email address runs on — the recap's CC.
+const USER_EMAIL_KEY: &str = "user_email";
 
 /// What a database in which nobody has chosen does: check hourly, which is what
 /// every build of this app has done since automatic refresh existed, so upgrading
@@ -75,6 +79,48 @@ pub fn set_refresh_minutes(conn: &Connection, minutes: Option<i64>) -> Result<()
         "INSERT INTO settings (key, value) VALUES (?1, ?2)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value",
         params![REFRESH_MINUTES_KEY, minutes],
+    )?;
+    Ok(())
+}
+
+/// The user's own email address — the recap's CC — or `None` when nobody has
+/// chosen one.
+///
+/// The row keeps the general shape of the table (`0003_settings.sql` anticipated
+/// a preference that is not a number): the `value` column's INTEGER affinity
+/// stores text as text when it is not losslessly a number, so an address rides
+/// the same column and a third preference still needs no migration. A row that
+/// holds something else — a hand-edited number — answers `None` rather than
+/// raising, the same discipline `refresh_minutes` keeps on the way to the first
+/// frame.
+pub fn user_email(conn: &Connection) -> Result<Option<String>> {
+    let stored = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![USER_EMAIL_KEY],
+            |row| row.get::<_, SqlValue>(0),
+        )
+        .optional()?;
+    Ok(match stored {
+        Some(SqlValue::Text(text)) if !text.trim().is_empty() => Some(text),
+        // Absent, the chosen-blank NULL, or a hand-written non-text row: all
+        // answer "no address", which is the only reading any of them carries.
+        _ => None,
+    })
+}
+
+/// Writes the address: trimmed, and blank-is-nothing — an empty or whitespace-only
+/// value is written as the NULL row, so clearing the field is a chosen "no CC",
+/// never a silently deleted row. The store is the source of truth; the settings
+/// screen writes through as the user types.
+pub fn set_user_email(conn: &Connection, email: Option<&str>) -> Result<()> {
+    let cleaned = email
+        .map(str::trim)
+        .filter(|trimmed| !trimmed.is_empty());
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![USER_EMAIL_KEY, cleaned],
     )?;
     Ok(())
 }
@@ -161,5 +207,53 @@ mod tests {
             .unwrap();
             assert_eq!(refresh_minutes(&conn).unwrap(), expected, "{written}");
         }
+    }
+
+    #[test]
+    fn an_unchosen_address_reads_as_no_address() {
+        let conn = db::open_in_memory().unwrap();
+        assert_eq!(user_email(&conn).unwrap(), None);
+    }
+
+    #[test]
+    fn an_address_round_trips_and_clearing_writes_the_blank_row() {
+        let conn = db::open_in_memory().unwrap();
+        set_user_email(&conn, Some("ada@example.com")).unwrap();
+        assert_eq!(user_email(&conn).unwrap().as_deref(), Some("ada@example.com"));
+        // Trimming and blank-is-nothing happen at the write: a padded or
+        // whitespace-only answer stores the clean row, never the raw string.
+        set_user_email(&conn, Some("  ada@example.com  ")).unwrap();
+        assert_eq!(user_email(&conn).unwrap().as_deref(), Some("ada@example.com"));
+        set_user_email(&conn, Some("   ")).unwrap();
+        assert_eq!(user_email(&conn).unwrap(), None);
+        // The cleared row is the chosen-blank NULL, not a deletion — the same
+        // discipline the interval's "never" keeps.
+        let row: SqlValue = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                params![USER_EMAIL_KEY],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(matches!(row, SqlValue::Null), "{row:?}");
+        // One row per key, however often it was rewritten: the upsert replaces.
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM settings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    #[test]
+    fn a_hand_edited_non_text_address_row_answers_no_address() {
+        // A number in the address column — how a hand edit or a future build's
+        // shape lands here. The INTEGER affinity stores it as a number, and the
+        // read answers "no address" rather than raising or inventing one.
+        let conn = db::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+            params![USER_EMAIL_KEY, 42],
+        )
+        .unwrap();
+        assert_eq!(user_email(&conn).unwrap(), None);
     }
 }

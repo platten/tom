@@ -105,6 +105,53 @@ final class RecapExposureRulesTests: XCTestCase {
         XCTAssertFalse(ran, "an invalidated attempt answered")
     }
 
+    func testTheComposeHandoffFillsTheMailsCcFieldOnceTheDraftIsOpen() throws {
+        // `NSSharingService` has no CC property, so the user's address
+        // rides the hand-off and the share callback fills Mail's Cc field —
+        // with the draft's own subject as the window title, because Mail
+        // titles the compose window with it. No address fills nothing; an
+        // invalidated attempt fills nothing.
+        let service = try XCTUnwrap(NSSharingService(named: .composeEmail))
+        service.subject = "Recap: 1:1 with Ada — 2026-12-11"
+        var filled: [String] = []
+        let handoff = ComposeHandoff(service: service, ccAddress: "me@example.com") {
+            window, address in
+            filled.append("\(window)|\(address)")
+        }
+        handoff.sharingService(service, didShareItems: [])
+        XCTAssertEqual(filled, ["Recap: 1:1 with Ada — 2026-12-11|me@example.com"])
+
+        let noAddress = ComposeHandoff(service: service) { _, _ in filled.append("filled") }
+        noAddress.sharingService(service, didShareItems: [])
+        XCTAssertEqual(
+            filled, ["Recap: 1:1 with Ada — 2026-12-11|me@example.com"],
+            "a blank or absent address must not fill the CC line")
+
+        let dead = ComposeHandoff(service: service, ccAddress: "me@example.com") { _, _ in
+            filled.append("filled")
+        }
+        dead.invalidate()
+        dead.sharingService(service, didShareItems: [])
+        XCTAssertEqual(
+            filled, ["Recap: 1:1 with Ada — 2026-12-11|me@example.com"],
+            "an invalidated attempt must not fill the CC line")
+    }
+
+    func testTheCcFillScriptEscapesTheFreeTextItCarries() {
+        // The window title is the draft's subject, and the subject carries
+        // the person's name — free text. Backslashes, quotes and newlines
+        // must survive AppleScript's string grammar; the application and
+        // the field are pinned bytes.
+        let script = ComposeHandoff.ccFillScript(
+            window: "Recap: 1:1 with Ada \"Q\" \\ L\nnext", address: "me@example.com")
+        XCTAssertTrue(script.contains(#"tell process "Mail""#), script)
+        XCTAssertTrue(
+            script.contains(#"set value of text field "Cc:" of w to "me@example.com""#), script)
+        XCTAssertTrue(
+            script.contains(#"if exists (window "Recap: 1:1 with Ada \"Q\" \\ L\nnext") then"#),
+            script)
+    }
+
     // MARK: The editor's cleanup
 
     func testAPolishWritesTheCleanedFieldsOnlyWhenNothingWasEdited() {

@@ -271,6 +271,24 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertNil(try service.feedRefreshMinutes())
     }
 
+    func testUserEmailChoices() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        // A database nobody has chosen in answers no address.
+        XCTAssertNil(try service.userEmail())
+        try service.setUserEmail("ada@example.com")
+        XCTAssertEqual(try service.userEmail(), "ada@example.com")
+        // Blank-is-nothing: the clear writes the chosen-blank row, so the
+        // read answers nil — the same discipline the interval's "never" keeps.
+        try service.setUserEmail(nil)
+        XCTAssertNil(try service.userEmail())
+        try service.setUserEmail("   ")
+        XCTAssertNil(try service.userEmail())
+        // And the write trims: the screen never has to.
+        try service.setUserEmail("  ada@example.com  ")
+        XCTAssertEqual(try service.userEmail(), "ada@example.com")
+    }
+
     func testMalformedRequestAndClosedHandle() throws {
         try skipUnlessBridgeBuilt()
         let bridge = try Bridge.load()

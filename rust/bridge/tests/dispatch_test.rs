@@ -143,6 +143,13 @@ fn methods_without_params_send_an_empty_params_object() {
     assert_eq!(
         ok(
             &service,
+            json!({"method": "user_email", "params": {}})
+        ),
+        Value::Null
+    );
+    assert_eq!(
+        ok(
+            &service,
             json!({"method": "restore_backup_path", "params": {}})
         ),
         Value::Null
@@ -583,6 +590,29 @@ fn calendar_feeds_and_schedule_round_trip() {
             json!({"method": "feed_refresh_minutes", "params": {}})
         ),
         json!(30)
+    );
+
+    // The user's email: unchosen reads as null; a written address round-trips
+    // verbatim; blank-is-nothing writes the chosen-blank null row.
+    assert_eq!(
+        ok(&service, json!({"method": "user_email", "params": {}})),
+        Value::Null
+    );
+    ok(
+        &service,
+        json!({"method": "set_user_email", "params": {"email": "  ada@example.com  "}}),
+    );
+    assert_eq!(
+        ok(&service, json!({"method": "user_email", "params": {}})),
+        json!("ada@example.com")
+    );
+    ok(
+        &service,
+        json!({"method": "set_user_email", "params": {"email": "   "}}),
+    );
+    assert_eq!(
+        ok(&service, json!({"method": "user_email", "params": {}})),
+        Value::Null
     );
 }
 

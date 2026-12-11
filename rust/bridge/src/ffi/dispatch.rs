@@ -169,6 +169,14 @@ pub enum Request {
         #[serde(default)]
         minutes: Option<i64>,
     },
+    /// The user's own email address (the recap's CC), or null when nobody has
+    /// chosen one. A settings read — like the interval, outside the JSON
+    /// backup.
+    UserEmail {},
+    SetUserEmail {
+        #[serde(default)]
+        email: Option<String>,
+    },
     NextEventForPerson {
         person_id: i64,
     },
@@ -386,6 +394,11 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         FeedRefreshMinutes {} => wire(service.feed_refresh_minutes()?),
         SetFeedRefreshMinutes { minutes } => {
             service.set_feed_refresh_minutes(minutes)?;
+            Ok(Value::Null)
+        }
+        UserEmail {} => wire(service.user_email()?),
+        SetUserEmail { email } => {
+            service.set_user_email(email.as_deref())?;
             Ok(Value::Null)
         }
         NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),

@@ -177,6 +177,19 @@ pasteboard and nothing else, so the model and the mail client are never
 consulted and the stored fields are exactly what gets copied, confirmed by
 "Copied."
 
+The recap's CC line is the user's own address, entered once in the Settings
+window's General tab and read fresh at compose time — blank or missing means
+no CC, and an unreadable store takes the CC down with it rather than the
+hand-off. `NSSharingService` carries no CC of its own (measured 2026-12-11:
+its public surface exposes only `recipients`; `ccRecipients` lives in private
+frameworks), so the address rides the hand-off and the share callback fills
+the open draft's Cc field through System Events — the compose window is in
+the accessibility tree by the time the delegate fires, and the field takes
+the address as a real recipient. The release sandbox carries the automation
+entitlement for that one script; a refused automation or a missing window
+answers nothing, because the draft is open either way and a missing CC is not
+a failure the viewer reports.
+
 ## Polish Wording
 
 **Polish Wording** is an optional step, never a prerequisite, and entirely
@@ -337,10 +350,15 @@ every fetch failed adds "Nothing was fetched — see the card on this screen"
 to the home report. Tapping the card opens the Settings window at the Feeds
 tab — the one screen where a feed can be fetched by hand — without fetching
 anything itself. How often that happens is chosen in the Settings window's General tab
-(⌘,, `TomKitUI/SettingsView.swift`), because it is the app's one preference
+(⌘,, `TomKitUI/SettingsView.swift`), because it is a preference of the app
 rather than a property of any screen: one app-wide interval — 15 minutes to a day, or never — rather than a per-feed
 one, since a feed checked more often than the others is not a thing a 1:1
-calendar needs. The window also carries the debug focus walk's window rule: claims are scoped
+calendar needs. The same tab is where the user's own email address is
+entered — the recap's CC line, recorded in the recap email section above —
+and both settings ride the same key/value table (migration
+`0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
+someone else's data leaves this machine's choices alone, and switching the
+interval to never stops the ticks without disabling the fetch buttons.
 to the window the view lives in, so a screen in the main window can never
 shadow the walk the Settings window is driving. Navigation back to a main
 window section (or the feeds tab) moves the scope; closing the Settings window

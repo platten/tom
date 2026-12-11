@@ -23,10 +23,11 @@ public enum TomSection: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// The Settings window's tabs: the app's one preference (the feed check
-/// interval) and the feeds screen — the feeds TOM keeps and what is upcoming
-/// from them, which lives in Settings rather than the main window because
-/// it is a window-sized list, not a screen the sidebar row points at. This is
+/// The Settings window's tabs: the app's preferences (the feed check
+/// interval and the user's own email address, the recap's CC) and the feeds
+/// screen — the feeds TOM keeps and what is upcoming from them, which lives
+/// in Settings rather than the main window because it is a window-sized
+/// list, not a screen the sidebar row points at. This is
 /// what `AppModel.settingsTab` holds — the value the Settings window reads
 /// to know which tab is showing, and the value the feeds doors (the View
 /// menu's "Calendar Feeds…" and the feed-problem card) set before opening

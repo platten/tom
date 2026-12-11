@@ -11,5 +11,10 @@
 	<!-- URL calendar feeds are fetched from inside the app. -->
 	<key>com.apple.security.network.client</key>
 	<true/>
+	<!-- The recap's CC fill scripts System Events once the mail draft is
+	     open — NSSharingService has no CC of its own — and a sandboxed app
+	     sends AppleEvents only with this entitlement. -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
 </dict>
 </plist>

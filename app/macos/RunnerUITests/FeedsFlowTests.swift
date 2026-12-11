@@ -317,6 +317,39 @@ final class FeedsFlowTests: XCTestCase {
         try waitInterval(app, containing: "Never")
     }
 
+    /// The address is the store's, not the control's: an untouched field is
+    /// empty (the no-CC reading), a typed one sticks through a RELAUNCH on
+    /// the same database — the interval test's shape, for the recap's CC
+    /// line. The field's caret is the form's own grant on open, which is
+    /// what `enter` waits for.
+    func testTheSettingsAddressSticksStores() throws {
+        let directory = TomAppSession.scratch(prefix: "feeds-email")
+        var app = TomAppSession.launch(dbDirectory: directory, seed: "{}")
+        defer { app.terminate() }
+
+        // Untouched answers nothing: the empty field is the no-CC reading.
+        try openSettings(app)
+        try TomAppSession.wait(app, identifier: "user-email")
+        XCTAssertEqual(TomAppSession.text(app, identifier: "user-email") ?? "", "")
+
+        try TomAppSession.enter(app, "me@example.com", identifier: "user-email")
+        let deadline = Date().addingTimeInterval(10)
+        while TomAppSession.text(app, identifier: "user-email") != "me@example.com",
+              Date() < deadline {
+            usleep(100_000)
+        }
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "user-email"), "me@example.com")
+        app.terminate()
+
+        // The address is the STORE's: a fresh launch on the same database
+        // shows it in the field.
+        app = TomAppSession.launch(dbDirectory: directory)
+        try openSettings(app)
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "user-email"), "me@example.com")
+    }
+
     /// The old app's oddball: a stored 90 — not one of the list's own rows — shows
     /// AS ITSELF on the control while the ordinary rows (the hour, "never")
     /// stay in the list beside it, and choosing the oddball itself changes

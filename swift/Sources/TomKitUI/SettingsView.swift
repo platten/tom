@@ -1,7 +1,7 @@
 import SwiftUI
 import TomKit
 
-/// The Settings window (⌘,) — the app's one preference and the feeds screen,
+/// The Settings window (⌘,) — the app's preferences and the feeds screen,
 /// in the window's two tabs. The main window's sidebar keeps the screens a
 /// person works through (Due / Calendar / People); everything that is a
 /// window-sized list or a window-sized setting lives here, so the Feeds tab
@@ -9,7 +9,8 @@ import TomKit
 /// window — rather than a destination of the shell.
 ///
 /// The sidebar rows are the window's two tabs, in their order: General (the
-/// one preference) and Feeds (the screen). The selection lives on the model
+/// preferences — the feed check interval and the user's own email address)
+/// and Feeds (the screen). The selection lives on the model
 /// (`AppModel.settingsTab`) so a window that closes and reopens shows the
 /// tab the user was on, and so the feeds doors — the View menu's
 /// "Calendar Feeds…" and the feed-problem card — can open the window at the
@@ -69,8 +70,9 @@ public struct SettingsView: View {
     }
 }
 
-/// The General tab: the app's one preference, how often TOM fetches URL
-/// feeds on its own. One interval applies to every feed (a per-feed choice
+/// The General tab: the app's preferences — how often TOM fetches URL
+/// feeds on its own, and the user's own email address, which the recap
+/// email CCs. One interval applies to every feed (a per-feed choice
 /// would be five settings to find), so it belongs to the app rather than to
 /// any screen.
 ///
@@ -91,10 +93,19 @@ public struct SettingsView: View {
 /// missing from its items cannot show it. The interval is read from the
 /// store every time the tab appears, never kept only in this view's
 /// memory, so it cannot show a different answer than the schedule runs on.
+///
+/// The email field follows the same store-first discipline, with nothing to
+/// re-arm: the write is the store, the field moves on the yes, and a failed
+/// write publishes the store's own sentence and leaves the field where it
+/// was. The address is read from the store on appear for the same reason
+/// the interval is — the screen must never show a different answer than
+/// the recap's CC runs on.
 @MainActor
 private struct GeneralSettingsView: View {
     private let model: AppModel
     @State private var minutes: Int64?
+    @State private var email = ""
+    @FocusState private var emailFocused: Bool
 
     private static let intervals: [(minutes: Int64?, label: String)] = [
         (nil, "Never"),
@@ -122,9 +133,18 @@ private struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                TextField("Your email address", text: emailChoice)
+                    .accessibilityIdentifier(TomIdentifiers.userEmail)
+                    .focused($emailFocused)
+            } footer: {
+                Text("CC'd on recap emails — blank means no CC")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        // The window has one picker and one caption and sizes to them; a
+        // The window sizes to its two sections and their captions; a
         // scroller on it — visible whenever a mouse is attached — scrolls
         // nothing and reads as a flaw on a window that never scrolls.
         .scrollIndicators(.hidden)
@@ -133,6 +153,13 @@ private struct GeneralSettingsView: View {
             // store answers "never", which is `startSchedule`'s own
             // flattening rather than a second sentence.
             minutes = (try? model.service.feedRefreshMinutes()) ?? nil
+            // The same flattening for the address: an unreadable store
+            // answers "no address", the only reading the field can show.
+            email = (try? model.service.userEmail()) ?? ""
+            // The form takes the caret the way a real macOS form does when
+            // it opens — the person form's own grant — which is also the
+            // grant the suite's typing channel waits for.
+            emailFocused = true
         }
     }
 
@@ -155,6 +182,25 @@ private struct GeneralSettingsView: View {
             set: { choice in
                 if model.chooseFeedInterval(minutes: choice) {
                     minutes = choice
+                }
+            }
+        )
+    }
+
+    /// The email field's store-first binding: the write happens per edit and
+    /// the field moves only after the store accepted, so the screen can never
+    /// show an address the recap's CC is not running on. The core does the
+    /// trimming and the blank-is-nothing cleaning; a failed write publishes
+    /// the store's own sentence and leaves the field where it was.
+    private var emailChoice: Binding<String> {
+        Binding(
+            get: { email },
+            set: { newValue in
+                do {
+                    try model.service.setUserEmail(newValue)
+                    email = newValue
+                } catch {
+                    model.publishProblem("\(error)")
                 }
             }
         )

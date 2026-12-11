@@ -64,9 +64,10 @@ TOM has four screens in the sidebar, plus search:
 - **Search** (⌘F) — full-text search across every note, meeting, and item,
   available from any screen.
 
-**Settings** (⌘,) holds the two things TOM configures: how often it checks your
-calendar feeds (15 minutes to a day, or never), and the feeds themselves — add
-one by pasting its ICS, and refresh by hand any time.
+**Settings** (⌘,) holds the things TOM configures: your own email address,
+which TOM CC's on every recap email it drafts; how often it checks your
+calendar feeds (15 minutes to a day, or never); and the feeds themselves —
+add one by pasting its ICS, and refresh by hand any time.
 
 When a 1:1 is due to start, TOM posts a system notification (banner and sound)
 at the exact start instant. It asks once for permission at launch.
@@ -84,7 +85,8 @@ Open a saved meeting to read its notes rendered as markdown, then use the
 email row at the bottom of its body: **Open Email Draft** assembles a recap
 from the Roses, Thorns, and Help Needed fields — addressed to the person when
 they have an email address, otherwise Mail opens with an empty To for you to
-fill — and hands it to your mail app formatted: the markdown you wrote
+fill, and CC'ing your own address from Settings when you have one entered —
+and hands it to your mail app formatted: the markdown you wrote
 arrives rendered, headings, lists, and bold intact. **Copy Recap** puts the same recap on the pasteboard as plain text. In the
 meeting editor, an Edit | Preview toggle flips between the markdown and how
 it reads; **Polish Wording** beside it is an optional, entirely on-device

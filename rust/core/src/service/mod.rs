@@ -273,6 +273,22 @@ impl Service {
         settings::set_refresh_minutes(&self.conn(), minutes)
     }
 
+    /// The user's own email address — the recap's CC — or `None` when nobody
+    /// has chosen one. The Settings window's General tab is the only place it
+    /// is written, and like the interval it is deliberately outside the JSON
+    /// backup: whose mailbox this machine sends from is not content the file
+    /// is a snapshot of.
+    pub fn user_email(&self) -> Result<Option<String>> {
+        settings::user_email(&self.conn())
+    }
+
+    /// Writes the address; blank-is-nothing, so clearing the field writes the
+    /// chosen-blank row rather than deleting it — the interval's "never"
+    /// discipline, one preference over.
+    pub fn set_user_email(&self, email: Option<&str>) -> Result<()> {
+        settings::set_user_email(&self.conn(), email)
+    }
+
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
         let conn = self.conn();
         let now = Utc::now();
