@@ -186,6 +186,12 @@ final class RecapExposureRulesTests: XCTestCase {
         let point = ComposeHandoff.outlookCcButtonPoint(
             origin: CGPoint(x: 87, y: 426), size: CGSize(width: 600, height: 600))
         XCTAssertEqual(point, CGPoint(x: 579, y: 599))
+        // The focus gate's script: the compose window denies itself, but the
+        // process's focused element is readable — the Cc field's caret
+        // (AXTextField) is the only place the address may be typed.
+        let focusScript = ComposeHandoff.ccFieldFocusScript()
+        XCTAssertTrue(focusScript.contains(#"AXFocusedUIElement"#), focusScript)
+        XCTAssertTrue(focusScript.contains(#"AXTextField"#), focusScript)
     }
 
     // MARK: The editor's cleanup

@@ -612,42 +612,83 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     static func outlookCcFill(subject: String, address: String) {
         // The lookups run off the main actor: System Events is another
         // process, and a slow answer must not freeze the viewer for the
-        // chain. Only the synthesized events post on main.
+        // chain — measured 2026-12-11: an off-main execute answers fine
+        // while the main runloop pumps (a blocked main deadlocks the wait,
+        // which is why the probe scripts that blocked main saw nothing).
+        // Only the synthesized events post on main.
         DispatchQueue.global(qos: .userInitiated).async {
             guard let outlook = NSRunningApplication.runningApplications(
                 withBundleIdentifier: "com.microsoft.Outlook"
             ).first,
-                let frame = outlookComposeFrame(subject: subject)
+                outlookComposeFrame(subject: subject) != nil
             else { return }
             DispatchQueue.main.async {
                 outlook.activate()
-                let point = outlookCcButtonPoint(origin: frame.origin, size: frame.size)
                 // Every stage re-checks the target — off main for the same
                 // reason — before posting: a window that closed, or an app
                 // that quit mid-chain, must not hand the next synthesized
-                // event to whoever took the focus. An uncancellable queue
-                // typing into the wrong window is worse than no CC at all.
+                // event to whoever took the focus. The click stage takes
+                // its point from the FRESH frame, not the one the chain
+                // started on: the window may have moved in between. An
+                // uncancellable queue typing into the wrong window is worse
+                // than no CC at all.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    recheck(subject) { postClick(at: point) }
+                    recheck(subject) { frame in
+                        postClick(at: outlookCcButtonPoint(origin: frame.origin, size: frame.size))
+                    }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    recheck(subject) { postText(address) }
+                    recheck(subject, focus: true) { _ in postText(address) }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    recheck(subject) { postReturn() }
+                    recheck(subject, focus: true) { _ in postReturn() }
                 }
             }
         }
     }
 
     /// A stage's re-check: the lookup off main, the stage's events back on
-    /// it — and a target that has gone stops the stage rather than letting it
-    /// type into whoever took the focus.
-    private static func recheck(_ subject: String, _ stage: @MainActor @escaping () -> Void) {
+    /// it — and a target that has gone stops the stage. `focus` adds the
+    /// Cc field's caret to the check: Outlook's compose exposes no
+    /// accessibility children of its own, but the process's focused element
+    /// is readable (measured 2026-12-11: AXTextArea on the body, AXTextField
+    /// once the Cc field has taken the caret), which is the focus check the
+    /// window itself denies. A focus that has moved off the Cc field stops
+    /// the stage rather than typing the address into whatever took it.
+    private static func recheck(
+        _ subject: String,
+        focus: Bool = false,
+        _ stage: @MainActor @escaping (CGRect) -> Void
+    ) {
         DispatchQueue.global(qos: .userInitiated).async {
-            guard outlookComposeFrame(subject: subject) != nil else { return }
-            DispatchQueue.main.async { stage() }
+            guard let frame = outlookComposeFrame(subject: subject) else { return }
+            let focused = !focus || ccFieldHoldsFocus()
+            DispatchQueue.main.async {
+                if focused { stage(frame) }
+            }
         }
+    }
+
+    /// Whether Outlook's focused element is a text field — the Cc field's
+    /// caret, or nothing verifiable. Pinned by the suite.
+    static func ccFieldHoldsFocus() -> Bool {
+        var err: NSDictionary?
+        let script = NSAppleScript(source: ccFieldFocusScript())
+        return script?.executeAndReturnError(&err).stringValue == "1"
+    }
+
+    static func ccFieldFocusScript() -> String {
+        """
+        tell application "System Events"
+          tell process "Microsoft Outlook"
+            try
+              return role of (value of attribute "AXFocusedUIElement") is "AXTextField"
+            on error
+              return false
+            end try
+          end tell
+        end tell
+        """
     }
 
     /// The compose window's frame, by the only handle its title gives:
@@ -664,7 +705,8 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         let script = NSAppleScript(source: """
         tell application "System Events"
           tell process "Microsoft Outlook"
-            set hitCount to 0
+            set titleHits to 0
+            set geomLanded to false
             set px to 0
             set py to 0
             set sw to 0
@@ -672,17 +714,18 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
             repeat with w in windows
               try
                 if (name of w) contains \(appleScriptLiteral(subject)) then
+                  set titleHits to titleHits + 1
                   set p to position of w
                   set sz to size of w
                   set px to item 1 of p
                   set py to item 2 of p
                   set sw to item 1 of sz
                   set sh to item 2 of sz
-                  set hitCount to hitCount + 1
+                  set geomLanded to true
                 end if
               end try
             end repeat
-            if hitCount is 1 then
+            if titleHits is 1 and geomLanded then
               return (px as text) & "," & (py as text) & "," & (sw as text) & "," & (sh as text)
             end if
             return ""
