@@ -87,7 +87,10 @@ from the Roses, Thorns, and Help Needed fields — addressed to the person when
 they have an email address, otherwise Mail opens with an empty To for you to
 fill, and CC'ing your own address from Settings when you have one entered —
 and hands it to your mail app formatted: the markdown you wrote
-arrives rendered, headings, lists, and bold intact. **Copy Recap** puts the same recap on the pasteboard as plain text. In the
+arrives rendered, headings, lists, and bold intact — in Mail and in Outlook
+alike, both carrying your Settings address on the Cc line. If your mail
+client is a browser, TOM opens Gmail's web compose instead: the same
+recipients and subject, with the recap as plain text. **Copy Recap** puts the same recap on the pasteboard as plain text. In the
 meeting editor, an Edit | Preview toggle flips between the markdown and how
 it reads; **Polish Wording** beside it is an optional, entirely on-device
 tidy-up of those three fields — it needs Apple Intelligence and never sends
