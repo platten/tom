@@ -527,9 +527,26 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         guard let ccAddress, let subject = service.subject, !subject.isEmpty else { return }
         if let ccFiller {
             ccFiller(subject, ccAddress)
+        } else if Self.isOutlookMailClient(Self.mailClientBundleID()) {
+            Self.outlookCcFill(subject: subject, address: ccAddress)
         } else {
             Self.systemCcFill(subject, ccAddress)
         }
+    }
+
+    /// The mail client the hand-off opens: the system's mailto default —
+    /// the same door the sharing service walks through, so the channel and
+    /// the client can never disagree.
+    static func mailClientBundleID() -> String? {
+        guard let url = URL(string: "mailto:") else { return nil }
+        guard let appURL = NSWorkspace.shared.urlForApplication(toOpen: url) else {
+            return nil
+        }
+        return Bundle(url: appURL)?.bundleIdentifier
+    }
+
+    static func isOutlookMailClient(_ bundleID: String?) -> Bool {
+        bundleID == "com.microsoft.Outlook"
     }
 
     static func systemCcFill(_ subject: String, _ address: String) {
@@ -566,6 +583,95 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
           end tell
         end tell
         """
+    }
+
+    /// Outlook's channel, measured 2026-12-11: its compose window exposes no
+    /// accessibility children at all — the header fields Mail answers for do
+    /// not exist there — and its scripting dictionary cannot see an open
+    /// compose, so the Cc line is typed, not scripted: a synthesized click on
+    /// the window's Cc button (the field appears and takes the caret), the
+    /// address, then Return to commit it into a chip. The stages are
+    /// scheduled, not slept — the viewer must not freeze for the chain — and
+    /// a client that is not there, or a window that never opened, answers
+    /// nothing, the same floor as the scripted channel.
+    static func outlookCcFill(subject: String, address: String) {
+        guard let outlook = NSRunningApplication.runningApplications(
+            withBundleIdentifier: "com.microsoft.Outlook"
+        ).first,
+            let bounds = outlookComposeBounds(pid: outlook.processIdentifier, subject: subject)
+        else { return }
+        outlook.activate()
+        let point = outlookCcButtonPoint(origin: bounds.origin, size: bounds.size)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            postClick(at: point)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            postText(address)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            postReturn()
+        }
+    }
+
+    /// The compose window's bounds, by the only handle its name gives:
+    /// Outlook titles the compose "<subject> • <account>", so the subject is
+    /// the handle — and a same-subject draft that already sits frontmost
+    /// wins, the same floor the Mail channel keeps.
+    static func outlookComposeBounds(pid: pid_t, subject: String) -> CGRect? {
+        guard let windowList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly], kCGNullWindowID
+        ) as? [[String: Any]] else { return nil }
+        for info in windowList
+        where info[kCGWindowOwnerPID as String] as? Int32 == pid {
+            let name = info[kCGWindowName as String] as? String ?? ""
+            guard name.contains(subject),
+                  let raw = info[kCGWindowBounds as String] as? [String: Any],
+                  let x = raw["X"] as? Double, let y = raw["Y"] as? Double,
+                  let width = raw["Width"] as? Double,
+                  let height = raw["Height"] as? Double
+            else { continue }
+            return CGRect(x: x, y: y, width: width, height: height)
+        }
+        return nil
+    }
+
+    /// The Cc button's place, measured from the probe's capture: the header
+    /// cluster is right-anchored — 108pt in from the right edge at any
+    /// width — and the To row sits 173pt below the window's top.
+    static func outlookCcButtonPoint(origin: CGPoint, size: CGSize) -> CGPoint {
+        CGPoint(x: origin.x + size.width - 108, y: origin.y + 173)
+    }
+
+    private static func postClick(at point: CGPoint) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let down = CGEvent(
+            mouseEventSource: source, mouseType: .leftMouseDown,
+            mouseCursorPosition: point, mouseButton: .left)
+        let up = CGEvent(
+            mouseEventSource: source, mouseType: .leftMouseUp,
+            mouseCursorPosition: point, mouseButton: .left)
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    private static func postText(_ string: String) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let units = Array(string.utf16)
+        guard !units.isEmpty else { return }
+        let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
+        let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
+        down?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        up?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+    }
+
+    private static func postReturn() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true)?
+            .post(tap: .cghidEventTap)
+        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?
+            .post(tap: .cghidEventTap)
     }
 
     private func answer(_ callback: (@MainActor () -> Void)?) {

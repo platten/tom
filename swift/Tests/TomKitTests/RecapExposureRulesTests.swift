@@ -156,6 +156,22 @@ final class RecapExposureRulesTests: XCTestCase {
             script)
     }
 
+    func testTheOutlookChannelIsChosenByTheMailtoDefaultAndItsPointIsRightAnchored() {
+        // Outlook has no accessibility children to script against, so the
+        // hand-off types the Cc line through synthesized events — and the
+        // client is chosen by the mailto default, the door the sharing
+        // service itself walks, never by a guess. The Cc button's place is
+        // right-anchored (108pt in from the right edge) and on the To row
+        // (173pt below the window's top): the probe's measured capture,
+        // pinned as the contract the click chain walks.
+        XCTAssertTrue(ComposeHandoff.isOutlookMailClient("com.microsoft.Outlook"))
+        XCTAssertFalse(ComposeHandoff.isOutlookMailClient("com.apple.mail"))
+        XCTAssertFalse(ComposeHandoff.isOutlookMailClient(nil))
+        let point = ComposeHandoff.outlookCcButtonPoint(
+            origin: CGPoint(x: 87, y: 426), size: CGSize(width: 600, height: 600))
+        XCTAssertEqual(point, CGPoint(x: 579, y: 599))
+    }
+
     // MARK: The editor's cleanup
 
     func testAPolishWritesTheCleanedFieldsOnlyWhenNothingWasEdited() {

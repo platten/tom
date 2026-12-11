@@ -188,7 +188,11 @@ the accessibility tree by the time the delegate fires, the fill takes
 Mail's frontmost window under its own Subject field as the guard — the
 subject names a window but does not identify one, and the frontmost window
 is the platform's only identity signal — and the field takes the address as a
-real recipient. The release sandbox carries the automation
+real recipient. Outlook, the other client this was tried against, is the same
+chip through a different door: its compose exposes no accessibility children
+and its dictionary cannot see an open compose, so there the address is typed
+— a synthesized click on the window's Cc button, the address, Return — the
+client chosen by the mailto default, never by a guess. The release sandbox carries the automation
 entitlement for that one script; a refused automation or a missing window
 answers nothing, because the draft is open either way and a missing CC is not
 a failure the viewer reports.
