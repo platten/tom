@@ -534,12 +534,30 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         // get one: an unknown or unresolved client leaves the draft open and
         // un-CC'd rather than letting one client's channel touch another's
         // windows.
-        let client = Self.mailClientBundleID()
-        if Self.isOutlookMailClient(client) {
+        switch Self.ccChannel(for: Self.mailClientBundleID()) {
+        case .outlook:
             Self.outlookCcFill(subject: subject, address: ccAddress)
-        } else if client == nil || client == "com.apple.mail" {
+        case .appleMail:
             Self.systemCcFill(subject, ccAddress)
+        case .none:
+            break
         }
+    }
+
+    /// Which client's Cc channel runs for a mailto default: the two clients
+    /// with a measured channel, or none. Pure, because the branch is the
+    /// routing contract — an unresolved default is no channel, never a guess
+    /// at one.
+    enum CcChannel: Equatable {
+        case outlook
+        case appleMail
+        case none
+    }
+
+    static func ccChannel(for bundleID: String?) -> CcChannel {
+        if bundleID == "com.microsoft.Outlook" { return .outlook }
+        if bundleID == "com.apple.mail" { return .appleMail }
+        return .none
     }
 
     /// The mail client the hand-off opens: the system's mailto default —
@@ -551,14 +569,6 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
             return nil
         }
         return Bundle(url: appURL)?.bundleIdentifier
-    }
-
-    static func isOutlookMailClient(_ bundleID: String?) -> Bool {
-        bundleID == "com.microsoft.Outlook"
-    }
-
-    static func isAppleMailClient(_ bundleID: String?) -> Bool {
-        bundleID == "com.apple.mail"
     }
 
     static func systemCcFill(_ subject: String, _ address: String) {
@@ -600,31 +610,43 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     /// a client that is not there, or a window that never opened, answers
     /// nothing, the same floor as the scripted channel.
     static func outlookCcFill(subject: String, address: String) {
-        guard let outlook = NSRunningApplication.runningApplications(
-            withBundleIdentifier: "com.microsoft.Outlook"
-        ).first,
-            let frame = outlookComposeFrame(subject: subject)
-        else { return }
-        outlook.activate()
-        let point = outlookCcButtonPoint(origin: frame.origin, size: frame.size)
-        // Every stage re-checks the target: a window that closed, or an app
-        // that quit mid-chain, must not hand the next synthesized event to
-        // whoever took the focus — an uncancellable queue typing into the
-        // wrong window is worse than no CC at all.
-        func targetStands() -> Bool {
-            outlookComposeFrame(subject: subject) != nil
+        // The lookups run off the main actor: System Events is another
+        // process, and a slow answer must not freeze the viewer for the
+        // chain. Only the synthesized events post on main.
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let outlook = NSRunningApplication.runningApplications(
+                withBundleIdentifier: "com.microsoft.Outlook"
+            ).first,
+                let frame = outlookComposeFrame(subject: subject)
+            else { return }
+            DispatchQueue.main.async {
+                outlook.activate()
+                let point = outlookCcButtonPoint(origin: frame.origin, size: frame.size)
+                // Every stage re-checks the target — off main for the same
+                // reason — before posting: a window that closed, or an app
+                // that quit mid-chain, must not hand the next synthesized
+                // event to whoever took the focus. An uncancellable queue
+                // typing into the wrong window is worse than no CC at all.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    recheck(subject) { postClick(at: point) }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                    recheck(subject) { postText(address) }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                    recheck(subject) { postReturn() }
+                }
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            guard targetStands() else { return }
-            postClick(at: point)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-            guard targetStands() else { return }
-            postText(address)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard targetStands() else { return }
-            postReturn()
+    }
+
+    /// A stage's re-check: the lookup off main, the stage's events back on
+    /// it — and a target that has gone stops the stage rather than letting it
+    /// type into whoever took the focus.
+    private static func recheck(_ subject: String, _ stage: @MainActor @escaping () -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard outlookComposeFrame(subject: subject) != nil else { return }
+            DispatchQueue.main.async { stage() }
         }
     }
 
@@ -650,13 +672,13 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
             repeat with w in windows
               try
                 if (name of w) contains \(appleScriptLiteral(subject)) then
-                  set hitCount to hitCount + 1
                   set p to position of w
                   set sz to size of w
                   set px to item 1 of p
                   set py to item 2 of p
                   set sw to item 1 of sz
                   set sh to item 2 of sz
+                  set hitCount to hitCount + 1
                 end if
               end try
             end repeat
@@ -674,21 +696,19 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     }
 
     /// The frame script's one-line answer — "x,y,width,height" — or nil
-    /// when the compose never opened, the match was ambiguous, or the
-    /// process was not there.
+    /// when the compose never opened, the match was ambiguous, the geometry
+    /// never landed, or the process was not there. A zero or negative span
+    /// is a geometry that never landed: the Cc button's place is measured
+    /// off the width, so a zero-width frame would aim the click off the
+    /// window.
     static func outlookFrameParsing(_ answer: String) -> CGRect? {
         let parts = answer.split(separator: ",")
         guard parts.count == 4,
               let x = Double(parts[0]), let y = Double(parts[1]),
-              let width = Double(parts[2]), let height = Double(parts[3])
+              let width = Double(parts[2]), let height = Double(parts[3]),
+              width > 0, height > 0
         else { return nil }
         return CGRect(x: x, y: y, width: width, height: height)
-    }
-
-    /// One window is the draft; zero means the compose never opened; more
-    /// than one is ambiguous and answers nothing.
-    static func singleMatch(_ matches: [CGRect]) -> CGRect? {
-        matches.count == 1 ? matches[0] : nil
     }
 
     /// AppleScript's string grammar: backslashes, quotes and newlines
