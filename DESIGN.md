@@ -192,7 +192,11 @@ real recipient. Outlook, the other client this was tried against, is the same
 chip through a different door: its compose exposes no accessibility children
 and its dictionary cannot see an open compose, so there the address is typed
 — a synthesized click on the window's Cc button, the address, Return — the
-client chosen by the mailto default, never by a guess. The release sandbox carries the automation
+client chosen by the mailto default, never by a guess, its titles read
+through System Events rather than CGWindowList (whose names are
+screen-recording-gated), and a chain whose
+target window closes mid-stage stops rather than typing into whatever took
+the focus. The release sandbox carries the automation
 entitlement for that one script; a refused automation or a missing window
 answers nothing, because the draft is open either way and a missing CC is not
 a failure the viewer reports.

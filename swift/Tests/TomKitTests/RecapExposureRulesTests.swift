@@ -167,6 +167,22 @@ final class RecapExposureRulesTests: XCTestCase {
         XCTAssertTrue(ComposeHandoff.isOutlookMailClient("com.microsoft.Outlook"))
         XCTAssertFalse(ComposeHandoff.isOutlookMailClient("com.apple.mail"))
         XCTAssertFalse(ComposeHandoff.isOutlookMailClient(nil))
+        XCTAssertTrue(ComposeHandoff.isAppleMailClient("com.apple.mail"))
+        XCTAssertFalse(ComposeHandoff.isAppleMailClient("com.microsoft.Outlook"))
+        // One matching window is the draft; zero means the compose never
+        // opened; two same-subject drafts are ambiguous and answer nothing.
+        let one = CGRect(x: 1, y: 2, width: 3, height: 4)
+        XCTAssertEqual(ComposeHandoff.singleMatch([one]), one)
+        XCTAssertNil(ComposeHandoff.singleMatch([]))
+        XCTAssertNil(ComposeHandoff.singleMatch([one, one]))
+        // The frame script's one-line answer, parsed: the measured capture
+        // parses to the measured frame; an empty answer (the compose never
+        // opened, or the match was ambiguous) and a malformed one are nil.
+        XCTAssertEqual(
+            ComposeHandoff.outlookFrameParsing("87,426,600,600"),
+            CGRect(x: 87, y: 426, width: 600, height: 600))
+        XCTAssertNil(ComposeHandoff.outlookFrameParsing(""))
+        XCTAssertNil(ComposeHandoff.outlookFrameParsing("87,426"))
         let point = ComposeHandoff.outlookCcButtonPoint(
             origin: CGPoint(x: 87, y: 426), size: CGSize(width: 600, height: 600))
         XCTAssertEqual(point, CGPoint(x: 579, y: 599))

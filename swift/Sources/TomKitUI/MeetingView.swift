@@ -527,9 +527,17 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         guard let ccAddress, let subject = service.subject, !subject.isEmpty else { return }
         if let ccFiller {
             ccFiller(subject, ccAddress)
-        } else if Self.isOutlookMailClient(Self.mailClientBundleID()) {
+            return
+        }
+        // The client is the mailto default — the same door the sharing
+        // service walks — and only the two clients with a measured channel
+        // get one: an unknown or unresolved client leaves the draft open and
+        // un-CC'd rather than letting one client's channel touch another's
+        // windows.
+        let client = Self.mailClientBundleID()
+        if Self.isOutlookMailClient(client) {
             Self.outlookCcFill(subject: subject, address: ccAddress)
-        } else {
+        } else if client == nil || client == "com.apple.mail" {
             Self.systemCcFill(subject, ccAddress)
         }
     }
@@ -549,6 +557,10 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         bundleID == "com.microsoft.Outlook"
     }
 
+    static func isAppleMailClient(_ bundleID: String?) -> Bool {
+        bundleID == "com.apple.mail"
+    }
+
     static func systemCcFill(_ subject: String, _ address: String) {
         var err: NSDictionary?
         let script = NSAppleScript(source: ccFillScript(subject: subject, address: address))
@@ -562,21 +574,14 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     /// AppleScript-escaped; the subject carries the person's name, which is
     /// free text.
     static func ccFillScript(subject: String, address: String) -> String {
-        func literal(_ raw: String) -> String {
-            let escaped = raw
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-                .replacingOccurrences(of: "\n", with: "\\n")
-            return "\"\(escaped)\""
-        }
         return """
         tell application "System Events"
           tell process "Mail"
             if (count of windows) > 0 then
               set w to window 1
               try
-                if (value of text field "Subject:" of w) is \(literal(subject)) then
-                  set value of text field "Cc:" of w to \(literal(address))
+                if (value of text field "Subject:" of w) is \(appleScriptLiteral(subject)) then
+                  set value of text field "Cc:" of w to \(appleScriptLiteral(address))
                 end if
               end try
             end if
@@ -598,41 +603,102 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         guard let outlook = NSRunningApplication.runningApplications(
             withBundleIdentifier: "com.microsoft.Outlook"
         ).first,
-            let bounds = outlookComposeBounds(pid: outlook.processIdentifier, subject: subject)
+            let frame = outlookComposeFrame(subject: subject)
         else { return }
         outlook.activate()
-        let point = outlookCcButtonPoint(origin: bounds.origin, size: bounds.size)
+        let point = outlookCcButtonPoint(origin: frame.origin, size: frame.size)
+        // Every stage re-checks the target: a window that closed, or an app
+        // that quit mid-chain, must not hand the next synthesized event to
+        // whoever took the focus — an uncancellable queue typing into the
+        // wrong window is worse than no CC at all.
+        func targetStands() -> Bool {
+            outlookComposeFrame(subject: subject) != nil
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            guard targetStands() else { return }
             postClick(at: point)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+            guard targetStands() else { return }
             postText(address)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            guard targetStands() else { return }
             postReturn()
         }
     }
 
-    /// The compose window's bounds, by the only handle its name gives:
-    /// Outlook titles the compose "<subject> • <account>", so the subject is
-    /// the handle — and a same-subject draft that already sits frontmost
-    /// wins, the same floor the Mail channel keeps.
-    static func outlookComposeBounds(pid: pid_t, subject: String) -> CGRect? {
-        guard let windowList = CGWindowListCopyWindowInfo(
-            [.optionOnScreenOnly], kCGNullWindowID
-        ) as? [[String: Any]] else { return nil }
-        for info in windowList
-        where info[kCGWindowOwnerPID as String] as? Int32 == pid {
-            let name = info[kCGWindowName as String] as? String ?? ""
-            guard name.contains(subject),
-                  let raw = info[kCGWindowBounds as String] as? [String: Any],
-                  let x = raw["X"] as? Double, let y = raw["Y"] as? Double,
-                  let width = raw["Width"] as? Double,
-                  let height = raw["Height"] as? Double
-            else { continue }
-            return CGRect(x: x, y: y, width: width, height: height)
-        }
-        return nil
+    /// The compose window's frame, by the only handle its title gives:
+    /// Outlook titles the compose "<subject> • <account>", and the titles
+    /// are read through System Events — the same channel the Mail fill
+    /// already runs on, and the only one whose permission the release
+    /// sandbox carries. CGWindowList's names are screen-recording-gated
+    /// (measured 2026-12-11: an ungranted bundle sees nil names on windows
+    /// a granted process names), and TOM has never asked. Exactly one
+    /// window may carry the subject; two same-subject drafts are ambiguous
+    /// and the fill skips them — the same floor the Mail channel keeps.
+    static func outlookComposeFrame(subject: String) -> CGRect? {
+        var err: NSDictionary?
+        let script = NSAppleScript(source: """
+        tell application "System Events"
+          tell process "Microsoft Outlook"
+            set hitCount to 0
+            set px to 0
+            set py to 0
+            set sw to 0
+            set sh to 0
+            repeat with w in windows
+              try
+                if (name of w) contains \(appleScriptLiteral(subject)) then
+                  set hitCount to hitCount + 1
+                  set p to position of w
+                  set sz to size of w
+                  set px to item 1 of p
+                  set py to item 2 of p
+                  set sw to item 1 of sz
+                  set sh to item 2 of sz
+                end if
+              end try
+            end repeat
+            if hitCount is 1 then
+              return (px as text) & "," & (py as text) & "," & (sw as text) & "," & (sh as text)
+            end if
+            return ""
+          end tell
+        end tell
+        """)
+        guard let answer = script?.executeAndReturnError(&err).stringValue,
+              !answer.isEmpty
+        else { return nil }
+        return outlookFrameParsing(answer)
+    }
+
+    /// The frame script's one-line answer — "x,y,width,height" — or nil
+    /// when the compose never opened, the match was ambiguous, or the
+    /// process was not there.
+    static func outlookFrameParsing(_ answer: String) -> CGRect? {
+        let parts = answer.split(separator: ",")
+        guard parts.count == 4,
+              let x = Double(parts[0]), let y = Double(parts[1]),
+              let width = Double(parts[2]), let height = Double(parts[3])
+        else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    /// One window is the draft; zero means the compose never opened; more
+    /// than one is ambiguous and answers nothing.
+    static func singleMatch(_ matches: [CGRect]) -> CGRect? {
+        matches.count == 1 ? matches[0] : nil
+    }
+
+    /// AppleScript's string grammar: backslashes, quotes and newlines
+    /// survive as themselves inside the literal.
+    static func appleScriptLiteral(_ raw: String) -> String {
+        let escaped = raw
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+        return "\"\(escaped)\""
     }
 
     /// The Cc button's place, measured from the probe's capture: the header
