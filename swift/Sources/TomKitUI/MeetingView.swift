@@ -632,16 +632,27 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
                 // started on: the window may have moved in between. An
                 // uncancellable queue typing into the wrong window is worse
                 // than no CC at all.
+                //
+                // Each stage schedules the next only after passing its own
+                // check, so the chain is ordered by its own success, not by
+                // the clock: a typing that failed its gate skips the Return
+                // behind it, and a Return never posts for an address that
+                // was never typed.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     recheck(subject) { frame in
-                        postClick(at: outlookCcButtonPoint(origin: frame.origin, size: frame.size))
+                        postClick(at: outlookCcButtonPoint(
+                            origin: frame.origin, size: frame.size))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                            recheck(subject, focus: true) { _ in
+                                postText(address)
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                    recheck(subject, focus: true) { _ in
+                                        postReturn()
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                    recheck(subject, focus: true) { _ in postText(address) }
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-                    recheck(subject, focus: true) { _ in postReturn() }
                 }
             }
         }
