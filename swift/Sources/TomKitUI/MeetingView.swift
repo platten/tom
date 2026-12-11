@@ -476,9 +476,9 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     /// the delegate fires, and the field takes the address as a real
     /// recipient (measured 2026-12-11).
     let ccAddress: String?
-    /// The fill's runner — (address) — injectable so the suite pins the
-    /// contract without Apple. Nil is the System Events fill.
-    let ccFiller: (@MainActor (String) -> Void)?
+    /// The fill's runner — (draft subject, address) — injectable so the suite
+    /// pins the contract without Apple. Nil is the System Events fill.
+    let ccFiller: (@MainActor (String, String) -> Void)?
     /// The one-shot latch: claimed by the first callback — or by the
     /// viewer's disappearance, whichever comes first.
     private var claimed = false
@@ -486,7 +486,7 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     init(
         service: NSSharingService,
         ccAddress: String? = nil,
-        ccFiller: (@MainActor (String) -> Void)? = nil
+        ccFiller: (@MainActor (String, String) -> Void)? = nil
     ) {
         self.service = service
         self.ccAddress = ccAddress
@@ -516,31 +516,35 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     }
 
     /// The CC fill: System Events sets the Cc field of Mail's frontmost
-    /// window — the draft this hand-off just opened. A missing window or a
-    /// refused automation answers nothing — the draft is open either way,
-    /// and a missing CC is not a failure the viewer reports.
+    /// window — the draft this hand-off just opened — but only while that
+    /// window's own Subject field still reads the draft's subject: the
+    /// frontmost window is the platform's only identity signal, and the
+    /// subject guard refuses the fill when something else (the Inbox, a
+    /// different meeting's draft) holds it. A missing window or a refused
+    /// automation answers nothing — the draft is open either way, and a
+    /// missing CC is not a failure the viewer reports.
     private func fillCc() {
-        guard let ccAddress else { return }
+        guard let ccAddress, let subject = service.subject, !subject.isEmpty else { return }
         if let ccFiller {
-            ccFiller(ccAddress)
+            ccFiller(subject, ccAddress)
         } else {
-            Self.systemCcFill(ccAddress)
+            Self.systemCcFill(subject, ccAddress)
         }
     }
 
-    static func systemCcFill(_ address: String) {
+    static func systemCcFill(_ subject: String, _ address: String) {
         var err: NSDictionary?
-        let script = NSAppleScript(source: ccFillScript(address: address))
+        let script = NSAppleScript(source: ccFillScript(subject: subject, address: address))
         _ = script?.executeAndReturnError(&err)
     }
 
-    /// The fill's script, pinned by the suite: the draft is Mail's FRONTMOST
-    /// window the moment the hand-off opens it — the subject names a window
-    /// but does not identify one (two drafts of the same meeting share a
-    /// subject), so the fill takes the frontmost rather than a title match.
-    /// The address is AppleScript-escaped; it is the only free text the
-    /// script carries.
-    static func ccFillScript(address: String) -> String {
+    /// The fill's script, pinned by the suite: Mail's frontmost window
+    /// (`window 1`) is the draft the hand-off just opened, and its Subject
+    /// field — plain readable text on compose windows, an error on the Inbox
+    /// — confirms it before the Cc field takes the address. Both strings are
+    /// AppleScript-escaped; the subject carries the person's name, which is
+    /// free text.
+    static func ccFillScript(subject: String, address: String) -> String {
         func literal(_ raw: String) -> String {
             let escaped = raw
                 .replacingOccurrences(of: "\\", with: "\\\\")
@@ -552,7 +556,12 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         tell application "System Events"
           tell process "Mail"
             if (count of windows) > 0 then
-              set value of text field "Cc:" of window 1 to \(literal(address))
+              set w to window 1
+              try
+                if (value of text field "Subject:" of w) is \(literal(subject)) then
+                  set value of text field "Cc:" of w to \(literal(address))
+                end if
+              end try
             end if
           end tell
         end tell
