@@ -198,6 +198,38 @@ final class RecapExposureRulesTests: XCTestCase {
         XCTAssertTrue(focusScript.contains(#"if dy < 195 or dy > 235 then return false"#), focusScript)
     }
 
+    func testTheWebMailChannelOpensTheGmailComposeURLWithPlainBody() {
+        // A browser mailto default drops the sharing service's item, so the
+        // draft opens through Gmail's web compose URL — To, Cc, Subject and
+        // the body as plain text, the same trade Copy Recap makes. The
+        // browser opens it in a new tab (a new window when it has none),
+        // measured both beside a signed-in Gmail tab and with no Gmail tab
+        // at all.
+        XCTAssertTrue(ComposeHandoff.isWebMailClient("com.google.Chrome"))
+        XCTAssertTrue(ComposeHandoff.isWebMailClient("com.brave.Browser"))
+        XCTAssertFalse(ComposeHandoff.isWebMailClient("com.apple.mail"))
+        XCTAssertFalse(ComposeHandoff.isWebMailClient("com.microsoft.Outlook"))
+        XCTAssertFalse(ComposeHandoff.isWebMailClient(nil))
+        let url = ComposeHandoff.webComposeURL(
+            to: "ada@example.com",
+            cc: "me@example.com",
+            subject: "TOM recap",
+            body: "line one\nline two & more"
+        )
+        let string = url?.absoluteString ?? ""
+        XCTAssertTrue(string.hasPrefix("https://mail.google.com/mail/?view=cm&fs=1&"), string)
+        XCTAssertTrue(string.contains("to=ada@example.com"), string)
+        XCTAssertTrue(string.contains("cc=me@example.com"), string)
+        XCTAssertTrue(string.contains("su=TOM%20recap"), string)
+        XCTAssertTrue(string.contains("body=line%20one%0Aline%20two%20%26%20more"), string)
+        // No address, no parameter: the Cc line stays empty rather than
+        // riding an empty cc.
+        let noCc = ComposeHandoff.webComposeURL(
+            to: "ada@example.com", cc: nil, subject: "s", body: "b"
+        )?.absoluteString ?? ""
+        XCTAssertFalse(noCc.contains("cc="), noCc)
+    }
+
     // MARK: The editor's cleanup
 
     func testAPolishWritesTheCleanedFieldsOnlyWhenNothingWasEdited() {

@@ -206,7 +206,12 @@ chain whose target window closes mid-stage stops rather than typing into
 whatever took the focus. The release sandbox carries the automation
 entitlement for that one script; a refused automation or a missing window
 answers nothing, because the draft is open either way and a missing CC is not
-a failure the viewer reports.
+a failure the viewer reports. Web mail is a third door: with a browser as the
+mailto default the sharing item is dropped, so the draft opens through
+Gmail's web compose URL — To, Cc and Subject as parameters, the body as
+plain text, the trade Copy Recap already makes — and the browser's own
+semantics open it in a new tab, a new window when it has none, measured
+beside a signed-in Gmail tab and with no Gmail tab at all.
 
 ## Polish Wording
 

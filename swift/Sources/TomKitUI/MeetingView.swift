@@ -390,12 +390,6 @@ struct MeetingView: View {
             personName: target.personName,
             occurredAt: meeting.occurredAt
         ) else { return }
-        guard let service = NSSharingService(named: .composeEmail) else {
-            rowFeedback = Self.emailFailedReport
-            return
-        }
-        service.subject = draft.subject
-        service.recipients = Self.emailRecipients(target.personEmail)
         // The user's own address on the CC line, read fresh at compose time —
         // an unreadable store answers no CC rather than taking the hand-off
         // down, the same flattening the settings screen keeps.
@@ -404,6 +398,35 @@ struct MeetingView: View {
         // hand-off and `didShareItems` fills Mail's Cc field once the draft
         // is open.
         let cc = Self.emailRecipients((try? model.service.userEmail()) ?? nil).first
+        // Web mail: with a browser as the mailto default the sharing
+        // service's item is dropped (measured 2026-12-11: Chrome claims the
+        // hand-off and opens a new tab), so the draft opens through Gmail's
+        // web compose URL instead — To, Cc, Subject and the body as plain
+        // text, the same trade Copy Recap makes.
+        if ComposeHandoff.isWebMailClient(ComposeHandoff.mailClientBundleID()) {
+            let body = recapBody(
+                roses: meeting.rosesMd,
+                thorns: meeting.thornsMd,
+                helpNeeded: meeting.helpNeededMd
+            )
+            if let url = ComposeHandoff.webComposeURL(
+                to: Self.emailRecipients(target.personEmail).first,
+                cc: cc,
+                subject: draft.subject,
+                body: body
+            ), NSWorkspace.shared.open(url) {
+                rowFeedback = Self.emailOpenedReport
+            } else {
+                rowFeedback = Self.emailFailedReport
+            }
+            return
+        }
+        guard let service = NSSharingService(named: .composeEmail) else {
+            rowFeedback = Self.emailFailedReport
+            return
+        }
+        service.subject = draft.subject
+        service.recipients = Self.emailRecipients(target.personEmail)
         let items = Self.composeItems(draft.body)
         let handoff = ComposeHandoff(service: service, ccAddress: cc)
         handoff.onShare = {
@@ -558,6 +581,52 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         if bundleID == "com.microsoft.Outlook" { return .outlook }
         if bundleID == "com.apple.mail" { return .appleMail }
         return .none
+    }
+
+    /// The browser mail clients: with a browser as the mailto default the
+    /// sharing service's item is dropped (measured 2026-12-11: Chrome claims
+    /// the hand-off and opens a new tab), so the draft opens through Gmail's
+    /// web compose URL instead. The URL is the Gmail web app, browser-
+    /// agnostic; measured with Chrome (the mailto default) and Brave (the
+    /// https default, where the compose opened in a new tab beside the
+    /// signed-in Gmail tab). The address rides the `cc` parameter — no Cc
+    /// channel fills anything on this path.
+    static func isWebMailClient(_ bundleID: String?) -> Bool {
+        switch bundleID {
+        case "com.google.Chrome", "com.brave.Browser", "com.apple.Safari",
+             "org.mozilla.firefox", "com.microsoft.edgemac":
+            true
+        default:
+            false
+        }
+    }
+
+    /// Gmail's web compose URL: `view=cm&fs=1` with To, Cc, Subject and the
+    /// body. The body rides as a plain-text parameter — a URL carries no
+    /// formatting, the same trade Copy Recap makes — and a missing address
+    /// rides no parameter at all, so the Cc line stays empty rather than
+    /// taking an empty `cc`. The browser opens it in a new tab (a new window
+    /// when it has none): measured 2026-12-11 both beside a signed-in Gmail
+    /// tab and in a browser with no Gmail tab at all.
+    static func webComposeURL(
+        to: String?, cc: String?, subject: String, body: String
+    ) -> URL? {
+        var query = "view=cm&fs=1"
+        if let to, !to.isEmpty { query += "&to=\(webParam(to))" }
+        if let cc, !cc.isEmpty { query += "&cc=\(webParam(cc))" }
+        query += "&su=\(webParam(subject))"
+        query += "&body=\(webParam(body))"
+        return URL(string: "https://mail.google.com/mail/?\(query)")
+    }
+
+    /// A URL parameter's value: everything but the unreserved characters and
+    /// the at-sign percent-encoded, so an ampersand or an equals inside the
+    /// body stays inside the parameter while an address reads as an address
+    /// (`@` is legal unencoded in a query).
+    static func webParam(_ raw: String) -> String {
+        let allowed = CharacterSet(
+            charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~@")
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
     }
 
     /// The mail client the hand-off opens: the system's mailto default —
