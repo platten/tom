@@ -476,9 +476,9 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     /// the delegate fires, and the field takes the address as a real
     /// recipient (measured 2026-12-11).
     let ccAddress: String?
-    /// The fill's runner — (window title, address) — injectable so the suite
-    /// pins the contract without Apple. Nil is the System Events fill.
-    let ccFiller: (@MainActor (String, String) -> Void)?
+    /// The fill's runner — (address) — injectable so the suite pins the
+    /// contract without Apple. Nil is the System Events fill.
+    let ccFiller: (@MainActor (String) -> Void)?
     /// The one-shot latch: claimed by the first callback — or by the
     /// viewer's disappearance, whichever comes first.
     private var claimed = false
@@ -486,7 +486,7 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     init(
         service: NSSharingService,
         ccAddress: String? = nil,
-        ccFiller: (@MainActor (String, String) -> Void)? = nil
+        ccFiller: (@MainActor (String) -> Void)? = nil
     ) {
         self.service = service
         self.ccAddress = ccAddress
@@ -515,29 +515,32 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         answer(onFail)
     }
 
-    /// The CC fill: System Events sets the open draft's Cc field. A missing
-    /// window or a refused automation answers nothing — the draft is open
-    /// either way, and a missing CC is not a failure the viewer reports.
+    /// The CC fill: System Events sets the Cc field of Mail's frontmost
+    /// window — the draft this hand-off just opened. A missing window or a
+    /// refused automation answers nothing — the draft is open either way,
+    /// and a missing CC is not a failure the viewer reports.
     private func fillCc() {
-        guard let ccAddress, let window = service.subject, !window.isEmpty else { return }
+        guard let ccAddress else { return }
         if let ccFiller {
-            ccFiller(window, ccAddress)
+            ccFiller(ccAddress)
         } else {
-            Self.systemCcFill(window, ccAddress)
+            Self.systemCcFill(ccAddress)
         }
     }
 
-    static func systemCcFill(_ window: String, _ address: String) {
+    static func systemCcFill(_ address: String) {
         var err: NSDictionary?
-        let script = NSAppleScript(source: ccFillScript(window: window, address: address))
+        let script = NSAppleScript(source: ccFillScript(address: address))
         _ = script?.executeAndReturnError(&err)
     }
 
-    /// The fill's script, pinned by the suite: the window is the draft's
-    /// subject (Mail titles the compose window with it), the field is Mail's
-    /// Cc text field, and both strings are AppleScript-escaped — the subject
-    /// carries the person's name, which is free text.
-    static func ccFillScript(window: String, address: String) -> String {
+    /// The fill's script, pinned by the suite: the draft is Mail's FRONTMOST
+    /// window the moment the hand-off opens it — the subject names a window
+    /// but does not identify one (two drafts of the same meeting share a
+    /// subject), so the fill takes the frontmost rather than a title match.
+    /// The address is AppleScript-escaped; it is the only free text the
+    /// script carries.
+    static func ccFillScript(address: String) -> String {
         func literal(_ raw: String) -> String {
             let escaped = raw
                 .replacingOccurrences(of: "\\", with: "\\\\")
@@ -548,9 +551,8 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         return """
         tell application "System Events"
           tell process "Mail"
-            if exists (window \(literal(window))) then
-              set w to window \(literal(window))
-              set value of text field "Cc:" of w to \(literal(address))
+            if (count of windows) > 0 then
+              set value of text field "Cc:" of window 1 to \(literal(address))
             end if
           end tell
         end tell

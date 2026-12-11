@@ -184,8 +184,10 @@ hand-off. `NSSharingService` carries no CC of its own (measured 2026-12-11:
 its public surface exposes only `recipients`; `ccRecipients` lives in private
 frameworks), so the address rides the hand-off and the share callback fills
 the open draft's Cc field through System Events — the compose window is in
-the accessibility tree by the time the delegate fires, and the field takes
-the address as a real recipient. The release sandbox carries the automation
+the accessibility tree by the time the delegate fires, the fill takes
+Mail's frontmost window rather than a subject match (two drafts of one
+meeting share a subject), and the field takes the address as a real
+recipient. The release sandbox carries the automation
 entitlement for that one script; a refused automation or a missing window
 answers nothing, because the draft is open either way and a missing CC is not
 a failure the viewer reports.
