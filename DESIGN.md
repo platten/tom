@@ -199,7 +199,8 @@ screen-recording-gated), the lookups run off the main actor so a slow
 automation never freezes the viewer, the click stage aims at the window's
 FRESH frame rather than the one the chain started on, the typing stages
 first check the Cc field's caret through the process's readable focused
-element (the window itself denies it), and a chain whose
+element — identified by its row, the caret measured 211pt below the
+window's top (the window itself denies it) — and a chain whose
 target window closes mid-stage stops rather than typing into whatever took
 the focus. The release sandbox carries the automation
 entitlement for that one script; a refused automation or a missing window

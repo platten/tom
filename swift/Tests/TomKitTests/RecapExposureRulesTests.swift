@@ -187,11 +187,15 @@ final class RecapExposureRulesTests: XCTestCase {
             origin: CGPoint(x: 87, y: 426), size: CGSize(width: 600, height: 600))
         XCTAssertEqual(point, CGPoint(x: 579, y: 599))
         // The focus gate's script: the compose window denies itself, but the
-        // process's focused element is readable — the Cc field's caret
-        // (AXTextField) is the only place the address may be typed.
-        let focusScript = ComposeHandoff.ccFieldFocusScript()
+        // process's focused element is readable — and the Cc field is
+        // identified by its row, not by the role alone: a text field on the
+        // Cc row (the caret measured 211pt below the window's top, inside
+        // the pinned band) is the only place the address may be typed.
+        let focusScript = ComposeHandoff.ccFieldFocusScript(windowY: 426)
         XCTAssertTrue(focusScript.contains(#"AXFocusedUIElement"#), focusScript)
         XCTAssertTrue(focusScript.contains(#"AXTextField"#), focusScript)
+        XCTAssertTrue(focusScript.contains(#"set dy to (item 2 of pos) - 426.0"#), focusScript)
+        XCTAssertTrue(focusScript.contains(#"if dy < 195 or dy > 235 then return false"#), focusScript)
     }
 
     // MARK: The editor's cleanup

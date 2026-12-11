@@ -662,27 +662,36 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             guard let frame = outlookComposeFrame(subject: subject) else { return }
-            let focused = !focus || ccFieldHoldsFocus()
+            let focused = !focus || ccFieldHoldsFocus(windowY: frame.origin.y)
             DispatchQueue.main.async {
                 if focused { stage(frame) }
             }
         }
     }
 
-    /// Whether Outlook's focused element is a text field — the Cc field's
-    /// caret, or nothing verifiable. Pinned by the suite.
-    static func ccFieldHoldsFocus() -> Bool {
+    /// Whether Outlook's focused element is the Cc field — a text field on
+    /// the Cc row, which is the only row a caret lands there. Pinned by the
+    /// suite. The role alone proves neither identity nor placement, and the
+    /// measurement gives both: the Cc caret sits 211pt below the window's
+    /// top (the To row is ~175, the Subject row ~265), so the row band is
+    /// the identity check.
+    static func ccFieldHoldsFocus(windowY: Double) -> Bool {
         var err: NSDictionary?
-        let script = NSAppleScript(source: ccFieldFocusScript())
+        let script = NSAppleScript(source: ccFieldFocusScript(windowY: windowY))
         return script?.executeAndReturnError(&err).stringValue == "1"
     }
 
-    static func ccFieldFocusScript() -> String {
+    static func ccFieldFocusScript(windowY: Double) -> String {
         """
         tell application "System Events"
           tell process "Microsoft Outlook"
             try
-              return role of (value of attribute "AXFocusedUIElement") is "AXTextField"
+              set f to value of attribute "AXFocusedUIElement"
+              if (role of f) is not "AXTextField" then return false
+              set pos to position of f
+              set dy to (item 2 of pos) - \(windowY)
+              if dy < 195 or dy > 235 then return false
+              return true
             on error
               return false
             end try
