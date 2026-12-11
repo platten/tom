@@ -228,6 +228,19 @@ final class RecapExposureRulesTests: XCTestCase {
             to: "ada@example.com", cc: nil, subject: "s", body: "b"
         )?.absoluteString ?? ""
         XCTAssertFalse(noCc.contains("cc="), noCc)
+        // Encoding round-trips: reserved characters, newlines and unicode
+        // come back byte for byte, and the at-sign inside an address stays
+        // an address.
+        let raw = "Roses & thorns = \"me\"\nline two — ünïcode"
+        XCTAssertEqual(ComposeHandoff.webParam(raw)?.removingPercentEncoding, raw)
+        // The web channel reports the browser, not the draft: a signed-out
+        // browser lands on its start page with no draft at all (measured
+        // 2026-12-11), so the success sentence claims the browser and
+        // points where to look.
+        XCTAssertEqual(
+            MeetingView.webOpenedReport,
+            "Your browser is opening the recap — check the draft there.")
+        XCTAssertNotEqual(MeetingView.webOpenedReport, MeetingView.emailOpenedReport)
     }
 
     // MARK: The editor's cleanup

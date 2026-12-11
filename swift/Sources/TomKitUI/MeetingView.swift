@@ -133,6 +133,12 @@ struct MeetingView: View {
     /// The success report: the one-shot completion's share branch — the
     /// draft opened in the mail app.
     static let emailOpenedReport = "The recap draft opened in your mail app."
+    /// The web channel's success report: the browser took the compose URL —
+    /// measured 2026-12-11, a signed-out browser lands on its start page
+    /// with no draft at all, so the sentence claims the browser, not the
+    /// draft, and points at where to look.
+    static let webOpenedReport =
+        "Your browser is opening the recap — check the draft there."
     static let copiedReport = "Copied"
     /// The closed door's in-body reason: the recap is built from the three
     /// note fields and nothing else, so a meeting whose only words are
@@ -415,7 +421,7 @@ struct MeetingView: View {
                 subject: draft.subject,
                 body: body
             ), NSWorkspace.shared.open(url) {
-                rowFeedback = Self.emailOpenedReport
+                rowFeedback = Self.webOpenedReport
             } else {
                 rowFeedback = Self.emailFailedReport
             }
@@ -611,22 +617,29 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
     static func webComposeURL(
         to: String?, cc: String?, subject: String, body: String
     ) -> URL? {
+        guard let su = webParam(subject), let bodyEnc = webParam(body) else { return nil }
         var query = "view=cm&fs=1"
-        if let to, !to.isEmpty { query += "&to=\(webParam(to))" }
-        if let cc, !cc.isEmpty { query += "&cc=\(webParam(cc))" }
-        query += "&su=\(webParam(subject))"
-        query += "&body=\(webParam(body))"
+        if let to, !to.isEmpty {
+            guard let toEnc = webParam(to) else { return nil }
+            query += "&to=\(toEnc)"
+        }
+        if let cc, !cc.isEmpty {
+            guard let ccEnc = webParam(cc) else { return nil }
+            query += "&cc=\(ccEnc)"
+        }
+        query += "&su=\(su)&body=\(bodyEnc)"
         return URL(string: "https://mail.google.com/mail/?\(query)")
     }
 
     /// A URL parameter's value: everything but the unreserved characters and
     /// the at-sign percent-encoded, so an ampersand or an equals inside the
     /// body stays inside the parameter while an address reads as an address
-    /// (`@` is legal unencoded in a query).
-    static func webParam(_ raw: String) -> String {
+    /// (`@` is legal unencoded in a query). Fails closed: an encoding that
+    /// will not land answers no URL rather than a raw one.
+    static func webParam(_ raw: String) -> String? {
         let allowed = CharacterSet(
             charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~@")
-        return raw.addingPercentEncoding(withAllowedCharacters: allowed) ?? raw
+        return raw.addingPercentEncoding(withAllowedCharacters: allowed)
     }
 
     /// The mail client the hand-off opens: the system's mailto default —
