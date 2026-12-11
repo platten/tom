@@ -957,7 +957,7 @@ same scripts the local loop uses rather than re-implementing it:
   for local runs — one entry point, one behavior, no CI-specific
   approximation of it. No secrets and no Apple credentials: nothing the loop
   needs beyond the repo, the runner image and the toolchain. What it does not
-  run is the RunnerUITests suite (it launches the built app for ~35 minutes
+  run is the RunnerUITests suite (it launches the built app for about an hour
   and needs the screen unlocked — the same position `dev.sh` already takes),
   so it stays local and manual. The same workflow also runs a second job,
   **fuzz**: a ~60-second time-limited libFuzzer pass over the ICS parser

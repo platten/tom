@@ -53,7 +53,7 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   xcodebuild -project app/macos/Runner.xcodeproj -scheme Runner \
   -destination 'platform=macOS' test -only-testing:RunnerUITests
                                           # the XCUITest flow suite (app/macos/RunnerUITests):
-                                          # ~35 min, screen must be unlocked, one run at a
+                                          # ~1 hour, screen must be unlocked, one run at a
                                           # time, and never while another xcodebuild/swift
                                           # run is alive
 ./tool/release-macos.sh                   # Release build + icon regen + embed check + hook-
