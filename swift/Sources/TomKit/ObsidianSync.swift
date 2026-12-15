@@ -302,9 +302,9 @@ public struct ObsidianSync: ObsidianSyncing {
     }
 
     /// The marker block's body: the heading, the summary line, the
-    /// duration/channel line when either stands, then the four note sections
-    /// — only the ones with something written, in the record screen's order
-    /// (the recap's omit-blanks rule).
+    /// duration/channel line when either stands, then the meeting's note
+    /// fields — only the ones with something written, in schema order (the
+    /// recap's omit-blanks rule).
     static func blockBody(meeting: Meeting, person: Person, day: String) -> String {
         // The heading's date is a wikilink — it resolves to the vault's
         // daily note when the vault uses the default `YYYY-MM-DD` format,
@@ -328,15 +328,14 @@ public struct ObsidianSync: ObsidianSyncing {
         if !meta.isEmpty {
             text += meta.joined(separator: " · ") + "\n\n"
         }
-        for (heading, body) in [
-            ("Roses", meeting.rosesMd),
-            ("Thorns", meeting.thornsMd),
-            ("Help Needed", meeting.helpNeededMd),
-            ("Other Notes", meeting.otherNotesMd),
-        ] {
-            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The note sections render from the meeting's own frozen field
+        // snapshot, in schema order, under each field's label — a meeting
+        // recorded under a custom schema exports its own fields, not a fixed
+        // four. Blank fields are omitted (the recap's omit-blanks rule).
+        for field in meeting.fields {
+            let trimmed = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                text += "## \(heading)\n\n\(trimmed)\n\n"
+                text += "## \(field.label)\n\n\(trimmed)\n\n"
             }
         }
         return text
