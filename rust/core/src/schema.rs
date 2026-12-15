@@ -136,6 +136,18 @@ mod tests {
     }
 
     #[test]
+    fn the_readme_example_matches_the_builtin_schema() {
+        let readme = include_str!("../../../README.md");
+        let (_, example) = readme.split_once("## Customize your 1:1 notes\n").unwrap_or_else(|| {
+            panic!("README must document the default schema under Customize your 1:1 notes")
+        });
+        let section = example.split("\n## ").next().unwrap();
+        let (_, block) = section.split_once("```json\n").expect("README schema JSON block");
+        let (json, _) = block.split_once("\n```").expect("end of README schema JSON block");
+        assert_eq!(Schema::parse(json).expect("valid README schema"), Schema::default_schema());
+    }
+
+    #[test]
     fn a_missing_file_is_the_default_and_not_a_warning() {
         let dir = TempDir::new().unwrap();
         let (schema, warning) = Schema::load(&dir.path().join("schema.json"));

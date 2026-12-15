@@ -3,14 +3,14 @@
 User-facing overview: [README.md](README.md).
 
 TOM is a local-first 1:1 meeting recorder — people, cadences, meetings,
-action items, calendar feeds, full-text search — a Rust core over SQLite,
+action items, calendar feeds, full-text search — a Rust core over Nitrite,
 driven by a native SwiftUI macOS app. This file is the design record: the
 *why* behind the architecture and behavior. README.md is the user-facing
 face.
 
 ## Layout
 
-- `rust/core/` — `tom-core`: domain types, SQLite repository (+FTS5 search),
+- `rust/core/` — `tom-core`: domain types, Nitrite document repositories and local search,
   service layer. Plain `cargo test`, no FFI concerns.
 - `rust/bridge/` — `tom-bridge`, one surface: `ffi/` is the
   hand-written JSON-over-C ABI the native app speaks (`tom_open`/`tom_call`/
@@ -74,16 +74,14 @@ card at its top; People as a list (all, Archived collapsed at the bottom)
 beside the selected person's screen (open items with
 complete/carry/pin/edit-text, recently-done with reopen, recent meetings
 — a row opening a read-only viewer that renders the meeting's notes as
-markdown, empty sections hidden and all four empty answering one quiet
+markdown, empty sections hidden and no nonblank fields answering one quiet
 line, "No notes recorded.", the pencil and the editor still opening the
 meeting editor, which gains an Edit|Preview toggle over the note fields,
 and deletion staying in the editor — the person's next matched calendar
-event), the record-a-1:1 screen (the meeting plus its four multi-line
-markdown note fields — Roses (wins, things going well), Thorns
-(challenges, frustrations, blockers), Help Needed (support requested),
-Other Notes — and its new action items, blank item lines dropped; the
-summary stays the only required field; and a Return typed into any of the
-four note fields lands as a newline at the caret, intercepted from the
+event), the record-a-1:1 screen (the meeting plus the current schema’s
+multi-line Markdown fields and its new action items, blank item lines
+dropped; the summary stays the only required field; and a Return typed into
+any note field lands as a newline at the caret, intercepted from the
 field editor's commit (`TomKitUI/ReturnInsertsNewLine.swift`), which
 selected the whole text and swallowed the second line), and the meeting/item editors;
 full-text search from the window toolbar's search field, on every screen, with
@@ -101,6 +99,25 @@ each prefilled from what the detail line shows), because `update_person`
 overwrites both columns. People can be archived (with confirmation) from their screen; the
 Due queue keeps a collapsed Archived section to reopen someone from.
 
+## Note schemas and storage
+
+`schema.json` lives beside the `nitrite` directory. The core reads it on
+demand through `get_schema`, and each new record form takes one snapshot in
+schema order. A missing file selects the defaults silently; an invalid or
+unreadable file selects the same defaults with a warning. Fields are defined
+only in JSON, never added or removed by a meeting editor.
+
+Each meeting stores its own ordered `fields` array (`key`, `label`, `email`,
+`value`). The viewer and editor use that array rather than the live schema;
+editing changes values, not the snapshot’s metadata. JSON backups preserve
+this shape and still accept legacy four-column meetings, assigning them the
+built-in snapshot. Obsidian renders nonblank fields in their saved order.
+
+Nitrite uses Fjall for the on-disk store. Opening it looks for a legacy
+`tom.db` alongside it, reads a temporary copy, and preserves the source file.
+The import records its marker in the same transaction as the imported data;
+restore does not clear the marker. A missing legacy file writes no marker.
+
 ## The recap email
 
 The recap email flows out of the saved-meeting viewer — and out of the
@@ -108,18 +125,16 @@ meeting editor. The viewer's body carries the email row at its bottom,
 never its toolbar: the macOS footer paints one button per slot, and the
 two-button group that used to carry Edit and Prepare Recap dropped the
 second button — it existed in the accessibility tree and never painted.
-**Open Email Draft** (the row's primary) assembles the three outcome fields
-and nothing else through `makeRecapDraft` — **Other Notes** is structurally
-out of both the model input and the email body: the private field stays
-private — prefills the person's own `email` (a blank or missing address is
-no recipient: the draft opens compose with an empty To and Mail is the
+**Open Email Draft** (the row's primary) assembles nonblank fields marked
+`email: true` in the saved meeting through `makeRecapDraft`. Private fields
+are excluded from the recap and the wording model's input. The draft prefills
+the person's own `email` (a blank or missing address is no recipient: the draft opens compose with an empty To and Mail is the
 editor; never inferred from `CalendarEvent.attendees`, those are ICS
 attendees, lower-cased, not the meeting's people), and hands the draft to
 `NSSharingService.composeEmail` under the pinned subject
 `Recap: 1:1 with {person} — {YYYY-MM-DD}`. **Copy Recap** is the pasteboard
-beside it. All three fields blank makes no draft at all: the row vends its
-in-body reason instead — "Nothing to recap — Roses, Thorns and Help Needed
-are all blank." — and a meeting carrying only Other Notes gets no recap.
+beside it. If no eligible field has content, there is no draft and the
+row explains why. With the built-in schema, Other Notes alone makes no recap.
 The body is rendered markdown — HTML, not the writer's markers and not the
 stripped plain projection — because the email is the destination and the
 formatting the writer typed is the point: the draft rides to the mail
@@ -223,23 +238,15 @@ request gets one fresh session with greedy sampling (a copyedit has one
 right answer; temperature would only re-roll wording the writer already
 chose), a copyedit-only instruction set — the hardware spike's prompt plus
 both drift fixes, keep the writer's first-person voice and do not soften a
-blocker — and `@Generable` structured output whose `@Guide` descriptions
-name each section, so the boundary instruction has structure behind it.
+blocker — and structured output so the boundary instruction has structure behind it.
 The spike's two drifts (softened blockers, flattened first-person voice)
 are what the instructions fight, and the Edit | Preview toggle is what
 catches the rest: Polish Wording lives in the editor and polishes the
-three fields' *current* state, and a successful polish writes the cleaned
-words only while all three fields still hold their request-time values —
-one of them differing from its snapshot while the response is in flight
-and the cleaned words land nowhere, all three keep the writer's words,
-and the card says "Wording cleaned — your edits were kept." The guard
-reads the three fields and nothing else: touching the summary or Other
-Notes mid-flight is not its business. Nothing persists until Save, and Cancel is the undo:
-the cleanup writes the meeting's own fields, the only write-back the feature
-makes. A validly decoded answer can still drop a section — an empty array
-maps to `""` — so a section the source filled must come back filled or the
-cleanup fails: "Wording cleanup failed — your draft is untouched." rather
-than a silently erased Thorns.
+current wording of eligible fields. If that wording changes while a response
+is in flight, the writer’s edits win. Touching the summary or a private
+field doesn’t invalidate the cleanup. Nothing persists until Save, and
+Cancel is the undo. The cleanup must not silently erase a populated field: a
+response that drops its content leaves the draft untouched.
 
 **Polish Wording** sits with **Edit | Preview**, above the notes, so it
 is visible when the editor opens. It is always drawn, and a grayed button
@@ -557,10 +564,11 @@ the wire base64-encoded in a plain string so the ABI stays JSON-with-text-only):
 one sheet per person who has at least one saved 1:1, sheets alphabetical by the
 sanitized sheet name, archived people included (the backup's "everything saved"
 rule), a person with no meetings gets no sheet. Each sheet is a bold header row —
-Date, Time, Summary, Duration (min), Channel, Roses, Thorns, Help Needed,
-Other Notes — then that person's meetings oldest first, one row each; the
-four note cells are the meeting's own fields, verbatim, markdown and
-newlines and all in each. Dates and times are the *local* ones:
+Date, Time, Summary, Duration (min), Channel, then the union of current
+schema fields and keys seen in saved meetings. Each person’s meetings follow
+oldest first, one row each. Notes are verbatim, Markdown and newlines
+included; a field missing from that meeting has a blank cell. Dates and times
+are the *local* ones:
 the core stores UTC and has no local zone of its own, so the method takes the
 caller's IANA timezone identifier (the app sends
 `TimeZone.current.identifier`), which is what lets a 23:30Z meeting read at +14
@@ -577,12 +585,12 @@ any panel opens.
 ## The Obsidian export
 
 The third export destination is a folder the user picks in Settings
-(`obsidian_folder`, the settings table's third key — the same machine-choice
+(`obsidian_folder`, a key in the settings collection — the same machine-choice
 discipline as the recap's CC: trimmed, blank-is-nothing is the chosen-blank
 NULL row, and outside the JSON backup, because a restore lands a database and
 a folder choice belongs to the machine). The Obsidian-plugin alternative was
-considered and rejected: a plugin would have to read TOM's SQLite from inside
-Obsidian's plugin sandbox — SQL through WASM, the database's lock and WAL
+considered and rejected before the Nitrite migration: a plugin would have had
+to read TOM's SQLite from inside Obsidian's plugin sandbox — SQL through WASM, the database's lock and WAL
 fragile under a second reader, installed per vault — to reproduce what markdown
 files do natively. Files appear in Obsidian with no plugin at all, and ride
 whatever sync the vault already runs (Obsidian Sync, iCloud, Dropbox); TOM's
@@ -609,7 +617,7 @@ Below it, TOM's generated block lives between `<!-- tom:start -->` and
 Obsidian's default format and forms the graph's date hub either way) — then
 the `#person/<slug>` tag line (the graph's person hub and the `tag:#person/…`
 search's entry), the summary line, the duration and channel line when either
-stands, then the four note sections with blank ones omitted (the recap's
+stands, then the note sections with blank ones omitted (the recap's
 rule). A rewrite replaces only what is between the markers, so anything
 written in Obsidian outside them survives every Tom edit;
 a file TOM did not create — one the user already had at the meeting's natural
@@ -638,7 +646,7 @@ beside it for after; turning the switch off writes the chosen-blank row and
 takes the bookmark with it, leaving the files already written to the user.
 The release build is sandboxed, so the folder's
 security-scoped bookmark rides `UserDefaults` (`obsidianFolderBookmark`) while
-the path string rides the settings table: the bookmark is an OS capability
+the path string rides the settings collection: the bookmark is an OS capability
 grant, not user data, and is made while the open panel's grant is live. A
 chosen folder that is no longer a folder is a published problem, not a
 directory TOM quietly recreates somewhere.
@@ -932,15 +940,15 @@ restores its size and position across launches (a stable `Window` scene id).
 
 The *release* profile keeps `com.apple.security.app-sandbox` on, so the
 shipped app's `HOME` is its container and the database lives at
-`~/Library/Containers/com.platen.tom/Data/.tom/tom.db` (verified against a
-release run). The *debug* profile is unsandboxed: the flow tests' scratch
+`~/Library/Containers/com.platen.tom/Data/.tom/nitrite`. The *debug*
+profile is unsandboxed: the flow tests' scratch
 space — `/private/tmp/tom-ui-tests`, holding the scratch databases, the feed
 tests' seen files, and the exports — must be writable by the app *and*
 readable back by the test runner, and the ad-hoc identity the loop signs
 with can get no shared-directory door honoured (temporary-exception
 entitlements refuse an unsigned identity; app groups refuse to build
 ad-hoc at all). A debug launch without the test hooks opens
-`~/.tom/tom.db`, as `openDefaultTom` from a plain shell would, and un-
+`~/.tom/nitrite`, as `openDefaultTom` from a plain shell would, and un-
 sandboxed runs (`cargo test`, `swift test`) stay on in-memory databases or
 hook-redirected temp dirs. The release profile grants
 `com.apple.security.files.user-selected.read-write` — what lets the export
