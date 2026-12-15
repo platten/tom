@@ -164,6 +164,14 @@ public final class TomService: @unchecked Sendable {
         try callOptional("last_meeting_date", params(("person_id", personId)))
     }
 
+    // MARK: - Schema
+
+    /// The 1:1 note fields' schema — the fields a new meeting is built from —
+    /// plus the warning when a schema file exists but could not be used.
+    public func schema() throws -> SchemaResponse {
+        try call("get_schema")
+    }
+
     // MARK: - Action items
 
     @discardableResult

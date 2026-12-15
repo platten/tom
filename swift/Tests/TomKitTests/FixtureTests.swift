@@ -34,8 +34,13 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(meeting.durationMin, 30)
         XCTAssertEqual(meeting.channel, "video")
         XCTAssertEqual(meeting.summary, "November review")
-        // The four note fields: the fixture meeting wrote none of the three
-        // newer ones, and its other notes rode the renamed key.
+        // The note fields ride as one frozen snapshot — the schema's fields at
+        // record time, each carrying its own key, label, email flag and value.
+        XCTAssertEqual(meeting.fields.map { $0.key }, ["roses", "thorns", "help_needed", "other_notes"])
+        XCTAssertEqual(meeting.fields.map { $0.label }, ["Roses", "Thorns", "Help Needed", "Other Notes"])
+        XCTAssertEqual(meeting.fields.map { $0.email }, [true, true, true, false])
+        XCTAssertEqual(meeting.fields.map { $0.value }, ["", "", "", "- ship the ABI"])
+        // The four default keys stay readable by their long-standing names.
         XCTAssertEqual(meeting.rosesMd, "")
         XCTAssertEqual(meeting.thornsMd, "")
         XCTAssertEqual(meeting.helpNeededMd, "")

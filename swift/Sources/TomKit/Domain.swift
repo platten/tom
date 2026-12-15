@@ -177,6 +177,25 @@ public struct Person: Codable, Equatable, Sendable {
     public var updatedAt: Date
 }
 
+/// One note field of a 1:1, as the meeting's frozen snapshot carries it: the
+/// schema field's key and label plus the emailability it was recorded with,
+/// and the value the writer typed. `email` opts the field into the recap
+/// email; the built-in default marks roses/thorns/help_needed and not other
+/// notes. All ride raw — blank means "nothing written there".
+public struct MeetingField: Codable, Equatable, Sendable {
+    public var key: String
+    public var label: String
+    public var email: Bool
+    public var value: String
+
+    public init(key: String, label: String, email: Bool = false, value: String = "") {
+        self.key = key
+        self.label = label
+        self.email = email
+        self.value = value
+    }
+}
+
 public struct Meeting: Codable, Equatable, Sendable {
     public var id: Int64
     public var personId: Int64
@@ -184,15 +203,49 @@ public struct Meeting: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    /// The four markdown note fields of a 1:1, in the order the record and
-    /// viewer screens show them. All ride raw — blank means "nothing written
-    /// there", the same state a field has always had.
-    public var rosesMd: String
-    public var thornsMd: String
-    public var helpNeededMd: String
-    public var otherNotesMd: String
+    /// The 1:1's note fields as one frozen snapshot — the schema's fields at
+    /// record time, in display order, each carrying its own label, email flag
+    /// and value. A later schema edit changes only newly recorded meetings;
+    /// this meeting keeps the fields it was written with.
+    public var fields: [MeetingField]
     public var createdAt: Date
     public var updatedAt: Date
+}
+
+// The four default note keys, as transitional read/write accessors over
+// `fields`. The record and edit sheets still name the four by hand until the
+// UI renders whatever fields a meeting carries; these keep that vocabulary
+// working against the snapshot. A key that is not on the meeting is filled in
+// with the default label and email flag; one that is, keeps them.
+extension Meeting {
+    public var rosesMd: String {
+        get { noteValue("roses") }
+        set { setNoteValue("roses", label: "Roses", email: true, newValue) }
+    }
+    public var thornsMd: String {
+        get { noteValue("thorns") }
+        set { setNoteValue("thorns", label: "Thorns", email: true, newValue) }
+    }
+    public var helpNeededMd: String {
+        get { noteValue("help_needed") }
+        set { setNoteValue("help_needed", label: "Help Needed", email: true, newValue) }
+    }
+    public var otherNotesMd: String {
+        get { noteValue("other_notes") }
+        set { setNoteValue("other_notes", label: "Other Notes", email: false, newValue) }
+    }
+
+    private func noteValue(_ key: String) -> String {
+        fields.first(where: { $0.key == key })?.value ?? ""
+    }
+
+    private mutating func setNoteValue(_ key: String, label: String, email: Bool, _ value: String) {
+        if let index = fields.firstIndex(where: { $0.key == key }) {
+            fields[index].value = value
+        } else {
+            fields.append(MeetingField(key: key, label: label, email: email, value: value))
+        }
+    }
 }
 
 public struct ActionItem: Codable, Equatable, Sendable {
@@ -304,12 +357,11 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    /// The four markdown note fields, mirroring `Meeting`; a draft may omit
-    /// any of them and the core reads the omission as "nothing written".
-    public var rosesMd: String
-    public var thornsMd: String
-    public var helpNeededMd: String
-    public var otherNotesMd: String
+    /// The note fields to store, in display order — the schema's fields at
+    /// record time, snapshotted onto the meeting. The init below builds the
+    /// built-in default four from the note values; the record screen will
+    /// build the current schema's fields instead.
+    public var fields: [MeetingField]
     /// Blank texts among these are skipped silently when the meeting is written
     /// (a stray Enter in the UI's item field); see `meetings.rs`
     /// `create_with_items`.
@@ -332,12 +384,36 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         self.durationMin = durationMin
         self.channel = channel
         self.summary = summary
-        self.rosesMd = rosesMd
-        self.thornsMd = thornsMd
-        self.helpNeededMd = helpNeededMd
-        self.otherNotesMd = otherNotesMd
+        self.fields = [
+            MeetingField(key: "roses", label: "Roses", email: true, value: rosesMd),
+            MeetingField(key: "thorns", label: "Thorns", email: true, value: thornsMd),
+            MeetingField(key: "help_needed", label: "Help Needed", email: true, value: helpNeededMd),
+            MeetingField(key: "other_notes", label: "Other Notes", email: false, value: otherNotesMd),
+        ]
         self.newActionItems = newActionItems
     }
+}
+
+/// One field of the 1:1 note schema — the fields a new meeting is built from.
+/// The schema carries no value: a value belongs to a meeting's snapshot.
+public struct SchemaField: Codable, Equatable, Sendable {
+    public var key: String
+    public var label: String
+    public var email: Bool
+
+    public init(key: String, label: String, email: Bool = false) {
+        self.key = key
+        self.label = label
+        self.email = email
+    }
+}
+
+/// `get_schema`'s answer: the schema's fields, plus the warning the app shows
+/// when a schema file exists but could not be used. The wire omits `warning`
+/// when there is none, which decodes as nil.
+public struct SchemaResponse: Codable, Equatable, Sendable {
+    public var fields: [SchemaField]
+    public var warning: String?
 }
 
 // MARK: - Reports and results

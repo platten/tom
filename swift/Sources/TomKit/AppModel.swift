@@ -691,22 +691,18 @@ public final class AppModel: @unchecked Sendable {
             return false
         }
         let stored = try service.getMeeting(id: id)
-        _ = try service.updateMeeting(
-            Meeting(
-                id: stored.id,
-                personId: stored.personId,
-                occurredAt: occurredAt,
-                durationMin: form.durationMin,
-                channel: form.channel,
-                summary: form.summary,
-                rosesMd: notes.roses,
-                thornsMd: notes.thorns,
-                helpNeededMd: notes.helpNeeded,
-                otherNotesMd: notes.otherNotes,
-                createdAt: stored.createdAt,
-                updatedAt: stored.updatedAt
-            )
-        )
+        var updated = stored
+        updated.occurredAt = occurredAt
+        updated.durationMin = form.durationMin
+        updated.channel = form.channel
+        updated.summary = form.summary
+        // The note values ride through the four default keys, so the meeting's
+        // own field labels and email flags survive the edit untouched.
+        updated.rosesMd = notes.roses
+        updated.thornsMd = notes.thorns
+        updated.helpNeededMd = notes.helpNeeded
+        updated.otherNotesMd = notes.otherNotes
+        _ = try service.updateMeeting(updated)
         dataRevision += 1
         // The Obsidian export's door, with the row as it stood in hand — the
         // moved-file rule's raw material.
