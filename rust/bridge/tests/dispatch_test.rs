@@ -474,6 +474,29 @@ fn people_meetings_and_items_round_trip() {
 }
 
 #[test]
+fn schema_answers_the_default_fields_for_an_in_memory_store() {
+    let service = Service::open_in_memory().unwrap();
+    // No schema file beside an in-memory store — the built-in default answers,
+    // with no warning. The record form builds a new 1:1 from these fields.
+    let reply = ok(&service, json!({"method": "get_schema", "params": {}}));
+    assert!(
+        reply.get("warning").is_none(),
+        "a healthy schema carries no warning"
+    );
+    let fields = reply["fields"].as_array().expect("fields is an array");
+    let keys: Vec<&str> = fields.iter().map(|f| f["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["roses", "thorns", "help_needed", "other_notes"]);
+    // The recap's three fields are emailable; Other Notes is not — privacy is
+    // opt-in, and the default keeps the recap's current three.
+    assert_eq!(fields[0]["email"], json!(true));
+    assert_eq!(fields[1]["email"], json!(true));
+    assert_eq!(fields[2]["email"], json!(true));
+    assert_eq!(fields[3]["email"], json!(false));
+    // The schema carries no `value` — that belongs to a meeting's snapshot.
+    assert!(fields[0].get("value").is_none(), "the schema carries no value");
+}
+
+#[test]
 fn calendar_feeds_and_schedule_round_trip() {
     let service = Service::open_in_memory().unwrap();
     create_ada(&service);
