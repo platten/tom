@@ -9,7 +9,7 @@ import Foundation
 // plain pasteboard text cannot drift; the exact-output tests pin both
 // projections against the same inputs.
 
-/// The email body for the three fields, as HTML: TOM's headings over the
+/// The email body for the opted-in fields, as HTML: TOM's headings over the
 /// rendered fields, empty sections omitted. Every field heading pins to
 /// `<h2>` — one level everywhere — while the writer's own heading blocks
 /// render at the level they wrote (`#`…`######` → `<h1>`…`<h6>`): a
@@ -20,15 +20,14 @@ import Foundation
 /// structural: every block emits its own element, so no two adjacent blocks
 /// can merge (the plain projection's finding-2 lesson, carried over).
 public func recapHTML(roses: String, thorns: String, helpNeeded: String) -> String {
-    let sections: [(heading: String, field: String)] = [
-        ("Roses", roses), ("Thorns", thorns), ("Help Needed", helpNeeded),
-    ]
+    recapHTML(sections: RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded))
+}
+
+func recapHTML(sections: RecapSections) -> String {
     var parts: [String] = []
-    for section in sections {
-        let trimmed = section.field.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { continue }
-        parts.append("<h2>\(escapeHTML(section.heading))</h2>")
-        parts.append(contentsOf: htmlBlocks(parseMarkdownBlocks(trimmed)))
+    for (label, value) in sections.nonblank {
+        parts.append("<h2>\(escapeHTML(label))</h2>")
+        parts.append(contentsOf: htmlBlocks(parseMarkdownBlocks(value)))
     }
     return parts.joined(separator: "\n")
 }

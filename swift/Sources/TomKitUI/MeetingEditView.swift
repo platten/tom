@@ -53,9 +53,8 @@ struct MeetingEditTarget: Identifiable {
 /// now the grayed button carries its reason sentence beneath it, and
 /// availability is rechecked whenever the sheet displays — a model that
 /// becomes ready re-enables the button on the next display). The model
-/// polishes the three fields' *current* state — the recipient never reaches
-/// it, Other Notes never does — and the response writes the cleaned words
-/// into the three editor fields. Nothing persists until Save; Cancel is the
+/// polishes the opted-in fields' *current* state — neither the recipient nor
+/// private notes reach it. Nothing persists until Save; Cancel is the
 /// undo. The stale rule carries over from the sheet whole-for-whole: a
 /// field edited while the response is in flight keeps the user's words, and
 /// the report card says so. The request dies with the sheet. The
@@ -378,7 +377,7 @@ struct MeetingEditView: View {
     /// words, and the card says so.
     static let staleReport = "Wording cleaned — your edits were kept."
 
-    /// A successful polish writes the cleaned words only while all three
+    /// A successful polish writes the cleaned words only while the eligible
     /// fields at request time and the fields now are the same strings — the
     /// writer touched nothing since. The stale rule carries over from the
     /// dead sheet whole-for-whole: an edited field keeps the user's words,
@@ -419,7 +418,7 @@ struct MeetingEditView: View {
     /// walk activates the action directly and the flag may have gone stale;
     /// the fresh read is *stored* before the guard, so a rejection updates
     /// the button's own state (grayed, captioned) instead of passing in
-    /// silence — then run the model over the three fields' *current* state,
+    /// silence — then run the model over eligible fields in their *current* state,
     /// and let `polishReplacesFields` decide whether the cleaned words may
     /// land. No automatic retries, either way.
     ///
@@ -429,11 +428,6 @@ struct MeetingEditView: View {
     /// (`onDisappear`). The busy guard lives here and not only on the
     /// button, because the debug walk activates the stop's action directly
     /// and would otherwise start overlapping requests.
-    private var legacyPolishSections: RecapSections {
-        func note(_ key: String) -> String { fields.first { $0.key == key }?.value ?? "" }
-        return RecapSections(roses: note("roses"), thorns: note("thorns"), helpNeeded: note("help_needed"))
-    }
-
     private func polish() {
         guard !polishing else { return }
         let availability = model.notesPolisher.availability
@@ -445,8 +439,9 @@ struct MeetingEditView: View {
         // disabled.
         polishAvailability = availability
         guard availability == .available else { return }
+        let atRequest = RecapSections(fields: fields)
+        guard atRequest.hasContent else { return }
         polishing = true
-        let atRequest = legacyPolishSections
         polishTask = Task { @MainActor in
             defer {
                 polishing = false
@@ -457,17 +452,14 @@ struct MeetingEditView: View {
                 guard Self.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
                 if Self.polishReplacesFields(
                     atRequest: atRequest,
-                    now: legacyPolishSections
+                    now: RecapSections(fields: fields)
                 ) {
                     // The fields on screen are the answer: any earlier
                     // feedback is stale beside them.
                     polishFeedback = nil
-                    for index in fields.indices {
-                        switch fields[index].key {
-                        case "roses": fields[index].value = cleaned.roses
-                        case "thorns": fields[index].value = cleaned.thorns
-                        case "help_needed": fields[index].value = cleaned.helpNeeded
-                        default: break
+                    for index in fields.indices where fields[index].email {
+                        if let value = cleaned.fields.first(where: { $0.key == fields[index].key })?.value {
+                            fields[index].value = value
                         }
                     }
                 } else {
