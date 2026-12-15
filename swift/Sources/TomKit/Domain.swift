@@ -358,9 +358,7 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
     public var channel: String?
     public var summary: String
     /// The note fields to store, in display order — the schema's fields at
-    /// record time, snapshotted onto the meeting. The init below builds the
-    /// built-in default four from the note values; the record screen will
-    /// build the current schema's fields instead.
+    /// record time, snapshotted onto the meeting.
     public var fields: [MeetingField]
     /// Blank texts among these are skipped silently when the meeting is written
     /// (a stray Enter in the UI's item field); see `meetings.rs`
@@ -379,17 +377,31 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         otherNotesMd: String = "",
         newActionItems: [String] = []
     ) {
+        self.init(personId: personId, occurredAt: occurredAt, durationMin: durationMin,
+                  channel: channel, summary: summary,
+                  fields: [
+            MeetingField(key: "roses", label: "Roses", email: true, value: rosesMd),
+            MeetingField(key: "thorns", label: "Thorns", email: true, value: thornsMd),
+            MeetingField(key: "help_needed", label: "Help Needed", email: true, value: helpNeededMd),
+            MeetingField(key: "other_notes", label: "Other Notes", email: false, value: otherNotesMd),
+        ], newActionItems: newActionItems)
+    }
+
+    public init(
+        personId: Int64,
+        occurredAt: Date,
+        durationMin: Int64? = nil,
+        channel: String? = nil,
+        summary: String,
+        fields: [MeetingField],
+        newActionItems: [String] = []
+    ) {
         self.personId = personId
         self.occurredAt = occurredAt
         self.durationMin = durationMin
         self.channel = channel
         self.summary = summary
-        self.fields = [
-            MeetingField(key: "roses", label: "Roses", email: true, value: rosesMd),
-            MeetingField(key: "thorns", label: "Thorns", email: true, value: thornsMd),
-            MeetingField(key: "help_needed", label: "Help Needed", email: true, value: helpNeededMd),
-            MeetingField(key: "other_notes", label: "Other Notes", email: false, value: otherNotesMd),
-        ]
+        self.fields = fields
         self.newActionItems = newActionItems
     }
 }

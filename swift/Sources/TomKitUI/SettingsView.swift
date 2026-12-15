@@ -134,6 +134,13 @@ private struct GeneralSettingsView: View {
     public var body: some View {
         Form {
             Section {
+                LabeledContent("Meeting note schema") {
+                    Text(NSHomeDirectory() + "/.tom/schema.json")
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier(TomIdentifiers.schemaPath)
+                }
+            }
+            Section {
                 Picker("Check URL feeds", selection: intervalChoice) {
                     ForEach(intervalOptions, id: \.label) { option in
                         Text(option.label).tag(option.minutes)

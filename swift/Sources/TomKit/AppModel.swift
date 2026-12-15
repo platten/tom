@@ -675,7 +675,7 @@ public final class AppModel: @unchecked Sendable {
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
     /// instant) and the stored `updated_at` ride through from
     /// `getMeeting` — the store stamps that one itself — while the form's
-    /// fields land as sent: summary trimmed by the shared parse, the four
+    /// fields land as sent: summary trimmed by the shared parse, the
     /// note fields *raw* (passed untrimmed), a blanked channel stored as
     /// nil. Success says nothing; the sheet just goes away.
     @discardableResult
@@ -687,6 +687,19 @@ public final class AppModel: @unchecked Sendable {
         notes: MeetingNotes,
         occurredAt: Date
     ) throws -> Bool {
+        try saveMeeting(id: id, summary: summary, durationText: durationText, channel: channel,
+                        fieldValues: notes.fieldValues, occurredAt: occurredAt)
+    }
+
+    @discardableResult
+    public func saveMeeting(
+        id: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        fieldValues: [String: String],
+        occurredAt: Date
+    ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
@@ -696,12 +709,10 @@ public final class AppModel: @unchecked Sendable {
         updated.durationMin = form.durationMin
         updated.channel = form.channel
         updated.summary = form.summary
-        // The note values ride through the four default keys, so the meeting's
-        // own field labels and email flags survive the edit untouched.
-        updated.rosesMd = notes.roses
-        updated.thornsMd = notes.thorns
-        updated.helpNeededMd = notes.helpNeeded
-        updated.otherNotesMd = notes.otherNotes
+        for index in updated.fields.indices {
+            let key = updated.fields[index].key
+            if let value = fieldValues[key] { updated.fields[index].value = value }
+        }
         _ = try service.updateMeeting(updated)
         dataRevision += 1
         // The Obsidian export's door, with the row as it stood in hand — the
@@ -710,12 +721,23 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
+    /// Read once when the record form opens. Its warning belongs inside the
+    /// sheet; a later open re-reads the file and clears any previous warning.
+    public private(set) var schemaWarning: String?
+
+    public func recordFields() throws -> [MeetingField] {
+        schemaWarning = nil
+        let schema = try service.schema()
+        schemaWarning = schema.warning
+        return schema.fields.map { MeetingField(key: $0.key, label: $0.label, email: $0.email, value: "") }
+    }
+
     /// The record screen's save: the same two guards in the same order —
     /// literally the same parse as `saveMeeting`'s now, `parseMeetingForm`
     /// speaking both refusals — and then `createMeeting` with the form's
     /// freshly typed item texts. Item rows trim and blanks drop before
     /// sending (the core also skips blanks, so the words that survive are
-    /// the same either way — the unit test names them). The four note
+    /// the same either way — the unit test names them). The note
     /// fields ride *raw*, as `saveMeeting`'s do; a blanked channel goes
     /// nil inside the shared parse. A refusal writes nothing and bumps
     /// nothing, so the sheet can stay open on the words; success says
@@ -730,12 +752,32 @@ public final class AppModel: @unchecked Sendable {
         occurredAt: Date,
         itemTexts: [String]
     ) throws -> Bool {
+        try recordMeeting(personId: personId, summary: summary, durationText: durationText,
+                          channel: channel, occurredAt: occurredAt, itemTexts: itemTexts,
+                          fieldValues: notes.fieldValues)
+    }
+
+    @discardableResult
+    public func recordMeeting(
+        personId: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        occurredAt: Date,
+        itemTexts: [String],
+        fields: [MeetingField]? = nil,
+        fieldValues: [String: String] = [:]
+    ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
         let items = itemTexts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        var snapshot = try fields ?? recordFields()
+        for index in snapshot.indices {
+            if let value = fieldValues[snapshot[index].key] { snapshot[index].value = value }
+        }
         let created = try service.createMeeting(
             draft: MeetingDraft(
                 personId: personId,
@@ -743,10 +785,7 @@ public final class AppModel: @unchecked Sendable {
                 durationMin: form.durationMin,
                 channel: form.channel,
                 summary: form.summary,
-                rosesMd: notes.roses,
-                thornsMd: notes.thorns,
-                helpNeededMd: notes.helpNeeded,
-                otherNotesMd: notes.otherNotes,
+                fields: snapshot,
                 newActionItems: items
             )
         )
@@ -909,6 +948,10 @@ public struct MeetingNotes: Equatable, Sendable {
     public var thorns: String
     public var helpNeeded: String
     public var otherNotes: String
+
+    fileprivate var fieldValues: [String: String] {
+        ["roses": roses, "thorns": thorns, "help_needed": helpNeeded, "other_notes": otherNotes]
+    }
 
     public init(
         roses: String = "",

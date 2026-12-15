@@ -16,9 +16,9 @@ struct MeetingEditTarget: Identifiable {
 /// The meeting editor, a sheet over the detail (Ruling I): titled "1:1 with
 /// {name}", a delete in the title row asking through its own confirm, and
 /// the form fields labelled verbatim — Summary, Duration (minutes), Channel
-/// (optional) with its hint — then the four note fields under their verbatim
-/// titles (Roses, Thorns, Help Needed, Other Notes) with an Edit | Preview
-/// segmented control above them: Edit shows the four multi-line text
+/// (optional) with its hint — then the saved note fields under their own
+/// titles with an Edit | Preview
+/// segmented control above them: Edit shows the multi-line text
 /// fields, Preview renders them as markdown in place — the sheet's height
 /// stays put either way. Date and time ride one `DatePicker`; no test
 /// moves the date, and the pick-date/pick-time button pair it replaced had
@@ -37,7 +37,7 @@ struct MeetingEditTarget: Identifiable {
 /// is required" / "Duration must be a number") and only a `true` closes the
 /// sheet.
 ///
-/// The four note fields take a typed Return as a newline
+/// The note fields take a typed Return as a newline
 /// (`ReturnInsertsNewLine`): the commit it intercepts re-armed the field
 /// with everything selected and swallowed the second line — the same
 /// finding RecordView's header tells, the same fix on the same wiring.
@@ -75,10 +75,6 @@ struct MeetingEditView: View {
     @State private var summary = ""
     @State private var durationText = ""
     @State private var channel = ""
-    @State private var roses = ""
-    @State private var thorns = ""
-    @State private var helpNeeded = ""
-    @State private var notes = ""
     /// The notes area's Edit | Preview mode — sheet-local, and the Preview
     /// replaces the fields *in place* so the sheet's height never jumps.
     @State private var previewing = false
@@ -98,11 +94,13 @@ struct MeetingEditView: View {
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
-    @State private var rosesSelection: TextSelection?
-    @State private var thornsSelection: TextSelection?
-    @State private var helpNeededSelection: TextSelection?
-    @State private var notesSelection: TextSelection?
     @State private var confirmPresented = false
+    @State private var fields: [MeetingField] = []
+    @State private var fieldSelections: [String: TextSelection] = [:]
+    private func selection(for key: String) -> Binding<TextSelection?> {
+        Binding(get: { fieldSelections[key] }, set: { fieldSelections[key] = $0 })
+    }
+
     @FocusState private var focused: Stop?
     #if DEBUG
     /// Where the walk stands; the claim itself — park above the detail,
@@ -123,11 +121,12 @@ struct MeetingEditView: View {
 
     /// The walk's stops in body order: toolbar delete first, then the date,
     /// the three prose fields, the notes area's Edit | Preview toggle and
-    /// cleanup button, the four note fields, then the bottom row's Cancel
+    /// cleanup button, the note fields, then the bottom row's Cancel
     /// and Save.
     private enum Stop: Hashable {
         case delete, date, summary, duration, channel
-        case previewToggle, polish, roses, thorns, help, notes
+        case previewToggle, polish
+        case field(String)
         case cancel, save
     }
 
@@ -203,40 +202,16 @@ struct MeetingEditView: View {
             if previewing {
                 notesPreview
             } else {
-                Section("Roses (wins, things going well)") {
-                    TextField("Roses", text: $roses, selection: $rosesSelection, axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(4...10)
-                        .accessibilityIdentifier(TomIdentifiers.meetingRoses)
-                        .focused($focused, equals: .roses)
-                        .returnInsertsNewLine(text: $roses, selection: $rosesSelection)
-                }
-                Section("Thorns (challenges, frustrations, blockers)") {
-                    TextField("Thorns", text: $thorns, selection: $thornsSelection, axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(4...10)
-                        .accessibilityIdentifier(TomIdentifiers.meetingThorns)
-                        .focused($focused, equals: .thorns)
-                        .returnInsertsNewLine(text: $thorns, selection: $thornsSelection)
-                }
-                Section("Help Needed (support requested)") {
-                    TextField(
-                        "Help Needed", text: $helpNeeded,
-                        selection: $helpNeededSelection, axis: .vertical
-                    )
-                    .labelsHidden()
-                    .lineLimit(4...10)
-                    .accessibilityIdentifier(TomIdentifiers.meetingHelpNeeded)
-                    .focused($focused, equals: .help)
-                    .returnInsertsNewLine(text: $helpNeeded, selection: $helpNeededSelection)
-                }
-                Section("Other Notes") {
-                    TextField("Other Notes", text: $notes, selection: $notesSelection, axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(4...10)
-                        .accessibilityIdentifier(TomIdentifiers.meetingNotes)
-                        .focused($focused, equals: .notes)
-                        .returnInsertsNewLine(text: $notes, selection: $notesSelection)
+                ForEach($fields, id: \.key) { $field in
+                    let selection = selection(for: field.key)
+                    Section(field.noteHeading) {
+                        TextField(field.label, text: $field.value, selection: selection, axis: .vertical)
+                            .labelsHidden()
+                            .lineLimit(4...10)
+                            .accessibilityIdentifier(TomIdentifiers.meetingField(key: field.key))
+                            .focused($focused, equals: .field(field.key))
+                            .returnInsertsNewLine(text: $field.value, selection: selection)
+                    }
                 }
             }
         } hidden: {
@@ -308,7 +283,7 @@ struct MeetingEditView: View {
             polishTask = nil
         }
         #if DEBUG
-        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { Self.walkStops }, walked: $walkedStop, token: $walkToken) { stop in
+        .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
             activate(stop)
         }
         #endif
@@ -325,31 +300,17 @@ struct MeetingEditView: View {
     }
 
     /// The Preview's body: each note field's markdown rendered, empty ones
-    /// hidden. All four empty draws the viewer's quiet line rather than an
+    /// hidden. All blank draws the viewer's quiet line rather than an
     /// empty box — the same words, so the two surfaces agree.
     @ViewBuilder
     private var notesPreview: some View {
-        if !roses.isEmpty {
-            Section("Roses (wins, things going well)") {
-                MarkdownText(roses)
+        let visible = fields.filter(\.hasNote)
+        ForEach(visible, id: \.key) { field in
+            Section(field.noteHeading) {
+                MarkdownText(field.value)
             }
         }
-        if !thorns.isEmpty {
-            Section("Thorns (challenges, frustrations, blockers)") {
-                MarkdownText(thorns)
-            }
-        }
-        if !helpNeeded.isEmpty {
-            Section("Help Needed (support requested)") {
-                MarkdownText(helpNeeded)
-            }
-        }
-        if !notes.isEmpty {
-            Section("Other Notes") {
-                MarkdownText(notes)
-            }
-        }
-        if roses.isEmpty && thorns.isEmpty && helpNeeded.isEmpty && notes.isEmpty {
+        if visible.isEmpty {
             Section {
                 Text("No notes recorded.")
                     .font(.callout)
@@ -359,13 +320,11 @@ struct MeetingEditView: View {
     }
 
     #if DEBUG
-    /// The walk's stops, in body order — delete, date, the three prose
-    /// fields, the toggle, the cleanup button, the four note fields, and
-    /// the bottom row's two buttons; static and never empty.
-    private static let walkStops: [Stop] = [
-        .delete, .date, .summary, .duration, .channel,
-        .previewToggle, .polish, .roses, .thorns, .help, .notes, .cancel, .save,
-    ]
+    /// The walk follows the saved field order and skips editors in Preview.
+    private var walkStops: [Stop] {
+        let leading: [Stop] = [.delete, .date, .summary, .duration, .channel, .previewToggle, .polish]
+        return leading + (previewing ? [] : fields.map { .field($0.key) }) + [.cancel, .save]
+    }
 
     /// The date stop reports as "date" — the New sibling of the sheets'
     /// "cancel" convention: no identifier lives on a `DatePicker`, and no
@@ -379,10 +338,7 @@ struct MeetingEditView: View {
         case .duration: TomIdentifiers.duration
         case .channel: TomIdentifiers.channel
         case .previewToggle: "preview-toggle"
-        case .roses: TomIdentifiers.meetingRoses
-        case .thorns: TomIdentifiers.meetingThorns
-        case .help: TomIdentifiers.meetingHelpNeeded
-        case .notes: TomIdentifiers.meetingNotes
+        case .field(let key): TomIdentifiers.meetingField(key: key)
         case .polish: TomIdentifiers.meetingEditPolish
         case .cancel: "cancel"
         case .save: TomIdentifiers.meetingSave
@@ -403,18 +359,11 @@ struct MeetingEditView: View {
             focused = .channel
             channelSelection = .whole(channel)
         case .previewToggle: previewing.toggle()
-        case .roses:
-            focused = .roses
-            rosesSelection = .whole(roses)
-        case .thorns:
-            focused = .thorns
-            thornsSelection = .whole(thorns)
-        case .help:
-            focused = .help
-            helpNeededSelection = .whole(helpNeeded)
-        case .notes:
-            focused = .notes
-            notesSelection = .whole(notes)
+        case .field(let key):
+            focused = .field(key)
+            if let field = fields.first(where: { $0.key == key }) {
+                fieldSelections[key] = .whole(field.value)
+            }
         case .polish: polish()
         case .cancel: dismiss()
         case .save: save()
@@ -480,6 +429,11 @@ struct MeetingEditView: View {
     /// (`onDisappear`). The busy guard lives here and not only on the
     /// button, because the debug walk activates the stop's action directly
     /// and would otherwise start overlapping requests.
+    private var legacyPolishSections: RecapSections {
+        func note(_ key: String) -> String { fields.first { $0.key == key }?.value ?? "" }
+        return RecapSections(roses: note("roses"), thorns: note("thorns"), helpNeeded: note("help_needed"))
+    }
+
     private func polish() {
         guard !polishing else { return }
         let availability = model.notesPolisher.availability
@@ -492,7 +446,7 @@ struct MeetingEditView: View {
         polishAvailability = availability
         guard availability == .available else { return }
         polishing = true
-        let atRequest = RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
+        let atRequest = legacyPolishSections
         polishTask = Task { @MainActor in
             defer {
                 polishing = false
@@ -503,14 +457,19 @@ struct MeetingEditView: View {
                 guard Self.polishRequestIsLive(cancelled: Task.isCancelled) else { return }
                 if Self.polishReplacesFields(
                     atRequest: atRequest,
-                    now: RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
+                    now: legacyPolishSections
                 ) {
                     // The fields on screen are the answer: any earlier
                     // feedback is stale beside them.
                     polishFeedback = nil
-                    roses = cleaned.roses
-                    thorns = cleaned.thorns
-                    helpNeeded = cleaned.helpNeeded
+                    for index in fields.indices {
+                        switch fields[index].key {
+                        case "roses": fields[index].value = cleaned.roses
+                        case "thorns": fields[index].value = cleaned.thorns
+                        case "help_needed": fields[index].value = cleaned.helpNeeded
+                        default: break
+                        }
+                    }
                 } else {
                     polishFeedback = Self.staleReport
                 }
@@ -534,10 +493,7 @@ struct MeetingEditView: View {
             summary = meeting.summary
             durationText = meeting.durationMin.map(String.init) ?? ""
             channel = meeting.channel ?? ""
-            roses = meeting.rosesMd
-            thorns = meeting.thornsMd
-            helpNeeded = meeting.helpNeededMd
-            notes = meeting.otherNotesMd
+            fields = meeting.fields
             summarySelection = .whole(summary)
         } catch {
             model.publish("\(error)")
@@ -558,12 +514,7 @@ struct MeetingEditView: View {
                 summary: summary,
                 durationText: durationText,
                 channel: channel,
-                notes: MeetingNotes(
-                    roses: roses,
-                    thorns: thorns,
-                    helpNeeded: helpNeeded,
-                    otherNotes: notes
-                ),
+                fieldValues: Dictionary(fields.map { ($0.key, $0.value) }, uniquingKeysWith: { first, _ in first }),
                 occurredAt: when
             ) {
                 dismiss()

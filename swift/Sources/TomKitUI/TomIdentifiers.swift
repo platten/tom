@@ -67,6 +67,17 @@ internal enum TomIdentifiers {
     static let meetingRoses = "roses"
     static let meetingThorns = "thorns"
     static let meetingHelpNeeded = "help-needed"
+    static func meetingField(key: String) -> String {
+        switch key {
+        case "roses": meetingRoses
+        case "thorns": meetingThorns
+        case "help_needed": meetingHelpNeeded
+        case "other_notes": meetingNotes
+        default: "meeting-field:\(key)"
+        }
+    }
+    static let schemaWarning = "schema-warning"
+    static let schemaPath = "schema-path"
     // New — the viewer's two toolbar buttons, named by screen so no walk
     // report collides with the editor's `save`/`cancel` (the `eventEditEntry`
     // precedent: the same string for two stops lets `focus` stop at the wrong

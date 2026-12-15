@@ -890,6 +890,36 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.dataRevision, revision + 1)
     }
 
+    func testRecordingReadsLiveSchemaAndFreezesEachMeeting() throws {
+        try skipUnlessBridgeBuilt()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let schema = directory.appendingPathComponent("schema.json")
+        let bridge = try Bridge.load()
+        let service = try TomService(bridge: bridge, handle: bridge.open(
+            path: directory.appendingPathComponent("nitrite").path
+        ))
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        for (label, email) in [("Decisions", true), ("Follow-up", false)] {
+            let json = """
+            {"fields":[{"key":"decisions","label":"\(label)","email":\(email)}]}
+            """
+            try Data(json.utf8).write(to: schema)
+            XCTAssertTrue(try model.recordMeeting(
+                personId: alice.id, summary: label, durationText: "", channel: nil,
+                notes: MeetingNotes(), occurredAt: Date(), itemTexts: []
+            ))
+        }
+        let meetings = try service.listMeetings(personId: alice.id, offset: 0, limit: 20)
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: meetings.map { ($0.summary, $0.fields) }), [
+            "Decisions": [MeetingField(key: "decisions", label: "Decisions", email: true, value: "")],
+            "Follow-up": [MeetingField(key: "decisions", label: "Follow-up", email: false, value: "")],
+        ])
+    }
+
     /// The empty-summary refusal: one sentence, no meeting, no revision —
     /// live's guard ran before `createMeeting`, so a refused record writes
     /// nothing and the sheet can stay open on the words.

@@ -192,32 +192,14 @@ struct MeetingView: View {
                 // `Section(…)` form headers: a heading-traited form header
                 // vends no accessibility value on macOS (TomStyle's recorded
                 // finding), and the flow test reads these titles by value.
-                if !meeting.rosesMd.isEmpty {
+                let visible = meeting.fields.filter(\.hasNote)
+                ForEach(visible, id: \.key) { field in
                     Section {
-                        SectionHeader("Roses (wins, things going well)")
-                        MarkdownText(meeting.rosesMd)
+                        SectionHeader(field.noteHeading)
+                        MarkdownText(field.value)
                     }
                 }
-                if !meeting.thornsMd.isEmpty {
-                    Section {
-                        SectionHeader("Thorns (challenges, frustrations, blockers)")
-                        MarkdownText(meeting.thornsMd)
-                    }
-                }
-                if !meeting.helpNeededMd.isEmpty {
-                    Section {
-                        SectionHeader("Help Needed (support requested)")
-                        MarkdownText(meeting.helpNeededMd)
-                    }
-                }
-                if !meeting.otherNotesMd.isEmpty {
-                    Section {
-                        SectionHeader("Other Notes")
-                        MarkdownText(meeting.otherNotesMd)
-                    }
-                }
-                if meeting.rosesMd.isEmpty && meeting.thornsMd.isEmpty
-                    && meeting.helpNeededMd.isEmpty && meeting.otherNotesMd.isEmpty {
+                if visible.isEmpty {
                     Section {
                         Text("No notes recorded.")
                             .font(.callout)

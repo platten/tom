@@ -10,13 +10,28 @@ struct RecordTarget: Identifiable {
     let personName: String
 }
 
+// Hints are presentation only, not part of the frozen label. Only the
+// built-in key/label pairs get them; a renamed or custom field speaks for itself.
+extension MeetingField {
+    var noteHeading: String {
+        switch (key, label) {
+        case ("roses", "Roses"): "Roses (wins, things going well)"
+        case ("thorns", "Thorns"): "Thorns (challenges, frustrations, blockers)"
+        case ("help_needed", "Help Needed"): "Help Needed (support requested)"
+        default: label
+        }
+    }
+
+    var hasNote: Bool { !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+}
+
 /// The record screen, a sheet over the person detail, hosted with the
 /// editor's `sheet(item:)` grammar: titled "1:1 with {name}" with *no*
 /// delete (one was commented out long ago and never came back), the
 /// editor's same `DatePicker` in place of the pick-date/pick-time pair
 /// (Ruling C's reasoning about pickers applies unchanged — no test
 /// moves the date), and the same field labels verbatim: Summary,
-/// Duration (minutes), Channel (optional) with its hint, then the four
+/// Duration (minutes), Channel (optional) with its hint, then the schema’s
 /// note fields — **Roses (wins, things going well)**, **Thorns
 /// (challenges, frustrations, blockers)**, **Help Needed (support
 /// requested)**, **Other Notes** — each twenty-two lines with no ceiling
@@ -37,7 +52,7 @@ struct RecordTarget: Identifiable {
 /// row on Enter has always been their wiring; plain fields have no default
 /// action to double-fire.
 ///
-/// And a Return typed into the four note fields is intercepted
+/// And a Return typed into the note fields is intercepted
 /// (`ReturnInsertsNewLine`) to land as a newline: left to the field editor
 /// it committed the field and re-armed it with everything selected, so the
 /// next keystroke replaced the whole text — the second line was never
@@ -58,19 +73,18 @@ struct RecordView: View {
     @State private var summary = ""
     @State private var durationText = ""
     @State private var channel = ""
-    @State private var roses = ""
-    @State private var thorns = ""
-    @State private var helpNeeded = ""
-    @State private var notes = ""
     /// A single blank row to start, awaiting its words.
     @State private var itemTexts: [String] = [""]
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
-    @State private var rosesSelection: TextSelection?
-    @State private var thornsSelection: TextSelection?
-    @State private var helpNeededSelection: TextSelection?
-    @State private var notesSelection: TextSelection?
+    @State private var fields: [MeetingField] = []
+    @State private var fieldSelections: [String: TextSelection] = [:]
+    @State private var schemaLoaded = false
+    private func selection(for key: String) -> Binding<TextSelection?> {
+        Binding(get: { fieldSelections[key] }, set: { fieldSelections[key] = $0 })
+    }
+
     @FocusState private var focused: Stop?
     #if DEBUG
     /// Where the walk stands; the claim itself — park, release, tick answers —
@@ -90,10 +104,11 @@ struct RecordView: View {
     #endif
 
     /// The walk's stops in body order: the date, the three prose fields, the
-    /// four note fields, then each item row (field, minus), the add button,
+    /// note fields, then each item row (field, minus), the add button,
     /// and the bottom row's Cancel and Save.
     private enum Stop: Hashable {
-        case date, summary, duration, channel, roses, thorns, help, notes
+        case date, summary, duration, channel
+        case field(String)
         case item(Int), remove(Int), addItem, cancel, save
     }
 
@@ -127,37 +142,23 @@ struct RecordView: View {
                 .focused($focused, equals: .channel)
                 .onSubmit { save() }
             }
-            Section("Roses (wins, things going well)") {
-                TextField("Roses", text: $roses, selection: $rosesSelection, axis: .vertical)
-                    .labelsHidden()
-                    .lineLimit(22...)
-                    .accessibilityIdentifier(TomIdentifiers.meetingRoses)
-                    .focused($focused, equals: .roses)
-                    .returnInsertsNewLine(text: $roses, selection: $rosesSelection)
+            if let warning = model.schemaWarning {
+                Section {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                        .accessibilityIdentifier(TomIdentifiers.schemaWarning)
+                }
             }
-            Section("Thorns (challenges, frustrations, blockers)") {
-                TextField("Thorns", text: $thorns, selection: $thornsSelection, axis: .vertical)
-                    .labelsHidden()
-                    .lineLimit(22...)
-                    .accessibilityIdentifier(TomIdentifiers.meetingThorns)
-                    .focused($focused, equals: .thorns)
-                    .returnInsertsNewLine(text: $thorns, selection: $thornsSelection)
-            }
-            Section("Help Needed (support requested)") {
-                TextField("Help Needed", text: $helpNeeded, selection: $helpNeededSelection, axis: .vertical)
-                    .labelsHidden()
-                    .lineLimit(22...)
-                    .accessibilityIdentifier(TomIdentifiers.meetingHelpNeeded)
-                    .focused($focused, equals: .help)
-                    .returnInsertsNewLine(text: $helpNeeded, selection: $helpNeededSelection)
-            }
-            Section("Other Notes") {
-                TextField("Other Notes", text: $notes, selection: $notesSelection, axis: .vertical)
-                    .labelsHidden()
-                    .lineLimit(22...)
-                    .accessibilityIdentifier(TomIdentifiers.meetingNotes)
-                    .focused($focused, equals: .notes)
-                    .returnInsertsNewLine(text: $notes, selection: $notesSelection)
+            ForEach($fields, id: \.key) { $field in
+                let selection = selection(for: field.key)
+                Section(field.noteHeading) {
+                    TextField(field.label, text: $field.value, selection: selection, axis: .vertical)
+                        .labelsHidden()
+                        .lineLimit(22...)
+                        .accessibilityIdentifier(TomIdentifiers.meetingField(key: field.key))
+                        .focused($focused, equals: .field(field.key))
+                        .returnInsertsNewLine(text: $field.value, selection: selection)
+                }
             }
             Section("Action items") {
                 ForEach(itemTexts.indices, id: \.self) { index in
@@ -241,6 +242,13 @@ struct RecordView: View {
             // through `FocusWalkModifier` on this chain, like every sheet
             // here.
             focused = .summary
+            do {
+                fields = try model.recordFields()
+                schemaLoaded = true
+            } catch {
+                model.publish("\(error)")
+                dismiss()
+            }
         }
         #if DEBUG
         .focusWalk(model: model, scope: AppModel.TestFocusScope.main, stops: { walkStops }, walked: $walkedStop, token: $walkToken) { stop in
@@ -255,7 +263,8 @@ struct RecordView: View {
     /// be a lie the day Enter grows a row. The date always leads, so this
     /// list is never empty.
     private var walkStops: [Stop] {
-        var stops: [Stop] = [.date, .summary, .duration, .channel, .roses, .thorns, .help, .notes]
+        var stops: [Stop] = [.date, .summary, .duration, .channel]
+        stops += fields.map { .field($0.key) }
         for index in itemTexts.indices {
             stops.append(.item(index))
             stops.append(.remove(index))
@@ -272,10 +281,7 @@ struct RecordView: View {
         case .summary: TomIdentifiers.summary
         case .duration: TomIdentifiers.duration
         case .channel: TomIdentifiers.channel
-        case .roses: TomIdentifiers.meetingRoses
-        case .thorns: TomIdentifiers.meetingThorns
-        case .help: TomIdentifiers.meetingHelpNeeded
-        case .notes: TomIdentifiers.meetingNotes
+        case .field(let key): TomIdentifiers.meetingField(key: key)
         case .item(let i): TomIdentifiers.item(index: i)
         case .remove(let i): TomIdentifiers.removeItem(index: i)
         case .addItem: TomIdentifiers.addItem
@@ -292,10 +298,8 @@ struct RecordView: View {
         case .summary: focused = .summary
         case .duration: focused = .duration
         case .channel: focused = .channel
-        case .roses: focused = .roses
-        case .thorns: focused = .thorns
-        case .help: focused = .help
-        case .notes: focused = .notes
+        case .field(let key):
+            focused = .field(key)
         case .item(let i): focused = .item(i)
         case .remove(let i): remove(i)
         case .addItem: addItem()
@@ -323,20 +327,16 @@ struct RecordView: View {
     /// one sentence, and only a `true` dismisses — the screen this replaced
     /// popped even when nothing had been saved.
     private func save() {
+        guard schemaLoaded else { return }
         do {
             if try model.recordMeeting(
                 personId: target.id,
                 summary: summary,
                 durationText: durationText,
                 channel: channel,
-                notes: MeetingNotes(
-                    roses: roses,
-                    thorns: thorns,
-                    helpNeeded: helpNeeded,
-                    otherNotes: notes
-                ),
                 occurredAt: when,
-                itemTexts: itemTexts
+                itemTexts: itemTexts,
+                fields: fields
             ) {
                 dismiss()
             }
