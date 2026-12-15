@@ -3,12 +3,12 @@ import Foundation
 // The user-visible sentences here are tested prose: asserted byte-for-byte,
 // and unchanged across the product's whole history — nothing to "improve".
 
-/// File-backed database at `~/.tom/tom.db`, or in-memory when there is no home
-/// directory.
+/// File-backed Nitrite store at `~/.tom/nitrite`, or in-memory when there is
+/// no home directory.
 ///
 /// A sandboxed app is given the container directory as its `HOME`, so inside
 /// the sandbox this lands exactly at the path the README documents
-/// (`…/Containers/com.platen.tom/Data/.tom/tom.db`), and outside it at the
+/// (`…/Containers/com.platen.tom/Data/.tom/nitrite`), and outside it at the
 /// plain home directory. Deliberately without a test of its own: it would create files
 /// under the real `~/.tom`, which no test is allowed to touch; the opening
 /// itself (`Bridge.open`) is tested through in-memory handles. The `home:` seam
@@ -39,11 +39,15 @@ public func openDefaultTom(bridge: Bridge, home: String?) throws -> TomService {
     )
 }
 
-/// Creates the directory if needed and opens `tom.db` inside it.
+/// Creates the directory if needed and opens the Nitrite (Fjall) store inside
+/// it. The store is a *directory* named `nitrite`, not the legacy `tom.db`
+/// file: Fjall is an LSM tree, and keeping it out of the old file's path
+/// leaves that file untouched for the one-time legacy import to read. The core
+/// looks for `schema.json` beside the store, in this directory.
 private func openTom(bridge: Bridge, directory: URL) throws -> TomService {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let database = directory.appendingPathComponent("tom.db").path
-    return try TomService(bridge: bridge, handle: bridge.open(path: database))
+    let store = directory.appendingPathComponent("nitrite", isDirectory: true).path
+    return try TomService(bridge: bridge, handle: bridge.open(path: store))
 }
 
 /// Today as a calendar day, in UTC — the day `due_report` is asked about; a
