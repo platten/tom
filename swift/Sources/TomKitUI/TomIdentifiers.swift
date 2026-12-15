@@ -102,6 +102,13 @@ internal enum TomIdentifiers {
     static let feedInterval = "feed-interval"
     /// The General tab's email field — the recap's CC address.
     static let userEmail = "user-email"
+    /// The General tab's Obsidian section: the on/off switch, and — only
+    /// while the export is on — the folder row, the choose door, and the
+    /// re-sync button.
+    static let obsidianEnabled = "obsidian-enabled"
+    static let obsidianFolder = "obsidian-folder"
+    static let obsidianChooseFolder = "obsidian-choose-folder"
+    static let obsidianSyncNow = "obsidian-sync-now"
     static let feedKind = "feed-kind"
     static let feedLabel = "feed-label"
     static let feedProblem = "feed-problem"

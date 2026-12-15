@@ -234,6 +234,55 @@ public struct TomRootView: View {
         }
     }
 
+    /// The Obsidian folder's door, behind the Settings General tab's
+    /// **Choose Folder…**: a plain open panel for directories — the sibling
+    /// of the restore flow's panel, the shell owning it outright. The
+    /// bookmark is made while the panel's grant is live (the release build's
+    /// sandbox keeps it alive through the bookmark even when the grant
+    /// itself does not survive the window), the store is written first and
+    /// the row moves on the yes, and the one-time bulk import rides right
+    /// behind the choice: the folder was just chosen, so every saved 1:1 is
+    /// what "import into my vault" means. A cancel is a plain report,
+    /// export's rule for the same reason: nothing went wrong.
+    public static func runChooseObsidianFolder(model: AppModel) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        #if DEBUG
+        // The open panel's directory seam, the restore flow's twin: a
+        // launched test aims the panel at its own scratch directory, and a
+        // release build has no seam to honour.
+        panel.directoryURL = TestHooks.panelDirectory.map { URL(fileURLWithPath: $0) }
+        #endif
+        guard panel.runModal() == .OK, let url = panel.url else {
+            model.publish("Obsidian folder choice cancelled")
+            return
+        }
+        // The bookmark first, while the panel's grant is live — a bookmark
+        // made outside a user-selected-access grant carries no grant.
+        if let data = try? url.bookmarkData(
+            options: [],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) {
+            UserDefaults.standard.set(data, forKey: ObsidianSync.bookmarkDefaultsKey)
+        }
+        do {
+            try model.service.setObsidianFolder(url.path)
+        } catch {
+            model.publishProblem("\(error)")
+            return
+        }
+        do {
+            let count = try model.obsidianSync.syncAll()
+            model.publish("Imported \(count) 1:1s to \(url.path)")
+        } catch {
+            model.publishProblem("Obsidian sync: \(error)")
+        }
+    }
+
     /// The restore flow, called from the floor claim behind File → Restore
     /// from Backup… / ⌘O. A plain open panel run modally, the sibling of
     /// export's save panel: the same user-selected read-write grant that lets

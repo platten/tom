@@ -943,6 +943,127 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.dataRevision, revision)
     }
 
+    // MARK: - The Obsidian export's door
+
+    /// The record door syncs the new meeting to Obsidian right behind the
+    /// row — nothing carried as previous, because a record moves no file.
+    func testRecordingASyncedMeetingAsksObsidianToSyncIt() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let sync = FakeObsidianSync()
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(),
+            obsidianSync: sync
+        )
+
+        let recorded = try model.recordMeeting(
+            personId: alice.id, summary: "Sync", durationText: "30",
+            channel: nil, notes: MeetingNotes(), occurredAt: Date(), itemTexts: []
+        )
+
+        XCTAssertTrue(recorded)
+        let meetings = try service.listMeetings(personId: alice.id, offset: 0, limit: 20)
+        XCTAssertEqual(sync.synced, [ObsidianSyncCall(id: meetings[0].id, previous: nil)])
+        XCTAssertTrue(model.reports.visible.isEmpty)
+    }
+
+    /// The edit door hands the row as it stood over to the export — the
+    /// moved-file rule's raw material — after the row has landed.
+    func testSavingAMeetingHandsObsidianThePreviousRow() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let meeting = try service.createMeeting(
+            draft: MeetingDraft(personId: alice.id, occurredAt: Date(), summary: "Sync")
+        )
+        let stored = try service.getMeeting(id: meeting.id)
+        let sync = FakeObsidianSync()
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(),
+            obsidianSync: sync
+        )
+
+        XCTAssertTrue(try model.saveMeeting(
+            id: meeting.id, summary: "Sync", durationText: "", channel: nil,
+            notes: MeetingNotes(otherNotes: "Talked through Q4"),
+            occurredAt: meeting.occurredAt
+        ))
+        XCTAssertEqual(sync.synced, [ObsidianSyncCall(id: meeting.id, previous: stored)])
+    }
+
+    /// A refused save syncs nothing: the door runs after the guards, so the
+    /// vault never sees a meeting that was never written.
+    func testARefusedRecordSyncsNothing() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let sync = FakeObsidianSync()
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(),
+            obsidianSync: sync
+        )
+
+        XCTAssertFalse(try model.recordMeeting(
+            personId: alice.id, summary: "  ", durationText: "", channel: nil,
+            notes: MeetingNotes(), occurredAt: Date(), itemTexts: []
+        ))
+        XCTAssertTrue(sync.synced.isEmpty)
+    }
+
+    /// A failed sync is a published problem and never a failed save: the row
+    /// already landed, and a vault that cannot be reached must not un-land
+    /// it.
+    func testAFailingObsidianSyncPublishesAProblemAndKeepsTheSave() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let sync = FakeObsidianSync(
+            thrown: TomError(message: "The Obsidian folder is no longer there")
+        )
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(),
+            obsidianSync: sync
+        )
+
+        XCTAssertTrue(try model.recordMeeting(
+            personId: alice.id, summary: "Sync", durationText: "", channel: nil,
+            notes: MeetingNotes(), occurredAt: Date(), itemTexts: []
+        ))
+        let meetings = try service.listMeetings(personId: alice.id, offset: 0, limit: 20)
+        XCTAssertEqual(meetings.count, 1)
+        XCTAssertEqual(
+            model.reports.visible.map(\.text),
+            ["Obsidian sync: The Obsidian folder is no longer there"]
+        )
+    }
+
+    /// A delete syncs nothing: the file is the user's to keep, by their own
+    /// choice.
+    func testDeletingAMeetingSyncsNothing() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let alice = try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        let meeting = try service.createMeeting(
+            draft: MeetingDraft(personId: alice.id, occurredAt: Date(), summary: "Sync")
+        )
+        let sync = FakeObsidianSync()
+        let model = AppModel(
+            bridge: bridge, service: service, scheduler: FakeScheduler(),
+            obsidianSync: sync
+        )
+
+        try model.deleteMeeting(id: meeting.id)
+
+        XCTAssertTrue(sync.synced.isEmpty)
+        XCTAssertTrue(model.reports.visible.isEmpty)
+    }
+
     // MARK: - Search state (Task 13)
 
     /// The person, meeting and item all carrying the word, the shape the old app's

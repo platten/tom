@@ -30,6 +30,11 @@ Requires macOS 26.
 - **Take your 1:1s with you.** Export everything to an Excel file — one sheet
   per person, every meeting with all its notes — or draft a formatted recap
   email from a saved meeting, polished on-device if you like.
+- **Keep your 1:1s in Obsidian.** Choose a vault folder in Settings and every
+  1:1 TOM saves becomes a markdown note under `1:1/<Person>/<date>.md` —
+  written on record and on edit, with the date linked and the person tagged
+  so Obsidian's graph and search connect your 1:1s, and anything you add
+  outside TOM's marked block left untouched.
 
 ## Install
 
@@ -66,8 +71,9 @@ TOM has four screens in the sidebar, plus search:
 
 **Settings** (⌘,) holds the things TOM configures: your own email address,
 which TOM CC's on every recap email it drafts; how often it checks your
-calendar feeds (15 minutes to a day, or never); and the feeds themselves —
-add one by pasting its ICS, and refresh by hand any time.
+calendar feeds (15 minutes to a day, or never); the Obsidian folder your 1:1
+notes are written into; and the feeds themselves — add one by pasting its ICS,
+and refresh by hand any time.
 
 When a 1:1 is due to start, TOM posts a system notification (banner and sound)
 at the exact start instant. It asks once for permission at launch.

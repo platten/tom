@@ -574,6 +574,75 @@ function behind the toolbar button beside Export Backup and the File menu's
 it. A database with no 1:1s at all refuses with "No 1:1s to export yet" before
 any panel opens.
 
+## The Obsidian export
+
+The third export destination is a folder the user picks in Settings
+(`obsidian_folder`, the settings table's third key — the same machine-choice
+discipline as the recap's CC: trimmed, blank-is-nothing is the chosen-blank
+NULL row, and outside the JSON backup, because a restore lands a database and
+a folder choice belongs to the machine). The Obsidian-plugin alternative was
+considered and rejected: a plugin would have to read TOM's SQLite from inside
+Obsidian's plugin sandbox — SQL through WASM, the database's lock and WAL
+fragile under a second reader, installed per vault — to reproduce what markdown
+files do natively. Files appear in Obsidian with no plugin at all, and ride
+whatever sync the vault already runs (Obsidian Sync, iCloud, Dropbox); TOM's
+job ends at the last byte written.
+
+Each 1:1 is one file under `<folder>/1:1/<Person>/<YYYY-MM-DD>.md` — the
+person's name sanitized for paths (the two characters macOS paths cannot carry
+cleanly replaced with dashes, a blank falling back to `Unknown`), the date the
+meeting's `occurred_at` in the machine's current local calendar day, the same
+source `MonthGrid` draws from. Two meetings on one person and one day cannot
+share a file: a file already claimed by another meeting (its frontmatter's
+`tom_meeting_id`) pushes this one to `…-2.md`, `…-3.md`, and a file already
+claimed by *this* meeting is this meeting's file, wherever the walk lands.
+
+The file's contract is the reason edits survive. A file TOM creates starts
+with YAML frontmatter — title, person, date, `tags: ["1:1", "person/<slug>"]`,
+and the meeting's id — written once at creation, because Obsidian only reads
+frontmatter at position 0 and a later rewrite must not clobber tags the user
+has added; notes created before the tag shape keep their old frontmatter
+until recreated, and the body tag below reaches them through any rewrite.
+Below it, TOM's generated block lives between `<!-- tom:start -->` and
+`<!-- tom:end -->` markers: the heading — whose date is a bare ISO wikilink
+(`[[2026-03-14]]`, which resolves to the vault's daily note when it uses
+Obsidian's default format and forms the graph's date hub either way) — then
+the `#person/<slug>` tag line (the graph's person hub and the `tag:#person/…`
+search's entry), the summary line, the duration and channel line when either
+stands, then the four note sections with blank ones omitted (the recap's
+rule). A rewrite replaces only what is between the markers, so anything
+written in Obsidian outside them survives every Tom edit;
+a file TOM did not create — one the user already had at the meeting's natural
+path — is *adopted*: the block is appended (or, once the markers exist,
+rewritten between them), no frontmatter is forced onto it, and its claim
+rides inside the block as a `<!-- tom:meeting N -->` comment, since the
+frontmatter cannot. A file that cannot be read at all is left exactly where
+it is.
+
+The never-delete rule has one exception, the moved file: editing a meeting's
+date writes the new day's file, and the old file goes only while its bytes
+still equal TOM's rendering of the meeting's previous state — a file the user
+has touched since stays, and deleting the meeting itself never touches the
+vault at all. The export is one-way and deliberately so: action items live in
+TOM's Items screen and are out of scope, and nothing reads back from the
+vault.
+
+The settings section presents the feature as a single switch — off by
+default, where "off" is the absence of a folder and nothing is written —
+and the choice is written through the same door the interval and the
+address ride: the settings store first, the row moves on the yes. Turning
+the switch on opens the folder door, and choosing a folder immediately
+bulk-imports every saved 1:1 (`ObsidianSync.syncAll`, idempotent: re-running
+rewrites the marked blocks and touches nothing else), with **Sync now**
+beside it for after; turning the switch off writes the chosen-blank row and
+takes the bookmark with it, leaving the files already written to the user.
+The release build is sandboxed, so the folder's
+security-scoped bookmark rides `UserDefaults` (`obsidianFolderBookmark`) while
+the path string rides the settings table: the bookmark is an OS capability
+grant, not user data, and is made while the open panel's grant is live. A
+chosen folder that is no longer a folder is a published problem, not a
+directory TOM quietly recreates somewhere.
+
 ## Menus & keys
 
 macOS wants a menu bar, and a menu bar is where a user looks for the keys they do

@@ -24,3 +24,13 @@ thiserror = "2"
 # The Excel export's workbook writer (test read-back uses calamine, a
 # dev-dependency of tom-core only).
 rust_xlsxwriter = "0.105"
+# The storage engine: Nitrite's embedded NoSQL document store — the Rust port
+# of the long-standing Java database. Fjall is the persistent LSM-tree
+# backend. Pinned to the 1.0 line. Search is a controlled scan over the
+# documents (see `repository::search`), which keeps the FTS5-era semantics —
+# prefix matching, diacritic folding, `<mark>` snippets — exactly, without a
+# second indexing engine to keep in step.
+nitrite = "1.0.2"
+nitrite_fjall_adapter = "1.0.2"
+# Diacritic folding for search (the old FTS5 ran `remove_diacritics 2`).
+unicode-normalization = "0.1"

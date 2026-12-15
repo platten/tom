@@ -177,6 +177,14 @@ pub enum Request {
         #[serde(default)]
         email: Option<String>,
     },
+    /// The chosen Obsidian vault folder, or null when nobody has chosen one —
+    /// TOM's 1:1 markdown export stays off until a folder is picked. A
+    /// settings read — like the address, outside the JSON backup.
+    ObsidianFolder {},
+    SetObsidianFolder {
+        #[serde(default)]
+        folder: Option<String>,
+    },
     NextEventForPerson {
         person_id: i64,
     },
@@ -399,6 +407,11 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         UserEmail {} => wire(service.user_email()?),
         SetUserEmail { email } => {
             service.set_user_email(email.as_deref())?;
+            Ok(Value::Null)
+        }
+        ObsidianFolder {} => wire(service.obsidian_folder()?),
+        SetObsidianFolder { folder } => {
+            service.set_obsidian_folder(folder.as_deref())?;
             Ok(Value::Null)
         }
         NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),

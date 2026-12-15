@@ -288,6 +288,21 @@ public final class TomService: @unchecked Sendable {
         try callVoid("set_user_email", params(("email", email)))
     }
 
+    /// The chosen Obsidian folder's path — where TOM writes its 1:1 markdown
+    /// notes — or nil when nobody has chosen one, which is how the export
+    /// stays off. Like the address, a machine choice kept out of the JSON
+    /// backup: a restore leaves it alone.
+    public func obsidianFolder() throws -> String? {
+        try callOptional("obsidian_folder")
+    }
+
+    /// Records the folder choice. Blank-is-nothing: nil (or a whitespace-only
+    /// string, cleaned core-side) writes the chosen-blank row, so turning the
+    /// export off is a chosen "no folder", never a deleted row.
+    public func setObsidianFolder(_ folder: String?) throws {
+        try callVoid("set_obsidian_folder", params(("folder", folder)))
+    }
+
     /// The next not-yet-started event matched to a person, or nil — the
     /// sooner of a stored row and the person's own composed occurrence.
     public func nextEventForPerson(personId: Int64) throws -> CalendarEvent? {

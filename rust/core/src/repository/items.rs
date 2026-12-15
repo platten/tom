@@ -1,230 +1,273 @@
 use std::str::FromStr;
 
-use chrono::Utc;
-use rusqlite::{Connection, params};
+use chrono::{DateTime, Utc};
+use nitrite::collection::Document;
+use nitrite::errors::NitriteResult;
+use nitrite::filter::field;
 
-use crate::domain::{ActionItem, ItemStatus, fmt_dt, parse_dt};
+use crate::db::{ACTION_ITEMS, Store, all_documents};
+use crate::domain::{ActionItem, ItemStatus, fmt_dt};
 use crate::error::{Result, TomError};
-use crate::repository::{people, required_text};
+use crate::repository::{
+    get_bool, get_doc, get_dt, get_i64, get_opt_dt, get_opt_i64, get_opt_str, get_str, next_id,
+    people, put_opt_i64, put_opt_str, required_text,
+};
 
-pub(crate) const COLS: &str = "id, person_id, source_meeting_id, text, status, comment, \
-                    carried_from_id, carry_count, pinned, done_at, created_at, updated_at";
+/// The document a fresh open item starts as — `create` and `carry`'s clone
+/// both start here; the carry adds its link fields on top. Built from domain
+/// values only, so it lives inside transaction closures too.
+pub(crate) fn fresh_item_doc(
+    id: i64,
+    person_id: i64,
+    source_meeting_id: Option<i64>,
+    text: &str,
+    now: DateTime<Utc>,
+) -> NitriteResult<Document> {
+    let mut doc = Document::new();
+    doc.put("id", id)?;
+    doc.put("person_id", person_id)?;
+    put_opt_i64(&mut doc, "source_meeting_id", source_meeting_id)?;
+    doc.put("text", text.to_string())?;
+    doc.put("status", "open")?;
+    put_opt_str(&mut doc, "comment", None)?;
+    put_opt_i64(&mut doc, "carried_from_id", None)?;
+    doc.put("carry_count", 0_i64)?;
+    doc.put("pinned", false)?;
+    put_opt_str(&mut doc, "done_at", None)?;
+    doc.put("created_at", fmt_dt(now))?;
+    doc.put("updated_at", fmt_dt(now))?;
+    Ok(doc)
+}
 
-/// One row of `COLS` read into an `ActionItem`, by column name — shared with
-/// `search.rs`'s joined query, since qualified selects report bare column
-/// names. `pinned` rides rusqlite's INTEGER→bool mapping, which is the same
-/// 0/1 that `i64::from` writes on the way in.
-pub(crate) fn row_to_item(r: &rusqlite::Row) -> Result<ActionItem> {
+/// An item as a stored document — every key set, absent optionals `Null`.
+pub(crate) fn item_to_doc(item: &ActionItem) -> NitriteResult<Document> {
+    let mut doc = Document::new();
+    doc.put("id", item.id)?;
+    doc.put("person_id", item.person_id)?;
+    put_opt_i64(&mut doc, "source_meeting_id", item.source_meeting_id)?;
+    doc.put("text", item.text.clone())?;
+    doc.put("status", item.status.as_str())?;
+    put_opt_str(&mut doc, "comment", item.comment.as_deref())?;
+    put_opt_i64(&mut doc, "carried_from_id", item.carried_from_id)?;
+    doc.put("carry_count", item.carry_count)?;
+    doc.put("pinned", item.pinned)?;
+    put_opt_str(&mut doc, "done_at", item.done_at.map(fmt_dt).as_deref())?;
+    doc.put("created_at", fmt_dt(item.created_at))?;
+    doc.put("updated_at", fmt_dt(item.updated_at))?;
+    Ok(doc)
+}
+
+/// A stored document read back into an `ActionItem` — the old row mapper's
+/// shape, key for key.
+pub(crate) fn doc_to_item(doc: &Document) -> Result<ActionItem> {
     Ok(ActionItem {
-        id: r.get("id")?,
-        person_id: r.get("person_id")?,
-        source_meeting_id: r.get("source_meeting_id")?,
-        text: r.get("text")?,
-        status: ItemStatus::from_str(&r.get::<_, String>("status")?)?,
-        comment: r.get("comment")?,
-        carried_from_id: r.get("carried_from_id")?,
-        carry_count: r.get("carry_count")?,
-        pinned: r.get("pinned")?,
-        done_at: r.get::<_, Option<String>>("done_at")?.as_deref().map(parse_dt).transpose()?,
-        created_at: parse_dt(&r.get::<_, String>("created_at")?)?,
-        updated_at: parse_dt(&r.get::<_, String>("updated_at")?)?,
+        id: get_i64(doc, "id")?,
+        person_id: get_i64(doc, "person_id")?,
+        source_meeting_id: get_opt_i64(doc, "source_meeting_id")?,
+        text: get_str(doc, "text")?,
+        status: ItemStatus::from_str(&get_str(doc, "status")?)?,
+        comment: get_opt_str(doc, "comment")?,
+        carried_from_id: get_opt_i64(doc, "carried_from_id")?,
+        carry_count: get_i64(doc, "carry_count")?,
+        pinned: get_bool(doc, "pinned")?,
+        done_at: get_opt_dt(doc, "done_at")?,
+        created_at: get_dt(doc, "created_at")?,
+        updated_at: get_dt(doc, "updated_at")?,
     })
 }
 
-fn fetch_all(conn: &Connection, sql: &str, ps: &[&dyn rusqlite::ToSql]) -> Result<Vec<ActionItem>> {
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_and_then(rusqlite::params_from_iter(ps.iter()), row_to_item)?;
-    // query_and_then folds stepping errors into the mapper's own through
-    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
-    rows.collect()
+/// All items of a collection as domain values, in storage order.
+fn all_items(store: &Store) -> Result<Vec<ActionItem>> {
+    all_documents(store, ACTION_ITEMS)?
+        .iter()
+        .map(doc_to_item)
+        .collect()
 }
 
 pub fn create(
-    conn: &Connection,
+    store: &Store,
     person_id: i64,
     source_meeting_id: Option<i64>,
     text: &str,
 ) -> Result<ActionItem> {
     let text = required_text(text, "action item")?;
-    if !people::person_exists(conn, person_id)? {
+    if !people::person_exists(store, person_id)? {
         return Err(TomError::NotFound { entity: "person", id: person_id });
     }
     let now = Utc::now();
-    conn.execute(
-        "INSERT INTO action_items (person_id, source_meeting_id, text, status, carry_count,
-                                   pinned, created_at, updated_at)
-         VALUES (?1, ?2, ?3, 'open', 0, 0, ?4, ?5)",
-        params![person_id, source_meeting_id, text, fmt_dt(now), fmt_dt(now)],
-    )?;
-    get(conn, conn.last_insert_rowid())
+    let id = next_id(store, ACTION_ITEMS)?;
+    store.collection(ACTION_ITEMS)?.insert(fresh_item_doc(
+        id,
+        person_id,
+        source_meeting_id,
+        &text,
+        now,
+    )?)?;
+    get(store, id)
 }
 
-/// Re-inserting a backed-up item: status, `done_at`, carry chain and pin all
-/// come from the file, where `create` would have started a fresh open item.
-/// See `people::restore`.
-pub fn restore(conn: &Connection, item: &ActionItem) -> Result<()> {
-    conn.execute(
-        "INSERT INTO action_items (id, person_id, source_meeting_id, text, status, comment,
-                                    carried_from_id, carry_count, pinned, done_at, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![
-            item.id,
-            item.person_id,
-            item.source_meeting_id,
-            item.text,
-            item.status.as_str(),
-            item.comment,
-            item.carried_from_id,
-            item.carry_count,
-            i64::from(item.pinned),
-            item.done_at.map(fmt_dt),
-            fmt_dt(item.created_at),
-            fmt_dt(item.updated_at)
-        ],
-    )?;
-    Ok(())
+pub fn get(store: &Store, id: i64) -> Result<ActionItem> {
+    Ok(doc_to_item(&get_doc(store, ACTION_ITEMS, id, "action item")?)?)
 }
 
-pub fn get(conn: &Connection, id: i64) -> Result<ActionItem> {
-    let sql = format!("SELECT {COLS} FROM action_items WHERE id = ?1");
-    fetch_all(conn, &sql, &[&id])?
+/// `ORDER BY pinned DESC, carry_count DESC, created_at ASC` — the open
+/// listing's shape, kept key for key.
+fn sort_open(items: &mut [ActionItem]) {
+    items.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then(b.carry_count.cmp(&a.carry_count))
+            .then(a.created_at.cmp(&b.created_at))
+    });
+}
+
+pub fn list_open_all(store: &Store) -> Result<Vec<ActionItem>> {
+    let mut items: Vec<ActionItem> = all_items(store)?
         .into_iter()
-        .next()
-        .ok_or(TomError::NotFound { entity: "action item", id })
+        .filter(|i| i.status == ItemStatus::Open)
+        .collect();
+    sort_open(&mut items);
+    Ok(items)
 }
 
-pub fn list_open_all(conn: &Connection) -> Result<Vec<ActionItem>> {
-    let sql = format!(
-        "SELECT {COLS} FROM action_items WHERE status = 'open'
-         ORDER BY pinned DESC, carry_count DESC, created_at ASC"
-    );
-    fetch_all(conn, &sql, &[])
-}
-
-pub fn list_open_for_person(conn: &Connection, person_id: i64) -> Result<Vec<ActionItem>> {
-    let sql = format!(
-        "SELECT {COLS} FROM action_items WHERE status = 'open' AND person_id = ?1
-         ORDER BY pinned DESC, carry_count DESC, created_at ASC"
-    );
-    fetch_all(conn, &sql, &[&person_id])
+pub fn list_open_for_person(store: &Store, person_id: i64) -> Result<Vec<ActionItem>> {
+    let mut items: Vec<ActionItem> = all_items(store)?
+        .into_iter()
+        .filter(|i| i.status == ItemStatus::Open && i.person_id == person_id)
+        .collect();
+    sort_open(&mut items);
+    Ok(items)
 }
 
 /// Completed items, most recently done first — the view a "reopen" affordance
-/// needs; open listings deliberately hide them.
-pub fn list_done_for_person(conn: &Connection, person_id: i64) -> Result<Vec<ActionItem>> {
-    let sql = format!(
-        "SELECT {COLS} FROM action_items WHERE status = 'done' AND person_id = ?1
-         ORDER BY done_at DESC, id DESC"
-    );
-    fetch_all(conn, &sql, &[&person_id])
+/// needs; open listings deliberately hide them. `done_at DESC` puts the
+/// never-done last, the way the old ordering left NULLs.
+pub fn list_done_for_person(store: &Store, person_id: i64) -> Result<Vec<ActionItem>> {
+    let mut items: Vec<ActionItem> = all_items(store)?
+        .into_iter()
+        .filter(|i| i.status == ItemStatus::Done && i.person_id == person_id)
+        .collect();
+    items.sort_by(|a, b| b.done_at.cmp(&a.done_at).then(b.id.cmp(&a.id)));
+    Ok(items)
 }
 
 /// Every item regardless of status — the export path shows done and carried
 /// rows too, unlike the open listings.
-pub fn list_all(conn: &Connection) -> Result<Vec<ActionItem>> {
-    let sql = format!("SELECT {COLS} FROM action_items ORDER BY id ASC");
-    fetch_all(conn, &sql, &[])
+pub fn list_all(store: &Store) -> Result<Vec<ActionItem>> {
+    let mut items = all_items(store)?;
+    items.sort_by_key(|i| i.id);
+    Ok(items)
 }
 
-pub fn open_count_for_person(conn: &Connection, person_id: i64) -> Result<i64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM action_items WHERE status = 'open' AND person_id = ?1",
-        params![person_id],
-        |r| r.get(0),
-    )?)
+pub fn open_count_for_person(store: &Store, person_id: i64) -> Result<i64> {
+    Ok(all_items(store)?
+        .into_iter()
+        .filter(|i| i.status == ItemStatus::Open && i.person_id == person_id)
+        .count() as i64)
 }
 
-pub fn complete(conn: &Connection, id: i64) -> Result<ActionItem> {
-    let item = get(conn, id)?;
+pub fn complete(store: &Store, id: i64) -> Result<ActionItem> {
+    let item = get(store, id)?;
     if item.status != ItemStatus::Open {
         return Err(TomError::Validation("only open items can be completed".into()));
     }
     let now = fmt_dt(Utc::now());
-    conn.execute(
-        "UPDATE action_items SET status = 'done', done_at = ?1, updated_at = ?2 WHERE id = ?3",
-        params![now, now, id],
-    )?;
-    get(conn, id)
+    let mut update = Document::new();
+    update.put("status", "done")?;
+    put_opt_str(&mut update, "done_at", Some(&now))?;
+    update.put("updated_at", now)?;
+    let result = store.collection(ACTION_ITEMS)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
+        return Err(TomError::NotFound { entity: "action item", id });
+    }
+    get(store, id)
 }
 
-pub fn reopen(conn: &Connection, id: i64) -> Result<ActionItem> {
-    let item = get(conn, id)?;
+pub fn reopen(store: &Store, id: i64) -> Result<ActionItem> {
+    let item = get(store, id)?;
     if item.status != ItemStatus::Done {
         return Err(TomError::Validation("only done items can be reopened".into()));
     }
-    conn.execute(
-        "UPDATE action_items SET status = 'open', done_at = NULL, updated_at = ?1 WHERE id = ?2",
-        params![fmt_dt(Utc::now()), id],
-    )?;
-    get(conn, id)
+    let mut update = Document::new();
+    update.put("status", "open")?;
+    // The cleared `done_at` is the Null the readers answer `None` for.
+    put_opt_str(&mut update, "done_at", None)?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(ACTION_ITEMS)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
+        return Err(TomError::NotFound { entity: "action item", id });
+    }
+    get(store, id)
 }
 
 /// Defer an open item into the next 1:1: the original flips to `carried` and a
-/// fresh open clone links back via `carried_from_id` with an incremented count.
-pub fn carry(conn: &Connection, id: i64) -> Result<ActionItem> {
-    let item = get(conn, id)?;
+/// fresh open clone links back via `carried_from_id` with an incremented
+/// count. Both writes happen in one transaction, the all-or-nothing shape the
+/// old `unchecked_transaction` gave.
+pub fn carry(store: &Store, id: i64) -> Result<ActionItem> {
+    let item = get(store, id)?;
     if item.status != ItemStatus::Open {
         return Err(TomError::Validation("only open items can be carried".into()));
     }
     let now = Utc::now();
-    let tx = conn.unchecked_transaction()?;
-    tx.execute(
-        "INSERT INTO action_items (person_id, source_meeting_id, text, status, carried_from_id,
-                                   carry_count, pinned, created_at, updated_at)
-         VALUES (?1, ?2, ?3, 'open', ?4, ?5, 0, ?6, ?7)",
-        params![
+    let new_id = next_id(store, ACTION_ITEMS)?;
+    store.transaction(|tx| {
+        let collection = tx.collection(ACTION_ITEMS)?;
+        // The clone: a fresh open item linked back to the original.
+        let mut clone = fresh_item_doc(
+            new_id,
             item.person_id,
             item.source_meeting_id,
-            item.text,
-            id,
-            item.carry_count + 1,
-            fmt_dt(now),
-            fmt_dt(now)
-        ],
-    )?;
-    let new_id = tx.last_insert_rowid();
-    tx.execute(
-        "UPDATE action_items SET status = 'carried', updated_at = ?1 WHERE id = ?2",
-        params![fmt_dt(now), id],
-    )?;
-    tx.commit()?;
-    get(conn, new_id)
+            &item.text,
+            now,
+        )?;
+        put_opt_i64(&mut clone, "carried_from_id", Some(id))?;
+        clone.put("carry_count", item.carry_count + 1)?;
+        collection.insert(clone)?;
+        // The original flips to `carried`.
+        let mut update = Document::new();
+        update.put("status", "carried")?;
+        update.put("updated_at", fmt_dt(now))?;
+        collection.update(field("id").eq(id), &update)?;
+        Ok(())
+    })?;
+    get(store, new_id)
 }
 
-/// Sets the item's free-form note; a blank after trim stores `NULL`, which
-/// is what makes "cleared" and "never had one" the same readable state.
-pub fn set_comment(conn: &Connection, id: i64, comment: &str) -> Result<ActionItem> {
+/// Sets the item's free-form note; a blank after trim stores Null, which is
+/// what makes "cleared" and "never had one" the same readable state.
+pub fn set_comment(store: &Store, id: i64, comment: &str) -> Result<ActionItem> {
     let comment = comment.trim();
     let comment: Option<String> = (!comment.is_empty()).then(|| comment.to_string());
-    let n = conn.execute(
-        "UPDATE action_items SET comment = ?1, updated_at = ?2 WHERE id = ?3",
-        params![comment, fmt_dt(Utc::now()), id],
-    )?;
-    if n == 0 {
+    let mut update = Document::new();
+    put_opt_str(&mut update, "comment", comment.as_deref())?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(ACTION_ITEMS)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
         return Err(TomError::NotFound { entity: "action item", id });
     }
-    get(conn, id)
+    get(store, id)
 }
 
-pub fn set_pinned(conn: &Connection, id: i64, pinned: bool) -> Result<ActionItem> {
-    let n = conn.execute(
-        "UPDATE action_items SET pinned = ?1, updated_at = ?2 WHERE id = ?3",
-        params![i64::from(pinned), fmt_dt(Utc::now()), id],
-    )?;
-    if n == 0 {
+pub fn set_pinned(store: &Store, id: i64, pinned: bool) -> Result<ActionItem> {
+    let mut update = Document::new();
+    update.put("pinned", pinned)?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(ACTION_ITEMS)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
         return Err(TomError::NotFound { entity: "action item", id });
     }
-    get(conn, id)
+    get(store, id)
 }
 
-pub fn edit_text(conn: &Connection, id: i64, text: &str) -> Result<ActionItem> {
+pub fn edit_text(store: &Store, id: i64, text: &str) -> Result<ActionItem> {
     let text = required_text(text, "action item")?;
-    let n = conn.execute(
-        "UPDATE action_items SET text = ?1, updated_at = ?2 WHERE id = ?3",
-        params![text, fmt_dt(Utc::now()), id],
-    )?;
-    if n == 0 {
+    let mut update = Document::new();
+    update.put("text", text)?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(ACTION_ITEMS)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
         return Err(TomError::NotFound { entity: "action item", id });
     }
-    get(conn, id)
+    get(store, id)
 }
