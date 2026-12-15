@@ -9,10 +9,8 @@ edition = "2024"
 [workspace.dependencies]
 chrono = { version = "0.4", features = ["clock", "serde"] }
 chrono-tz = "0.10"
-# Pinned to match rusqlite_migration's direct dependency: both crates link
-# libsqlite3-sys (cargo `links` allows only one copy), so the versions must unify.
+# SQLite is only used to read the one-time legacy import.
 rusqlite = { version = "0.40", features = ["bundled"] }
-rusqlite_migration = "2"
 # `derive` for the backup reader (restore): the export writes JSON by hand with
 # `json!`, the restore needs the mirror-image deserializers.
 serde = { version = "1", features = ["derive"] }

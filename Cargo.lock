@@ -1592,16 +1592,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rusqlite_migration"
-version = "2.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03451d4dc523c0a96d9e412c574670b3f5f184c3988b77a435876be25477bbd3"
-dependencies = [
- "log",
- "rusqlite",
-]
-
-[[package]]
 name = "rust_xlsxwriter"
 version = "0.105.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1942,7 +1932,6 @@ dependencies = [
  "nitrite_fjall_adapter",
  "proptest",
  "rusqlite",
- "rusqlite_migration",
  "rust_xlsxwriter",
  "serde",
  "serde_json",

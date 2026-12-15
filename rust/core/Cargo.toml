@@ -8,7 +8,6 @@ description = "TOM core: domain, persistence, and business logic for the 1:1 mee
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 rusqlite = { workspace = true }
-rusqlite_migration = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
