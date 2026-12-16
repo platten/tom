@@ -141,24 +141,35 @@ fn match_count(terms: &[String], tokens: &[String]) -> usize {
 }
 
 /// The `<mark>`-marked window of where the query hit — the old
-/// `snippet(..., -1, '<mark>', '</mark>', '…', 12)` shape: a run of at most
-/// twelve tokens starting at the first match, matched tokens wrapped, `…`
-/// where the window cut text away. Matched tokens are written as the
-/// document spelled them; the fold is what matched, not what is shown.
+/// `snippet(..., -1, '<mark>', '</mark>', '…', 12)` shape, measured against
+/// FTS5 itself: a text of at most twelve tokens comes back whole, and a
+/// longer one gives a twelve-token window pinned to the start while the
+/// match sits inside the first twelve tokens, sliding to five tokens before
+/// the match beyond that and clamped to the text's end. `…` marks each end
+/// the window truly cut. Matched tokens are written as the document spelled
+/// them; the fold is what matched, not what is shown.
 fn snippet_for(terms: &[String], text: &str) -> String {
+    const BUDGET: usize = 12;
     let tokens = token_pairs(text);
     let Some(first) = tokens.iter().position(|(_, folded)| {
         terms.iter().any(|term| folded.starts_with(term.as_str()))
     }) else {
         return String::new();
     };
-    let end = (first + 12).min(tokens.len());
+    let (start, end) = if tokens.len() <= BUDGET {
+        (0, tokens.len())
+    } else if first < BUDGET {
+        (0, BUDGET)
+    } else {
+        let start = (first - 5).min(tokens.len() - BUDGET);
+        (start, start + BUDGET)
+    };
     let mut out = String::new();
-    if first > 0 {
+    if start > 0 {
+        // FTS5 pins the ellipsis to its token — "…mu", never "… mu".
         out.push('…');
-        out.push(' ');
     }
-    for (i, (original, folded)) in tokens[first..end].iter().enumerate() {
+    for (i, (original, folded)) in tokens[start..end].iter().enumerate() {
         if i > 0 {
             out.push(' ');
         }
@@ -171,10 +182,27 @@ fn snippet_for(terms: &[String], text: &str) -> String {
         }
     }
     if end < tokens.len() {
-        out.push(' ');
         out.push('…');
     }
     out
+}
+
+/// The part a snippet draws from: the one holding the most token matches,
+/// ties to the earliest. FTS5 indexed each column on its own and
+/// `snippet(-1)` drew from the column with the most matches, so the scan
+/// picks the same part — the summary and the blank fields do not leak into
+/// a note's snippet. A hit is only reported when some part matches (the
+/// join separates parts with a newline, so no token spans two), which makes
+/// the fallback unreachable; the joined text stands in for it.
+fn snippet_part<'a>(terms: &[String], parts: &[&'a str], joined: &'a str) -> &'a str {
+    let mut best: Option<(usize, &str)> = None;
+    for part in parts {
+        let matches = match_count(terms, &fold_tokens(part));
+        if matches > 0 && best.map_or(true, |(b, _)| matches > b) {
+            best = Some((matches, part));
+        }
+    }
+    best.map_or(joined, |(_, part)| part)
 }
 
 /// Rank one section: primary-field matches first, then total matches, then
@@ -223,7 +251,10 @@ fn search_people(store: &Store, terms: &[String], limit: i64) -> Result<Vec<Pers
         if !text_matches(terms, &tokens) {
             continue;
         }
-        let snippet = snippet_for(terms, &text);
+        let snippet = snippet_for(
+            terms,
+            snippet_part(terms, &[person.name.as_str(), person.notes.as_str()], &text),
+        );
         let primary = match_count(terms, &fold_tokens(&person.name));
         let total = match_count(terms, &tokens);
         let id = person.id;
@@ -244,7 +275,10 @@ fn search_meetings(store: &Store, terms: &[String], limit: i64) -> Result<Vec<Me
         if !text_matches(terms, &tokens) {
             continue;
         }
-        let snippet = snippet_for(terms, &text);
+        let parts: Vec<&str> = std::iter::once(meeting.summary.as_str())
+            .chain(meeting.fields.iter().map(|f| f.value.as_str()))
+            .collect();
+        let snippet = snippet_for(terms, snippet_part(terms, &parts, &text));
         let primary = match_count(terms, &fold_tokens(&meeting.summary));
         let total = match_count(terms, &tokens);
         let id = meeting.id;
@@ -312,8 +346,47 @@ mod tests {
         // The mark wraps the token as the document spelled it — the fold is
         // what matched, not what is shown, the way the old FTS5 snippet did.
         assert!(snippet.contains("<mark>Grace</mark>"), "{snippet}");
-        // The window starts at the first match, cut with an ellipsis before.
-        assert!(snippet.starts_with('…'), "{snippet}");
+        // Seven tokens fit the twelve-token budget whole, so the snippet is
+        // the whole text with no ellipsis — measured against FTS5 itself,
+        // which returned the entire short column.
+        assert_eq!(snippet, "Ada <mark>Grace</mark> Hopper compiled the first compiler");
+    }
+
+    #[test]
+    fn snippets_keep_the_words_before_the_match() {
+        let terms = vec!["revenue".to_string()];
+        // The UI suite's case, byte for byte: a five-token note with the
+        // match third in. The ported window used to anchor at the first
+        // match and cut "Talked about the" behind a leading ellipsis; FTS5
+        // returned the whole column, and the screen must still show every
+        // word of the sentence.
+        let snippet = snippet_for(&terms, "Talked about the revenue deck");
+        assert_eq!(snippet, "Talked about the <mark>revenue</mark> deck");
+    }
+
+    #[test]
+    fn the_snippet_window_follows_the_fts5_shape() {
+        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi revenue rho sigma tau upsilon phi chi psi omega";
+        // Twenty-five tokens, the match at index 16: the window slides to
+        // five tokens before the match, cut at both ends.
+        let terms = vec!["revenue".to_string()];
+        assert_eq!(
+            snippet_for(&terms, long),
+            "…mu nu xi omicron pi <mark>revenue</mark> rho sigma tau upsilon phi chi…"
+        );
+        // The match at index 11 sits inside the first twelve tokens, so the
+        // window stays pinned to the start — cut after, not before.
+        let terms = vec!["mu".to_string()];
+        assert_eq!(
+            snippet_for(&terms, long),
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda <mark>mu</mark>…"
+        );
+        // A match at the text's end clamps the window to the last twelve.
+        let terms = vec!["omega".to_string()];
+        assert_eq!(
+            snippet_for(&terms, long),
+            "…xi omicron pi revenue rho sigma tau upsilon phi chi psi <mark>omega</mark>"
+        );
     }
 
     #[test]

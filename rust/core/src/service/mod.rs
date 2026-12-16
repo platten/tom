@@ -2054,6 +2054,33 @@ mod tests {
     }
 
     #[test]
+    fn the_snippet_draws_from_the_part_that_matched() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        // The UI suite's seed shape: the summary plus one note field
+        // carrying the word, the other three fields blank.
+        svc.create_meeting(&MeetingDraft {
+            fields: fields_with_other_notes("Talked about the revenue deck"),
+            ..meeting(ada.id, "Coffee chat")
+        })
+        .unwrap();
+
+        let r = svc.search("revenue", 10).unwrap();
+        // FTS5 indexed each column on its own and `snippet(-1)` drew from
+        // the column with the most matches; the scan picks the same part,
+        // so the summary and the blank fields do not leak into the snippet.
+        assert_eq!(r.meetings[0].snippet, "Talked about the <mark>revenue</mark> deck");
+
+        // A person's snippet comes from the matched column too — her name
+        // holds no part of the word.
+        let mut d = draft("Bob", Cadence::None);
+        d.notes = "Follows the revenue pipeline".into();
+        svc.create_person(&d).unwrap();
+        let r = svc.search("revenue", 10).unwrap();
+        assert_eq!(r.people[0].snippet, "Follows the <mark>revenue</mark> pipeline");
+    }
+
+    #[test]
     fn search_excludes_archived_people_but_keeps_history() {
         let svc = Service::open_in_memory().unwrap();
         let zoe = svc.create_person(&draft("Zoe", Cadence::None)).unwrap();
