@@ -1163,7 +1163,10 @@ same scripts the local loop uses rather than re-implementing it:
   signed, notarized and stapled, since the ticket it carries binds to the
   outer artifact the recipient downloads — then publishes the DMG without
   ever deleting the live artifact first: the DMG is staged beside its name
-  (`.new`, same filesystem) and moved into place only after signing,
+  under a dot-prefixed `.staging.dmg` name (same filesystem — the extension
+  is what lets `stapler` recognize the file's type; a bare `.new` name read
+  as a generic Document and was refused, exit 66) and moved into place only
+  after signing,
   notarization and stapling all pass, and the release upload stages a
   distinctly named asset, verifies it landed, and only then replaces the
   real-name asset — with the documented residual that `gh` has no atomic
