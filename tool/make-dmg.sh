@@ -30,7 +30,13 @@ out="$root/dist/tom-$version.dmg"
 # renamed over it only after signing, notarization and stapling have passed —
 # the live DMG is never deleted before its replacement exists and is proven
 # (diskutil cannot write over an existing file, hence the staging name).
-staged="$out.new"
+# The staging name must END IN .dmg: stapler infers the file type from the
+# extension, and a `.new` suffix resolves as a generic Document —
+# "Stapler is incapable of working with Document files" (exit 66, witnessed
+# on the v0.9.1 run). The dot prefix and `.staging` keep it unmistakably a
+# staging file that can never collide with the release name
+# dist/tom-<version>.dmg.
+staged="$root/dist/.tom-$version.staging.dmg"
 # diskutil needs the destination's directory to exist; a clean machine has
 # no dist/ (it is gitignored), so the image creation died on the first run
 # anywhere but a machine with a leftover one. A dry run writes nothing.
