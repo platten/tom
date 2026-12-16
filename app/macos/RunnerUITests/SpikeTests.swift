@@ -55,15 +55,17 @@ final class SpikeTests: XCTestCase {
     }
 
     /// Are launch-environment hooks honored across the process boundary — the
-    /// seam every later flow test isolates its database behind?
+    /// seam every later flow test isolates its database behind? The store is
+    /// the Nitrite directory inside the hook directory, the layout
+    /// `openDefaultTom` opens and `HooksTests` pins.
     func testEnvironmentHookHonored() throws {
         let directory = scratchDirectory()
         let app = TomAppSession.launch(dbDirectory: directory)
         defer { app.terminate() }
-        let database = directory.appendingPathComponent("tom.db")
+        let store = directory.appendingPathComponent("nitrite", isDirectory: true)
         XCTAssertTrue(
-            FileManager.default.fileExists(atPath: database.path),
-            "TOM_TEST_DB_DIR must move the database into \(directory.path)"
+            FileManager.default.fileExists(atPath: store.path),
+            "TOM_TEST_DB_DIR must move the Nitrite store into \(store.path)"
         )
     }
 
