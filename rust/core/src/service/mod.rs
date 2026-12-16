@@ -83,10 +83,19 @@ impl Service {
 
     /// Open a file-backed database at `path` — a *directory* holding the
     /// store's files, not a single file. The one-time legacy import runs off
-    /// this path (see `repository::import`), marker-guarded.
+    /// this path (see `repository::import`), marker-guarded, and the first
+    /// launch writes the schema file beside the store (see
+    /// `Schema::ensure_default_file`) so there is always a file to edit.
     pub fn open_file(path: &Path) -> Result<Self> {
         let store = Store::open_file(path)?;
         repository::import::import_legacy_if_present(&store)?;
+        // First-launch layout: `schema.json` beside the store, holding the
+        // built-in default. An existing file — edited or unusable — is never
+        // rewritten, and a refusal to write here does not brick the open:
+        // with no file the default schema applies, exactly as before.
+        if let Some(dir) = path.parent() {
+            let _ = Schema::ensure_default_file(&dir.join("schema.json"));
+        }
         Ok(Self {
             store: Arc::new(Mutex::new(store)),
             path: Some(path.to_path_buf()),
@@ -2220,5 +2229,37 @@ mod tests {
         assert_eq!(p.series_time.as_deref(), Some("10:30"));
         let dates = crate::repository::skips::dates_for(&fresh.store(), ada.id).unwrap();
         assert_eq!(dates, vec![date(2026, 7, 16), date(2026, 7, 23)]);
+    }
+
+    #[test]
+    fn the_first_launch_writes_the_schema_file_beside_the_store() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = dir.path().join("nitrite");
+        let svc = Service::open_file(&store).unwrap();
+
+        // First launch: schema.json appears beside the store, holding the
+        // built-in schema — and the reader answers it without a warning.
+        let path = dir.path().join("schema.json");
+        assert!(path.is_file(), "first launch must write schema.json");
+        let (schema, warning) = svc.schema();
+        assert_eq!(schema, Schema::default_schema());
+        assert_eq!(warning, None);
+
+        // A hand edit is what the next open answers — the file is never
+        // rewritten over the user's words. Fjall holds an exclusive lock, so
+        // the first service must go before the reopen (the pattern
+        // `the_snapshot_undoes_a_restore_through_the_ordinary_restore_path`
+        // uses).
+        std::fs::write(
+            &path,
+            r#"{"fields": [{"key": "wins", "label": "Wins", "email": false}]}"#,
+        )
+        .unwrap();
+        drop(svc);
+        let reopened = Service::open_file(&store).unwrap();
+        let (schema, warning) = reopened.schema();
+        assert_eq!(warning, None);
+        assert_eq!(schema.fields.len(), 1);
+        assert_eq!(schema.fields[0].key, "wins");
     }
 }

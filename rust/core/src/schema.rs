@@ -9,6 +9,7 @@
 //! ignored schema edit would be worse than a loud one.
 
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -72,6 +73,48 @@ impl Schema {
                     "The schema file could not be used ({detail}); the default schema is in effect."
                 )),
             ),
+        }
+    }
+
+    /// Write the default schema to `path` when no file is there yet — the
+    /// first-launch layout, where `schema.json` appears beside the database so
+    /// there is always a file to edit. An existing file is never touched: a
+    /// hand-edited schema stays as the user wrote it, and an unusable one
+    /// stays unusable so the warning path can still name it.
+    ///
+    /// The publish is atomic: the bytes land in a sibling temp file first,
+    /// then `link` puts them in place — `link` fails when the destination
+    /// appeared in the meantime, the same never-clobber guarantee a plain
+    /// create would give, and a write that dies half-way leaves the temp
+    /// behind, never a partial `schema.json` for later launches to trip on.
+    pub fn ensure_default_file(path: &Path) -> std::io::Result<()> {
+        if path.exists() {
+            return Ok(());
+        }
+        let mut body = serde_json::to_string_pretty(&Self::default_schema()).map_err(|e| {
+            std::io::Error::other(format!(
+                "the default schema could not be serialized: {e}"
+            ))
+        })?;
+        body.push('\n');
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let tmp = path.with_file_name(format!(
+            "{}-{}-{stamp}.tmp",
+            path.file_name().and_then(|n| n.to_str()).unwrap_or("schema.json"),
+            std::process::id()
+        ));
+        let published = std::fs::write(&tmp, &body).and_then(|()| std::fs::hard_link(&tmp, path));
+        let _ = std::fs::remove_file(&tmp);
+        match published {
+            Ok(()) => Ok(()),
+            // The destination appeared between the check above and the link —
+            // another open won the race; its file stands and ours is gone.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(e),
         }
     }
 
@@ -153,6 +196,51 @@ mod tests {
         let (schema, warning) = Schema::load(&dir.path().join("schema.json"));
         assert_eq!(schema.fields, default_fields());
         assert_eq!(warning, None);
+    }
+
+    #[test]
+    fn ensure_default_file_writes_the_builtin_once_and_never_rewrites() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("schema.json");
+
+        // First launch: the file appears, holding the built-in schema.
+        Schema::ensure_default_file(&path).unwrap();
+        let (schema, warning) = Schema::load(&path);
+        assert_eq!(schema, Schema::default_schema());
+        assert_eq!(warning, None);
+
+        // A hand edit survives every later open — the file is never rewritten.
+        let edited = r#"{"fields": [{"key": "wins", "label": "Wins"}]}"#;
+        std::fs::write(&path, edited).unwrap();
+        Schema::ensure_default_file(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), edited);
+
+        // An unusable file stays unusable: the warning path owns it, not this.
+        std::fs::write(&path, "{ not json").unwrap();
+        Schema::ensure_default_file(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn a_failed_publish_leaves_no_schema_file_behind() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("schema.json");
+
+        // A read-only directory refuses the temp write: the call fails and
+        // the directory keeps no schema.json and no temp leftover — a later
+        // launch finds the fresh-install state, not a half-written file.
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let result = Schema::ensure_default_file(&path);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(result.is_err(), "a read-only directory must refuse the write");
+        assert!(!path.exists(), "no schema.json may appear");
+        assert!(
+            std::fs::read_dir(dir.path()).unwrap().next().is_none(),
+            "no temp leftover may remain"
+        );
     }
 
     #[test]

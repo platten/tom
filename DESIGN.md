@@ -102,8 +102,11 @@ Due queue keeps a collapsed Archived section to reopen someone from.
 
 ## Note schemas and storage
 
-`schema.json` lives beside the `nitrite` directory. The core reads it on
-demand through `get_schema`, and each new record form takes one snapshot in
+`schema.json` lives beside the `nitrite` directory. The first launch writes it
+there, holding the built-in schema, so there is always a file to edit; a file
+that is already there is never rewritten — an edited schema stays the user's,
+and an unusable one stays unusable for the warning to name. The core reads it
+on demand through `get_schema`, and each new record form takes one snapshot in
 schema order. A missing file selects the defaults silently; an invalid or
 unreadable file selects the same defaults with a warning. Fields are defined
 only in JSON, never added or removed by a meeting editor.

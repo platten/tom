@@ -104,9 +104,10 @@ sends anything over the network.
 
 ## Customize your 1:1 notes
 
-Create or edit `schema.json` beside the `nitrite` store. For the installed
-app, use `~/Library/Containers/com.platen.tom/Data/.tom/schema.json`. For an
-unsandboxed build, use `~/.tom/schema.json`. Start with the built-in schema:
+TOM writes `schema.json` beside the `nitrite` store on first launch, holding
+the built-in schema — edit it there. For the installed
+app, that is `~/Library/Containers/com.platen.tom/Data/.tom/schema.json`. For an
+unsandboxed build, `~/.tom/schema.json`. The built-in schema is:
 
 ```json
 {
