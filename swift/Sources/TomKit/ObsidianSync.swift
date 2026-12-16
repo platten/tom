@@ -111,18 +111,26 @@ public struct ObsidianSync: ObsidianSyncing {
         guard let folder = try resolveFolder() else { return 0 }
         try ensureFolderExists(folder)
         let people = try service.listPeople(includeArchived: true)
+        // One bulk read instead of one `listMeetings` call per person. The
+        // bulk method answers newest first, so each person's group is sorted
+        // back to the ascending date order the collision walk expects — the
+        // same order the per-person read produced.
+        let meetingsByPerson = Dictionary(
+            grouping: try service.listRecentMeetings(limit: 1_000_000),
+            by: \.personId
+        )
         var written = 0
-        for person in people {
-            let meetings = try service.listMeetings(
-                personId: person.id, offset: 0, limit: 1_000_000
-            )
-            for meeting in meetings.sorted(by: { $0.occurredAt < $1.occurredAt }) {
-                let didWrite = try withAccess(folder) {
-                    try write(meeting: meeting, person: person, in: folder)
-                } != nil
-                // A left-alone or conflicted note wrote no file, so it is
-                // not counted — the count is files written, nothing else.
-                if didWrite { written += 1 }
+        // The security-scoped access is hoisted around the whole walk: one
+        // grant for the batch, not one per file.
+        try withAccess(folder) {
+            for person in people {
+                for meeting in (meetingsByPerson[person.id] ?? [])
+                    .sorted(by: { $0.occurredAt < $1.occurredAt }) {
+                    let didWrite = try write(meeting: meeting, person: person, in: folder) != nil
+                    // A left-alone or conflicted note wrote no file, so it is
+                    // not counted — the count is files written, nothing else.
+                    if didWrite { written += 1 }
+                }
             }
         }
         return written

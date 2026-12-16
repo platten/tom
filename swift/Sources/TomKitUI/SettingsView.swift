@@ -95,12 +95,14 @@ public struct SettingsView: View {
 /// store every time the tab appears, never kept only in this view's
 /// memory, so it cannot show a different answer than the schedule runs on.
 ///
-/// The email field follows the same store-first discipline, with nothing to
-/// re-arm: the write is the store, the field moves on the yes, and a failed
-/// write publishes the store's own sentence and leaves the field where it
-/// was. The address is read from the store on appear for the same reason
-/// the interval is — the screen must never show a different answer than
-/// the recap's CC runs on.
+/// The email field commits at commit points — Return, focus loss, and the
+/// tab's disappearance — not on every keystroke: each write is a synchronous
+/// store commit, and typing should not pay for one per character.
+/// Store-first still holds at commit time: afterwards the field shows the
+/// store's own answer, and a failed write publishes the store's sentence and
+/// puts the field back on the store's value. The address is read from the
+/// store on appear for the same reason the interval is — the screen must
+/// never show a different answer than the recap's CC runs on.
 ///
 /// The Obsidian section is one switch, off by default: the export runs
 /// only while a folder stands, and the switch reads the store for exactly
@@ -153,9 +155,13 @@ private struct GeneralSettingsView: View {
                     .foregroundStyle(.secondary)
             }
             Section {
-                TextField("Your email address", text: emailChoice)
+                TextField("Your email address", text: $email)
                     .accessibilityIdentifier(TomIdentifiers.userEmail)
                     .focused($emailFocused)
+                    .onSubmit(commitEmail)
+                    .onChange(of: emailFocused) { _, focused in
+                        if !focused { commitEmail() }
+                    }
             } footer: {
                 Text("CC'd on recap emails — blank means no CC")
                     .font(.caption)
@@ -246,6 +252,10 @@ private struct GeneralSettingsView: View {
             // grant the suite's typing channel waits for.
             emailFocused = true
         }
+        // The tab unmounts on a switch and the window closes through here
+        // too: the typed address commits when the field goes away, so it can
+        // never be left living only in this view's memory.
+        .onDisappear { commitEmail() }
     }
 
     /// The offered choices plus whatever number the store is holding that is
@@ -272,22 +282,19 @@ private struct GeneralSettingsView: View {
         )
     }
 
-    /// The email field's store-first binding: the write happens per edit and
-    /// the field moves only after the store accepted, so the screen can never
-    /// show an address the recap's CC is not running on. The core does the
-    /// trimming and the blank-is-nothing cleaning; a failed write publishes
-    /// the store's own sentence and leaves the field where it was.
-    private var emailChoice: Binding<String> {
-        Binding(
-            get: { email },
-            set: { newValue in
-                do {
-                    try model.service.setUserEmail(newValue)
-                    email = newValue
-                } catch {
-                    model.publishProblem("\(error)")
-                }
-            }
-        )
+    /// The email field's commit: the write happens at commit points —
+    /// onSubmit, focus loss, the tab's disappearance — never per keystroke,
+    /// so typing pays no synchronous store commit per character. The core
+    /// does the trimming and the blank-is-nothing cleaning; a failed write
+    /// publishes the store's own sentence. Afterwards the field re-reads the
+    /// store's answer, so the invariant holds at commit time: the field never
+    /// shows an address the store did not accept.
+    private func commitEmail() {
+        do {
+            try model.service.setUserEmail(email)
+        } catch {
+            model.publishProblem("\(error)")
+        }
+        email = (try? model.service.userEmail()) ?? ""
     }
 }

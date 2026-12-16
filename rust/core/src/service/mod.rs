@@ -490,12 +490,16 @@ impl Service {
         let mut events = calendar::list_between(&store, start, end)?;
         let first_day = start.with_timezone(&Local).date_naive();
         let last_day = (end - Duration::microseconds(1)).with_timezone(&Local).date_naive();
+        // One grouped read of the skips for the whole loop, not one rescan
+        // per person.
+        let skipped_all = skips::dates_by_person(&store)?;
         for p in people::list(&store, false)? {
             if p.cadence == Cadence::None {
                 continue;
             }
-            let skipped = skips::dates_for(&store, p.id)?;
-            for d in occurrences::dates_in_window(&p, &skipped, first_day, last_day) {
+            let skipped: &[NaiveDate] =
+                skipped_all.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+            for d in occurrences::dates_in_window(&p, skipped, first_day, last_day) {
                 let occ = occurrences::event_for(&p, d);
                 if occ.start_at >= start && occ.start_at < end {
                     events.push(occ);
@@ -642,23 +646,26 @@ impl Service {
     /// never had. Skipped days are not slots at all.
     pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>> {
         let store = self.store();
+        // One read each of the skips and the meeting dates, grouped by person:
+        // the per-person rescans this replaces were O(P×M) on the home
+        // screen's every refresh.
+        let skipped_all = skips::dates_by_person(&store)?;
+        let met_all = meetings::occurred_dates_by_person(&store)?;
         let mut entries = Vec::new();
         for p in people::list(&store, false)? {
             if p.cadence == Cadence::None {
                 continue;
             }
-            let skipped = skips::dates_for(&store, p.id)?;
             let start = occurrences::start_of(&p);
             if start > today {
                 continue;
             }
+            let skipped: &[NaiveDate] =
+                skipped_all.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+            let met: &[NaiveDate] = met_all.get(&p.id).map(Vec::as_slice).unwrap_or_default();
             // The arrived, unskipped slots, newest first; the first that no
             // meeting settled is the one the person is due for.
-            let met: Vec<NaiveDate> = meetings::list_for_person(&store, p.id, 0, i64::MAX)?
-                .iter()
-                .map(|m| m.occurred_at.date_naive())
-                .collect();
-            let slots = occurrences::dates_in_window(&p, &skipped, start, today);
+            let slots = occurrences::dates_in_window(&p, skipped, start, today);
             let mut due_on = None;
             for d in slots.iter().rev() {
                 let Some(next) = occurrences::next_after(&p, *d) else {
@@ -677,7 +684,7 @@ impl Service {
                 entries.push(DueEntry {
                     person_id: p.id,
                     name: p.name,
-                    last_met: meetings::last_meeting_date(&store, p.id)?,
+                    last_met: met.iter().max().copied(),
                     due_on,
                 });
             }

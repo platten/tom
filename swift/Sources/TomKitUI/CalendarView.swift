@@ -49,6 +49,13 @@ public struct CalendarView: View {
     @State private var grid: MonthGrid
     /// The window's events, in the effective-time order the wire answers in.
     @State private var events: [CalendarEvent] = []
+    /// The events bucketed by local day — one pass over the window when it
+    /// changes, so a render reads each cell's chips and hidden count from a
+    /// dictionary hit instead of rescanning the whole window per cell. Keyed
+    /// by `grid.calendar.startOfDay`, the same day rule `isDate(_:inSameDayAs:)`
+    /// compares; per-day order is the wire's effective-time order, which the
+    /// filter it replaces preserved.
+    @State private var eventsByDay: [Date: [CalendarEvent]] = [:]
     /// The active people — chips tint and name from this map, and the
     /// popover's assign picker lists exactly it (an archived person is no
     /// pickable answer).
@@ -308,14 +315,15 @@ public struct CalendarView: View {
     /// the cell still taps through to schedule.
     @ViewBuilder
     private func dayCell(_ cell: MonthGridCell) -> some View {
-        let shown = shownEvents(on: cell.date)
+        let dayEvents = eventsByDay[grid.calendar.startOfDay(for: cell.date)] ?? []
+        let shown = Array(dayEvents.prefix(3))
         ZStack(alignment: .topLeading) {
             dayCard(cell)
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(shown, id: \.id) { event in
                     chip(event)
                 }
-                let hidden = events.count { grid.calendar.isDate($0.startAt, inSameDayAs: cell.date) } - shown.count
+                let hidden = dayEvents.count - shown.count
                 if hidden > 0 {
                     Text("+\(hidden)")
                         .font(.caption2.weight(.semibold))
@@ -561,16 +569,6 @@ public struct CalendarView: View {
         return people.first { $0.id == personId }
     }
 
-    /// The day's chips in the order the wire already answered them
-    /// (`eventsBetween` returns effective-time ascending, and a filter
-    /// preserves that). Three to a cell; the rest show as `+n`. Bucketing on
-    /// `grid.calendar` — the local clock `MonthGrid` builds its cells on — is
-    /// what makes a chip land in the cell for the event's *local* day
-    /// (Review Focus 1).
-    private func shownEvents(on day: Date) -> [CalendarEvent] {
-        Array(events.filter { grid.calendar.isDate($0.startAt, inSameDayAs: day) }.prefix(3))
-    }
-
     /// Local times, because the whole point of a day cell is that it is the
     /// person's day — so its chips speak their hours, in their locale. An
     /// event with no declared end reads as a start time alone.
@@ -600,7 +598,13 @@ public struct CalendarView: View {
     /// sentence — the feeds screen's rule for the same fact.
     private func reload() {
         do {
-            events = try model.service.eventsBetween(start: grid.rangeStart, end: grid.rangeEnd)
+            let fresh = try model.service.eventsBetween(start: grid.rangeStart, end: grid.rangeEnd)
+            events = fresh
+            var bucket: [Date: [CalendarEvent]] = [:]
+            for event in fresh {
+                bucket[grid.calendar.startOfDay(for: event.startAt), default: []].append(event)
+            }
+            eventsByDay = bucket
             people = try model.service.listPeople(includeArchived: false)
         } catch {
             model.publishProblem("\(error)")

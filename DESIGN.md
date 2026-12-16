@@ -405,14 +405,19 @@ entered — the recap's CC line, recorded in the recap email section above —
 and both settings ride the same key/value table (migration
 `0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
 someone else's data leaves this machine's choices alone, and switching the
-interval to never stops the ticks without disabling the fetch buttons.
-to the window the view lives in, so a screen in the main window can never
-shadow the walk the Settings window is driving. Navigation back to a main
-window section (or the feeds tab) moves the scope; closing the Settings window
-hands it back to the main window. It lives in a `settings` key/value table (migration
-`0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
-someone else's data leaves this machine's choice alone, and switching it to
-never stops the ticks without disabling the fetch buttons.
+interval to never stops the ticks without disabling the fetch buttons. The
+address field commits on Return, on focus loss, and when its window goes —
+write-on-commit rather than per keystroke, because every store write is a
+Fjall commit, and a character-at-a-time address used to be a
+character-at-a-time run of durable commits; the field still never shows an
+address the store did not accept, because the commit reads the store's
+answer back into it.
+
+The debug focus walk is window-scoped: a claim is honored only for the
+window the view lives in, so a screen in the main window can never shadow
+the walk the Settings window is driving. Navigation back to a main window
+section (or the feeds tab) moves the scope; closing the Settings window
+hands it back to the main window.
 
 Fetches are bounded before they are trusted: the HTTP client caps the decoded
 body at 10 MiB and cancels a response that crosses it (`CappedFeedClient` is

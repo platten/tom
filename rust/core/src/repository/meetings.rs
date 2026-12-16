@@ -3,6 +3,7 @@ use nitrite::collection::Document;
 use nitrite::common::Value;
 use nitrite::errors::NitriteResult;
 use nitrite::filter::field;
+use std::collections::HashMap;
 
 use crate::db::{ACTION_ITEMS, MEETINGS, Store, all_documents};
 use crate::domain::{Meeting, MeetingField, fmt_dt, parse_dt};
@@ -212,11 +213,12 @@ pub fn list_for_person(
 ) -> Result<Vec<Meeting>> {
     let mut meetings: Vec<Meeting> = all_documents(store, MEETINGS)?
         .iter()
+        // The person filter runs at the document level, before the full row
+        // mapping — a page read must not pay to parse every other person's
+        // meetings.
+        .filter(|d| d.get("person_id").ok().and_then(|v| v.as_i64().copied()) == Some(person_id))
         .map(doc_to_meeting)
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .filter(|m| m.person_id == person_id)
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     // `ORDER BY occurred_at DESC LIMIT ?2 OFFSET ?3`
     meetings.sort_by(|a, b| b.occurred_at.cmp(&a.occurred_at));
     Ok(meetings
@@ -247,15 +249,43 @@ pub fn list_all(store: &Store) -> Result<Vec<Meeting>> {
     Ok(meetings)
 }
 
+/// Every meeting's UTC occurrence date grouped by person — one read of the
+/// collection for the due queue's per-person loop, where a per-person
+/// `list_for_person` would map and sort every other person's rows too.
+/// Only `person_id` and `occurred_at` are read; the rest of the row is none
+/// of this caller's business.
+pub fn occurred_dates_by_person(store: &Store) -> Result<HashMap<i64, Vec<NaiveDate>>> {
+    let mut map: HashMap<i64, Vec<NaiveDate>> = HashMap::new();
+    for doc in all_documents(store, MEETINGS)? {
+        let person_id = doc
+            .get("person_id")
+            .ok()
+            .and_then(|v| v.as_i64().copied())
+            .ok_or_else(|| TomError::Validation("a meeting without a person".into()))?;
+        let raw = doc
+            .get("occurred_at")
+            .ok()
+            .and_then(|v| v.as_string().cloned())
+            .ok_or_else(|| TomError::Validation("a meeting without a time".into()))?;
+        let date = parse_dt(&raw)?.date_naive();
+        map.entry(person_id).or_default().push(date);
+    }
+    Ok(map)
+}
+
 /// Date portion (UTC) of the most recent meeting with this person.
 pub fn last_meeting_date(store: &Store, person_id: i64) -> Result<Option<NaiveDate>> {
+    // `fmt_dt` writes fixed-width UTC ISO-8601, so the stored strings sort
+    // lexicographically exactly as the instants do: take the string max and
+    // parse only the winner.
     let latest = all_documents(store, MEETINGS)?
         .iter()
         .filter(|d| d.get("person_id").ok().and_then(|v| v.as_i64().copied()) == Some(person_id))
         .filter_map(|d| d.get("occurred_at").ok())
         .filter_map(|v| v.as_string().cloned())
-        .filter_map(|s| parse_dt(&s).ok())
-        .max();
+        .max()
+        .map(|s| parse_dt(&s))
+        .transpose()?;
     // A stored timestamp is `fmt_dt`'s UTC ISO-8601, so the day it names is
     // just the parsed instant's UTC date part — no manual prefix surgery.
     Ok(latest.map(|dt| dt.date_naive()))

@@ -473,15 +473,17 @@ public struct PeopleView: View {
 
     /// Everyone, both halves, and everyone's open count — one read of the
     /// whole list counts everyone, as it always did; the same read lives
-    /// here because the archived rows show counts too.
+    /// here because the archived rows show counts too. The counts ride one
+    /// `list_open_items` read grouped by person, not a per-person call —
+    /// the same rows the per-person count would have answered with.
     private func reload() {
         do {
             let all = try model.service.listPeople(includeArchived: true)
             active = all.filter { !$0.isArchived }
             archived = all.filter(\.isArchived)
             var counts: [Int64: Int] = [:]
-            for person in all {
-                counts[person.id] = Int(try model.service.openItemCount(personId: person.id))
+            for item in try model.service.listOpenItems() {
+                counts[item.personId, default: 0] += 1
             }
             openCounts = counts
         } catch {

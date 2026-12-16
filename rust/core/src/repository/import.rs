@@ -216,12 +216,18 @@ fn legacy_imported(store: &Store) -> Result<bool> {
 fn legacy_copy(legacy: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
 
+    // The sequence breaks same-process collisions: two parallel opens can
+    // share a PID *and* a nanosecond stamp (observed as a test flake), and
+    // the refusal below would turn that into a false failure. Across
+    // processes the stamp still stands, and a collision still refuses.
+    static SCRATCH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
+    let seq = SCRATCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "tom-legacy-import-{}-{stamp}",
+        "tom-legacy-import-{}-{stamp}-{seq}",
         std::process::id()
     ));
     std::fs::DirBuilder::new()

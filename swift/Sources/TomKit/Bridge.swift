@@ -275,68 +275,97 @@ func makeTomDecoder() -> JSONDecoder {
 /// used for reading because it only accepts a fixed set of fractional lengths,
 /// while chrono emits a fraction only when the instant is not a whole second.
 public enum TomTimestamp {
-    /// Whole-second UTC, e.g. `2026-11-02T10:00:00Z`. A fresh formatter per call
-    /// avoids a shared non-`Sendable` formatter; writes are rare enough to afford
-    /// it. Fractional seconds are truncated, which is what we want when echoing a
-    /// whole-second stamp back out.
+    /// Whole-second UTC, e.g. `2026-11-02T10:00:00Z`. Hand-rolled (days-from-civil
+    /// arithmetic over the epoch) so no formatter, calendar, or timezone is
+    /// allocated per call and no shared non-`Sendable` state exists. Fractional
+    /// seconds are truncated, which is what we want when echoing a whole-second
+    /// stamp back out.
     public static func format(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.timeZone = TimeZone(identifier: "UTC")!
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.string(from: date)
+        let total = floor(date.timeIntervalSince1970)
+        let days = Int(floor(total / 86_400))
+        let tod = total - Double(days) * 86_400
+        // civil_from_days (proleptic Gregorian, epoch 1970-01-01)
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let day = doy - (153 * mp + 2) / 5 + 1
+        let month = mp < 10 ? mp + 3 : mp - 9
+        let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+        let hour = Int(tod / 3600)
+        let minute = Int(tod / 60) % 60
+        let second = Int(tod) % 60
+        return "\(pad(year, 4))-\(pad(month, 2))-\(pad(day, 2))"
+            + "T\(pad(hour, 2)):\(pad(minute, 2)):\(pad(second, 2))Z"
+    }
+
+    private static func pad(_ value: Int, _ width: Int) -> String {
+        var text = String(value)
+        while text.count < width { text = "0" + text }
+        return text
     }
 
     /// Parses the wire form strictly; anything else is `nil`, not a guess. The
     /// caller decides what an unparseable stamp means (a decode throws;
-    /// `backupStamp` shows the text verbatim instead).
+    /// `backupStamp` shows the text verbatim instead). A single pass over the
+    /// UTF-8 bytes — no array, calendar, or timezone allocation — and
+    /// deliberately strict: only ASCII digits and the exact chrono shape pass.
     public static func parse(_ text: String) -> Date? {
-        let chars = Array(text)
-        guard chars.count >= 20, chars.last == "Z" else { return nil }
-        guard chars[4] == "-", chars[7] == "-", chars[10] == "T", chars[13] == ":", chars[16] == ":" else {
-            return nil
+        var iter = text.utf8.makeIterator()
+        func digit() -> Int? {
+            guard let b = iter.next(), b >= 0x30, b <= 0x39 else { return nil }
+            return Int(b - 0x30)
         }
-        func number(_ range: Range<Int>) -> Int? {
-            var digits = ""
-            for i in range {
-                guard chars[i].isNumber else { return nil }
-                digits.append(chars[i])
-            }
-            return Int(digits)
+        func expect(_ byte: UInt8) -> Bool { iter.next() == byte }
+        func pair() -> Int? {
+            guard let a = digit(), let b = digit() else { return nil }
+            return a * 10 + b
         }
-        guard let year = number(0..<4), let month = number(5..<7), let day = number(8..<10),
-              let hour = number(11..<13), let minute = number(14..<16), let second = number(17..<19)
+        guard let y1 = digit(), let y2 = digit(), let y3 = digit(), let y4 = digit(),
+              expect(0x2D /* - */), let month = pair(), expect(0x2D), let day = pair(),
+              expect(0x54 /* T */), let hour = pair(), expect(0x3A /* : */),
+              let minute = pair(), expect(0x3A), let second = pair()
         else { return nil }
+        let year = y1 * 1000 + y2 * 100 + y3 * 10 + y4
         guard hour < 24, minute < 60, second < 60 else { return nil }
 
         var fraction = 0.0
-        if chars[19] == "." {
-            var digits: [Character] = []
-            for i in 20..<(chars.count - 1) {
-                guard chars[i].isNumber else { return nil }
-                digits.append(chars[i])
+        guard let separator = iter.next() else { return nil }
+        if separator == 0x2E /* . */ {
+            var value = 0
+            var count = 0
+            var byte: UInt8? = iter.next()
+            while let b = byte, b != 0x5A /* Z */ {
+                guard b >= 0x30, b <= 0x39 else { return nil }
+                value = value * 10 + Int(b - 0x30)
+                count += 1
+                byte = iter.next()
             }
-            guard !digits.isEmpty, digits.count <= 9, let value = Int(String(digits)) else { return nil }
-            fraction = Double(value) / pow(10.0, Double(digits.count))
+            guard count > 0, count <= 9, byte == 0x5A, iter.next() == nil else { return nil }
+            fraction = Double(value) / pow(10.0, Double(count))
         } else {
-            guard chars[19] == "Z" else { return nil }
+            guard separator == 0x5A /* Z */, iter.next() == nil else { return nil }
         }
 
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC")!
-        var components = DateComponents()
-        components.year = year
-        components.month = month
-        components.day = day
-        components.hour = hour
-        components.minute = minute
-        components.second = second
-        components.timeZone = TimeZone(identifier: "UTC")
-        guard let base = calendar.date(from: components) else { return nil }
-        // Reject an impossible day the calendar silently rolled over (Feb 30).
-        let back = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: base)
-        guard back.year == year, back.month == month, back.day == day,
-              back.hour == hour, back.minute == minute, back.second == second
-        else { return nil }
-        return base.addingTimeInterval(fraction)
+        // Reject an impossible day (Feb 30) instead of rolling it over.
+        guard (1...12).contains(month), (1...31).contains(day) else { return nil }
+        let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+        let daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+        guard day <= daysInMonth[month - 1] else { return nil }
+
+        // days_from_civil (proleptic Gregorian) → epoch seconds, matching the
+        // calendar-based composition this replaced.
+        let y = month <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        return Date(
+            timeIntervalSince1970:
+                Double(days) * 86_400 + Double(hour * 3600 + minute * 60 + second) + fraction
+        )
     }
 }

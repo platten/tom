@@ -124,19 +124,22 @@ fn query_terms(query: &str) -> Result<Vec<String>> {
     Ok(terms)
 }
 
-/// Does a document's folded text match every query term? A term matches when
-/// it is a prefix of one of the text's tokens — "rev" finds "review".
-fn text_matches(terms: &[String], text_tokens: &[String]) -> bool {
-    terms
-        .iter()
-        .all(|term| text_tokens.iter().any(|token| token.starts_with(term.as_str())))
+/// Does a document's folded tokens match every query term? A term matches
+/// when it is a prefix of one of the tokens — "rev" finds "review". The
+/// caller's token pairs come from `token_pairs`, folded once per string.
+fn text_matches(terms: &[String], pairs: &[(String, String)]) -> bool {
+    terms.iter().all(|term| {
+        pairs
+            .iter()
+            .any(|(_, folded)| folded.starts_with(term.as_str()))
+    })
 }
 
-/// How many of the query's terms prefix-match these tokens.
-fn match_count(terms: &[String], tokens: &[String]) -> usize {
+/// How many of the query's terms prefix-match these token pairs.
+fn match_count(terms: &[String], pairs: &[(String, String)]) -> usize {
     terms
         .iter()
-        .filter(|term| tokens.iter().any(|t| t.starts_with(term.as_str())))
+        .filter(|term| pairs.iter().any(|(_, folded)| folded.starts_with(term.as_str())))
         .count()
 }
 
@@ -148,20 +151,19 @@ fn match_count(terms: &[String], tokens: &[String]) -> usize {
 /// the match beyond that and clamped to the text's end. `…` marks each end
 /// the window truly cut. Matched tokens are written as the document spelled
 /// them; the fold is what matched, not what is shown.
-fn snippet_for(terms: &[String], text: &str) -> String {
+fn snippet_for(terms: &[String], pairs: &[(String, String)]) -> String {
     const BUDGET: usize = 12;
-    let tokens = token_pairs(text);
-    let Some(first) = tokens.iter().position(|(_, folded)| {
+    let Some(first) = pairs.iter().position(|(_, folded)| {
         terms.iter().any(|term| folded.starts_with(term.as_str()))
     }) else {
         return String::new();
     };
-    let (start, end) = if tokens.len() <= BUDGET {
-        (0, tokens.len())
+    let (start, end) = if pairs.len() <= BUDGET {
+        (0, pairs.len())
     } else if first < BUDGET {
         (0, BUDGET)
     } else {
-        let start = (first - 5).min(tokens.len() - BUDGET);
+        let start = (first - 5).min(pairs.len() - BUDGET);
         (start, start + BUDGET)
     };
     let mut out = String::new();
@@ -169,7 +171,7 @@ fn snippet_for(terms: &[String], text: &str) -> String {
         // FTS5 pins the ellipsis to its token — "…mu", never "… mu".
         out.push('…');
     }
-    for (i, (original, folded)) in tokens[start..end].iter().enumerate() {
+    for (i, (original, folded)) in pairs[start..end].iter().enumerate() {
         if i > 0 {
             out.push(' ');
         }
@@ -181,28 +183,28 @@ fn snippet_for(terms: &[String], text: &str) -> String {
             out.push_str(original);
         }
     }
-    if end < tokens.len() {
+    if end < pairs.len() {
         out.push('…');
     }
     out
 }
 
-/// The part a snippet draws from: the one holding the most token matches,
-/// ties to the earliest. FTS5 indexed each column on its own and
-/// `snippet(-1)` drew from the column with the most matches, so the scan
+/// Which part's token pairs a snippet draws from: the one holding the most
+/// token matches, ties to the earliest. FTS5 indexed each column on its own
+/// and `snippet(-1)` drew from the column with the most matches, so the scan
 /// picks the same part — the summary and the blank fields do not leak into
 /// a note's snippet. A hit is only reported when some part matches (the
 /// join separates parts with a newline, so no token spans two), which makes
-/// the fallback unreachable; the joined text stands in for it.
-fn snippet_part<'a>(terms: &[String], parts: &[&'a str], joined: &'a str) -> &'a str {
-    let mut best: Option<(usize, &str)> = None;
-    for part in parts {
-        let matches = match_count(terms, &fold_tokens(part));
+/// the `None` unreachable; the caller stands the joined text in for it.
+fn snippet_part(terms: &[String], parts: &[Vec<(String, String)>]) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (i, pairs) in parts.iter().enumerate() {
+        let matches = match_count(terms, pairs);
         if matches > 0 && best.map_or(true, |(b, _)| matches > b) {
-            best = Some((matches, part));
+            best = Some((matches, i));
         }
     }
-    best.map_or(joined, |(_, part)| part)
+    best.map(|(_, i)| i)
 }
 
 /// Rank one section: primary-field matches first, then total matches, then
@@ -247,16 +249,25 @@ fn search_people(store: &Store, terms: &[String], limit: i64) -> Result<Vec<Pers
             continue;
         }
         let text = person_search_text(&person);
-        let tokens = fold_tokens(&text);
-        if !text_matches(terms, &tokens) {
+        // Every string folds once: the joined text for the match check and
+        // the fallback, each part for its own counts — the chosen part's
+        // pairs feed the snippet and the primary count, so nothing refolds.
+        let joined = token_pairs(&text);
+        if !text_matches(terms, &joined) {
             continue;
         }
-        let snippet = snippet_for(
-            terms,
-            snippet_part(terms, &[person.name.as_str(), person.notes.as_str()], &text),
-        );
-        let primary = match_count(terms, &fold_tokens(&person.name));
-        let total = match_count(terms, &tokens);
+        let part_pairs: Vec<Vec<(String, String)>> =
+            [person.name.as_str(), person.notes.as_str()]
+                .iter()
+                .map(|t| token_pairs(t))
+                .collect();
+        let snippet_pairs = match snippet_part(terms, &part_pairs) {
+            Some(i) => &part_pairs[i],
+            None => &joined,
+        };
+        let snippet = snippet_for(terms, snippet_pairs);
+        let primary = match_count(terms, &part_pairs[0]);
+        let total = match_count(terms, &joined);
         let id = person.id;
         rows.push((person, snippet, primary, total, id));
     }
@@ -271,16 +282,21 @@ fn search_meetings(store: &Store, terms: &[String], limit: i64) -> Result<Vec<Me
     for doc in all_documents(store, crate::db::MEETINGS)? {
         let meeting = meetings::doc_to_meeting(&doc)?;
         let text = meeting_search_text(&meeting);
-        let tokens = fold_tokens(&text);
-        if !text_matches(terms, &tokens) {
+        let joined = token_pairs(&text);
+        if !text_matches(terms, &joined) {
             continue;
         }
-        let parts: Vec<&str> = std::iter::once(meeting.summary.as_str())
+        let part_pairs: Vec<Vec<(String, String)>> = std::iter::once(meeting.summary.as_str())
             .chain(meeting.fields.iter().map(|f| f.value.as_str()))
+            .map(token_pairs)
             .collect();
-        let snippet = snippet_for(terms, snippet_part(terms, &parts, &text));
-        let primary = match_count(terms, &fold_tokens(&meeting.summary));
-        let total = match_count(terms, &tokens);
+        let snippet_pairs = match snippet_part(terms, &part_pairs) {
+            Some(i) => &part_pairs[i],
+            None => &joined,
+        };
+        let snippet = snippet_for(terms, snippet_pairs);
+        let primary = match_count(terms, &part_pairs[0]);
+        let total = match_count(terms, &joined);
         let id = meeting.id;
         rows.push((meeting, snippet, primary, total, id));
     }
@@ -295,12 +311,12 @@ fn search_items(store: &Store, terms: &[String], limit: i64) -> Result<Vec<ItemH
     for doc in all_documents(store, crate::db::ACTION_ITEMS)? {
         let item = items::doc_to_item(&doc)?;
         let text = item_search_text(&item);
-        let tokens = fold_tokens(&text);
-        if !text_matches(terms, &tokens) {
+        let joined = token_pairs(&text);
+        if !text_matches(terms, &joined) {
             continue;
         }
-        let snippet = snippet_for(terms, &text);
-        let primary = match_count(terms, &tokens);
+        let snippet = snippet_for(terms, &joined);
+        let primary = match_count(terms, &joined);
         let total = primary;
         let id = item.id;
         rows.push((item, snippet, primary, total, id));
@@ -342,7 +358,7 @@ mod tests {
     #[test]
     fn snippets_mark_the_match_window() {
         let terms = vec!["grace".to_string()];
-        let snippet = snippet_for(&terms, "Ada Grace Hopper compiled the first compiler");
+        let snippet = snippet_for(&terms, &token_pairs("Ada Grace Hopper compiled the first compiler"));
         // The mark wraps the token as the document spelled it — the fold is
         // what matched, not what is shown, the way the old FTS5 snippet did.
         assert!(snippet.contains("<mark>Grace</mark>"), "{snippet}");
@@ -360,31 +376,32 @@ mod tests {
         // match and cut "Talked about the" behind a leading ellipsis; FTS5
         // returned the whole column, and the screen must still show every
         // word of the sentence.
-        let snippet = snippet_for(&terms, "Talked about the revenue deck");
+        let snippet = snippet_for(&terms, &token_pairs("Talked about the revenue deck"));
         assert_eq!(snippet, "Talked about the <mark>revenue</mark> deck");
     }
 
     #[test]
     fn the_snippet_window_follows_the_fts5_shape() {
         let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi revenue rho sigma tau upsilon phi chi psi omega";
+        let long_pairs = token_pairs(long);
         // Twenty-five tokens, the match at index 16: the window slides to
         // five tokens before the match, cut at both ends.
         let terms = vec!["revenue".to_string()];
         assert_eq!(
-            snippet_for(&terms, long),
+            snippet_for(&terms, &long_pairs),
             "…mu nu xi omicron pi <mark>revenue</mark> rho sigma tau upsilon phi chi…"
         );
         // The match at index 11 sits inside the first twelve tokens, so the
         // window stays pinned to the start — cut after, not before.
         let terms = vec!["mu".to_string()];
         assert_eq!(
-            snippet_for(&terms, long),
+            snippet_for(&terms, &long_pairs),
             "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda <mark>mu</mark>…"
         );
         // A match at the text's end clamps the window to the last twelve.
         let terms = vec!["omega".to_string()];
         assert_eq!(
-            snippet_for(&terms, long),
+            snippet_for(&terms, &long_pairs),
             "…xi omicron pi revenue rho sigma tau upsilon phi chi psi <mark>omega</mark>"
         );
     }
@@ -394,7 +411,7 @@ mod tests {
         let terms = vec!["muller".to_string()];
         // "Müller" folds to "muller" and matches — and the snippet writes
         // the umlaut back, as the document spelled it.
-        let snippet = snippet_for(&terms, "Müller von Koningen");
+        let snippet = snippet_for(&terms, &token_pairs("Müller von Koningen"));
         assert!(snippet.contains("<mark>Müller</mark>"), "{snippet}");
     }
 }

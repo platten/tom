@@ -93,9 +93,15 @@ pub fn dates_in_window(
 /// skips ignored. A series whose start lies ahead still answers — the first
 /// occurrence is that start — and a cadence-less person answers nothing.
 pub fn first_on_or_after(person: &Person, date: NaiveDate) -> Option<NaiveDate> {
-    dates_in_window(person, &[], date, date + TimeDelta::days(3653))
-        .into_iter()
-        .next()
+    if person.cadence == Cadence::None || person.is_archived {
+        return None;
+    }
+    let anchor_day = start_of(person).day();
+    let mut d = start_of(person);
+    while d < date {
+        d = step(person.cadence, d, anchor_day)?;
+    }
+    Some(d)
 }
 
 /// The first generated occurrence date strictly after `date`: raw generation,
