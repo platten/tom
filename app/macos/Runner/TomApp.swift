@@ -45,7 +45,7 @@ struct TomApp: App {
                 // would report less, not more.
                 #if DEBUG
                 if let seed = TestHooks.seedJSON {
-                    do { try TestSeed.apply(seed, to: service) }
+                    do { try TestSeed.apply(seed, to: service, schemaDirectory: TestHooks.dbDirectory) }
                     catch { NSLog("TOM could not apply its test seed: \(error)") }
                 }
                 #endif

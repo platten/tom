@@ -22,7 +22,7 @@ public protocol ObsidianSyncing {
 }
 
 /// The engine behind the protocol: one markdown note file per 1:1, under
-/// `1:1/<Person>/<YYYY-MM-DD>.md` in the folder the user chose. The folder
+/// `One on Ones/<Person>/<YYYY-MM-DD>.md` in the folder the user chose. The folder
 /// *choice* lives in the settings table (the path string — a machine choice
 /// like the recap's CC); the security-scoped *bookmark* lives in
 /// `UserDefaults` under `bookmarkDefaultsKey`, because it is an OS capability
@@ -47,8 +47,10 @@ public struct ObsidianSync: ObsidianSyncing {
     /// The `UserDefaults` key the folder's security-scoped bookmark rides.
     public static let bookmarkDefaultsKey = "obsidianFolderBookmark"
 
-    /// The subfolder every note lands in, under the chosen folder.
-    static let noteSubfolder = "1:1"
+    /// The subfolder every note lands in, under the chosen folder — spelled
+    /// out, because the colon in "1:1" is not a safe directory name across
+    /// file systems and sync tools.
+    static let noteSubfolder = "One on Ones"
 
     /// The markers wrapping TOM's generated block — the contract that keeps
     /// vault-side writing alive across Tom edits.
@@ -159,7 +161,7 @@ public struct ObsidianSync: ObsidianSyncing {
 
     // MARK: - The file's place and shape
 
-    /// Where the meeting's file stands: `1:1/<Person>/<day>.md`, with the
+    /// Where the meeting's file stands: `One on Ones/<Person>/<day>.md`, with the
     /// day's file already claimed by another meeting pushing this one to
     /// `…-2.md`, `…-3.md` — a file already tagged to this meeting is this
     /// meeting's file, wherever the walk lands.

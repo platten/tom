@@ -123,6 +123,18 @@ enum TomAppSession {
         if let aiResponse {
             app.launchEnvironment["TOM_TEST_AI_RESPONSE"] = aiResponse
         }
+        // Test launches ignore persisted window state, measured 2026-12-16:
+        // a saved `tom-main` state restored through
+        // `SwiftUI.AppWindowsController` with `onCorrectWorkspace=0` left the
+        // restored window `pendingMiniaturizeViaRestoration, skipping
+        // ordering` — the window object stood but was never ordered front,
+        // invisible to the tree, and every launch since failed the same way
+        // while the app lived. The healthy launch that day read
+        // `hasPersistentStateToRestore=0` and built its window fresh. The
+        // argument cuts the state store in both directions, so a launch also
+        // cannot poison the next — the isolation the per-launch scratch
+        // database already gives the data, extended to the window itself.
+        app.launchArguments += ["-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         let window = mainWindow(app)
         XCTAssertTrue(

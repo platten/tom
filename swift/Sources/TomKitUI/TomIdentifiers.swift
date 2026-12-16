@@ -77,6 +77,11 @@ internal enum TomIdentifiers {
         }
     }
     static let schemaWarning = "schema-warning"
+    /// The record/edit sheet's in-body validation sentence — a refused save's
+    /// guard text, drawn red inside the sheet: the published banners ride over
+    /// the window beneath the modal, so a refusal spoken only through the
+    /// queue is invisible while the sheet is up.
+    static let validationError = "validation-error"
     static let schemaPath = "schema-path"
     // New — the viewer's two toolbar buttons, named by screen so no walk
     // report collides with the editor's `save`/`cancel` (the `eventEditEntry`

@@ -52,11 +52,12 @@ extension MeetingField {
 /// row on Enter has always been their wiring; plain fields have no default
 /// action to double-fire.
 ///
-/// And a Return typed into the note fields is intercepted
-/// (`ReturnInsertsNewLine`) to land as a newline: left to the field editor
-/// it committed the field and re-armed it with everything selected, so the
-/// next keystroke replaced the whole text — the second line was never
-/// reachable by typing.
+/// The note fields are native markdown editors (`MarkdownNoteEditor`): raw
+/// Markdown typed in, styled in place over the same block parser the viewer
+/// uses, inactive delimiters visually hidden while the caret's line shows
+/// its source. A Return lands as a newline through the text view's own
+/// editing system — the old field-editor interception is gone with the
+/// SwiftUI TextField it patched.
 ///
 /// Debug walk: real focus parks on the summary on open (the autofocus on
 /// opening — every field starts empty, so the editor's whole-selection
@@ -79,13 +80,23 @@ struct RecordView: View {
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
     @State private var fields: [MeetingField] = []
-    @State private var fieldSelections: [String: TextSelection] = [:]
     @State private var schemaLoaded = false
-    private func selection(for key: String) -> Binding<TextSelection?> {
-        Binding(get: { fieldSelections[key] }, set: { fieldSelections[key] = $0 })
-    }
 
     @FocusState private var focused: Stop?
+
+    /// The validation error from the last save attempt, rendered in-body below
+    /// the form. The model's guards store their sentence in
+    /// `lastFormRejection` instead of publishing: the report banners ride over
+    /// the window *beneath* this modal sheet — invisible while the sheet is up
+    /// — so the sheet reads the stored sentence and draws it itself. Editing
+    /// either guarded field clears it.
+    @State private var validationError: String?
+
+    /// The note field the walk granted focus to — plain state, not the focus
+    /// system's: the editor is an NSViewRepresentable the focus system cannot
+    /// reach, and a `@FocusState` write does not re-render a view that reads
+    /// it as a plain value. This is what the editor's `isFocused` rides on.
+    @State private var fieldFocus: String?
     #if DEBUG
     /// Where the walk stands; the claim itself — park, release, tick answers —
     /// lives in `FocusWalkModifier`.
@@ -128,10 +139,12 @@ struct RecordView: View {
                     .accessibilityIdentifier(TomIdentifiers.summary)
                     .focused($focused, equals: .summary)
                     .onSubmit { save() }
+                    .onChange(of: summary) { _, _ in validationError = nil }
                 TextField("Duration (minutes)", text: $durationText, selection: $durationSelection)
                     .accessibilityIdentifier(TomIdentifiers.duration)
                     .focused($focused, equals: .duration)
                     .onSubmit { save() }
+                    .onChange(of: durationText) { _, _ in validationError = nil }
                 TextField(
                     "Channel (optional)",
                     text: $channel,
@@ -142,6 +155,13 @@ struct RecordView: View {
                 .focused($focused, equals: .channel)
                 .onSubmit { save() }
             }
+            if let validationError {
+                Section {
+                    Label(validationError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier(TomIdentifiers.validationError)
+                }
+            }
             if let warning = model.schemaWarning {
                 Section {
                     Label(warning, systemImage: "exclamationmark.triangle")
@@ -150,14 +170,39 @@ struct RecordView: View {
                 }
             }
             ForEach($fields, id: \.key) { $field in
-                let selection = selection(for: field.key)
                 Section(field.noteHeading) {
-                    TextField(field.label, text: $field.value, selection: selection, axis: .vertical)
-                        .labelsHidden()
-                        .lineLimit(22...)
-                        .accessibilityIdentifier(TomIdentifiers.meetingField(key: field.key))
-                        .focused($focused, equals: .field(field.key))
-                        .returnInsertsNewLine(text: $field.value, selection: selection)
+                    // The native editor: raw Markdown typed in, presentation
+                    // styled in place. The sheet's `focused` state is the
+                    // single focus truth — the editor asks AppKit for it and
+                    // reports its own becoming and resigning back into it.
+                    MarkdownNoteEditor(
+                        text: $field.value,
+                        label: field.label,
+                        identifier: TomIdentifiers.meetingField(key: field.key),
+                        isFocused: fieldFocus == field.key,
+                        onFocusChange: { became in
+                            if became {
+                                fieldFocus = field.key
+                            } else if fieldFocus == field.key {
+                                fieldFocus = nil
+                            }
+                        },
+                        // The editor reports typed text here. Writing through the
+                        // @State array (a fresh copy) is the reliable path: a
+                        // ForEach item binding captured in an escaping closure
+                        // writes to a stale snapshot, and the reconcile then
+                        // chases its own tail.
+                        onTextChange: { newText in
+                            if let i = fields.firstIndex(where: { $0.key == field.key }) {
+                                var updated = fields
+                                updated[i].value = newText
+                                fields = updated
+                            }
+                        },
+                        onTab: { shift in traverse(from: .field(field.key), shift: shift) },
+                        minLines: 22,
+                        maxLines: nil
+                    )
                 }
             }
             Section("Action items") {
@@ -257,11 +302,10 @@ struct RecordView: View {
         #endif
     }
 
-    #if DEBUG
     /// The stops the walk visits, rebuilt at every body evaluation because
     /// the item rows appear and vanish underneath it — a stopped count would
     /// be a lie the day Enter grows a row. The date always leads, so this
-    /// list is never empty.
+    /// list is never empty. Tab and Shift-Tab walk the same list.
     private var walkStops: [Stop] {
         var stops: [Stop] = [.date, .summary, .duration, .channel]
         stops += fields.map { .field($0.key) }
@@ -275,6 +319,20 @@ struct RecordView: View {
         return stops
     }
 
+    /// Tab and Shift-Tab move focus to the neighbouring stop — focusing
+    /// without activating, because a Tab into Cancel must not dismiss. The
+    /// editor hands the keystroke here; an unhandled Tab (the list's ends)
+    /// falls through to the text view.
+    private func traverse(from stop: Stop, shift: Bool) -> Bool {
+        let stops = walkStops
+        guard let index = stops.firstIndex(of: stop) else { return false }
+        let next = shift ? stops.index(before: index) : stops.index(after: index)
+        guard stops.indices.contains(next) else { return false }
+        focused = stops[next]
+        return true
+    }
+
+    #if DEBUG
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
         case .date: "date"
@@ -299,7 +357,7 @@ struct RecordView: View {
         case .duration: focused = .duration
         case .channel: focused = .channel
         case .field(let key):
-            focused = .field(key)
+            fieldFocus = key
         case .item(let i): focused = .item(i)
         case .remove(let i): remove(i)
         case .addItem: addItem()
@@ -322,10 +380,12 @@ struct RecordView: View {
         itemTexts.remove(at: index)
     }
 
-    /// Save through `AppModel.recordMeeting`: the two guards speak through
-    /// published sentences and leave the sheet open to fix, a throw lands as
-    /// one sentence, and only a `true` dismisses — the screen this replaced
-    /// popped even when nothing had been saved.
+    /// Save through `AppModel.recordMeeting`: the two guards store their
+    /// sentence in `lastFormRejection` and leave the sheet open to fix — the
+    /// sheet draws it in-body, the published banners riding over the window
+    /// beneath this modal — a throw lands as one published sentence, and only
+    /// a `true` dismisses; the screen this replaced popped even when nothing
+    /// had been saved.
     private func save() {
         guard schemaLoaded else { return }
         do {
@@ -339,6 +399,8 @@ struct RecordView: View {
                 fields: fields
             ) {
                 dismiss()
+            } else {
+                validationError = model.lastFormRejection
             }
         } catch {
             model.publish("\(error)")

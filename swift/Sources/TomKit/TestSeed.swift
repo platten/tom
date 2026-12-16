@@ -29,6 +29,12 @@ public enum TestSeed {
         /// The chosen "never", as a word: `"minutes": null` in a hand-written
         /// seed reads like an accident, not a decision.
         var never: Bool?
+        /// The note schema this launch runs under — written to `schema.json`
+        /// in the explicitly supplied scratch directory before a single row
+        /// lands, because the record UI builds its fields from the schema on
+        /// the first frame. Rejected without a scratch directory: a seed
+        /// never writes the real home's schema.
+        var schemaFields: [SchemaField]?
     }
 
     private struct PersonSeed: Decodable {
@@ -83,8 +89,28 @@ public enum TestSeed {
     /// before a single row is written — then applies people, meetings, and
     /// feeds in that order (meetings name people by name, which only works
     /// once the people exist).
-    public static func apply(_ json: String, to service: TomService) throws {
+    ///
+    /// `schemaDirectory` is where a seed's `schemaFields` land, when it
+    /// names any: the scratch directory the store itself was opened under.
+    /// Naming schema fields without one is a refusal, not a silent skip —
+    /// the schema file is the one thing a seed must never write anywhere
+    /// but a test's own scratch space.
+    public static func apply(
+        _ json: String, to service: TomService, schemaDirectory: String? = nil
+    ) throws {
         let payload = try JSONDecoder().decode(Payload.self, from: Data(json.utf8))
+        // The schema lands before a single row: the record UI reads it on
+        // the first frame, and a meeting's fields are snapshotted from the
+        // draft — writing the file first keeps the two reads consistent.
+        if let schemaFields = payload.schemaFields {
+            guard let schemaDirectory, !schemaDirectory.isEmpty else {
+                throw TomError(
+                    message: "the seed names schemaFields but no scratch directory "
+                        + "was supplied — a seed never writes the real schema"
+                )
+            }
+            try writeSchema(fields: schemaFields, to: schemaDirectory)
+        }
         var idsByName: [String: Int64] = [:]
         for seed in payload.people ?? [] {
             let anchor = seed.anchorDaysAgo.map { dayAgo($0) }
@@ -162,6 +188,20 @@ public enum TestSeed {
         } else if let minutes = payload.minutes {
             try service.setFeedRefreshMinutes(minutes: minutes)
         }
+    }
+
+    /// The seed's schema, written atomically beside the store: Foundation's
+    /// atomic write renames a temp file over `schema.json`, so a launch
+    /// under test either sees the whole new schema or the old one — never
+    /// a half-written file the default-schema warning would fire on.
+    private static func writeSchema(fields: [SchemaField], to directory: String) throws {
+        let url = URL(fileURLWithPath: directory, isDirectory: true)
+            .appendingPathComponent("schema.json")
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        let data = try JSONEncoder().encode(["fields": fields])
+        try data.write(to: url, options: .atomic)
     }
 
     /// The calendar day `days` back from UTC today — the same seam
