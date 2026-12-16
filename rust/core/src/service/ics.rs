@@ -14,11 +14,23 @@
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
-use crate::domain::ParsedEvent;
+use crate::domain::{ParsedEvent, fmt_dt, parse_dt};
 use crate::error::{Result, TomError};
 
 const DT_LOCAL_FMT: &str = "%Y%m%dT%H%M%S";
 const DATE_ONLY_FMT: &str = "%Y%m%d";
+
+/// Caps on untrusted ICS input. A feed is a document from somewhere else, so
+/// its size bounds the work parsing it may do: the byte cap bounds the whole
+/// document, the line cap bounds the unfolded structure built from it, the
+/// event and attendee caps bound what a document may ask the database to
+/// hold (the storage quotas in `repository::calendar` are the second line;
+/// these stop a single feed from spending them in one pass). Oversized input
+/// takes the same error path as a malformed feed — the feed fails loudly.
+const MAX_ICS_BYTES: usize = 10 * 1024 * 1024;
+const MAX_ICS_LINES: usize = 200_000;
+const MAX_ICS_EVENTS: usize = 20_000;
+const MAX_ICS_ATTENDEES: usize = 100;
 
 fn cal_err(msg: impl Into<String>) -> TomError {
     TomError::Calendar(msg.into())
@@ -125,35 +137,46 @@ fn parse_ical_dt(what: &str, value: &str, params: &[(&str, &str)]) -> Result<Dat
             .map(|(_, v)| *v)
     };
 
-    if param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE")) {
+    let dt = if param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("DATE")) {
         let date = NaiveDate::parse_from_str(value, DATE_ONLY_FMT)
             .map_err(|e| cal_err(format!("{what}: bad DATE value {value:?} ({e})")))?;
-        return Ok(date.and_time(NaiveTime::MIN).and_utc());
-    }
-    if let Some(tzname) = param("TZID") {
+        date.and_time(NaiveTime::MIN).and_utc()
+    } else if let Some(tzname) = param("TZID") {
         let tz: Tz = tzname
             .parse()
             .map_err(|_| cal_err(format!("{what}: unknown TZID {tzname:?}")))?;
         let naive = NaiveDateTime::parse_from_str(value, DT_LOCAL_FMT)
             .map_err(|e| cal_err(format!("{what}: bad local date-time {value:?} ({e})")))?;
-        return tz
-            .from_local_datetime(&naive)
+        tz.from_local_datetime(&naive)
             .earliest()
             .map(|dt| dt.with_timezone(&Utc))
-            .ok_or_else(|| cal_err(format!("{what}: {tzname} has no local time {value:?}")));
-    }
-    // UTC form: strip the Z designator and attach UTC ourselves — chrono's
-    // DateTime::parse_from_str chokes on the compact RFC 5545 digit run.
-    if let Some(stripped) = value.strip_suffix(['z', 'Z']) {
+            .ok_or_else(|| cal_err(format!("{what}: {tzname} has no local time {value:?}")))?
+    } else if let Some(stripped) = value.strip_suffix(['z', 'Z']) {
+        // UTC form: strip the Z designator and attach UTC ourselves — chrono's
+        // DateTime::parse_from_str chokes on the compact RFC 5545 digit run.
         let naive = NaiveDateTime::parse_from_str(stripped, DT_LOCAL_FMT).map_err(|e| {
             cal_err(format!("{what}: bad UTC date-time {value:?} ({e})"))
         })?;
-        return Ok(naive.and_utc());
+        naive.and_utc()
+    } else {
+        // Floating time: the feed names no zone; read it as UTC.
+        let naive = NaiveDateTime::parse_from_str(value, DT_LOCAL_FMT)
+            .map_err(|e| cal_err(format!("{what}: bad date-time {value:?} ({e})")))?;
+        naive.and_utc()
+    };
+
+    // The storage codec is `fmt_dt`/`parse_dt` — RFC 3339 with a four-digit
+    // year. A feed timestamp outside that shape (a five-digit year, say)
+    // parses here yet cannot round-trip through the store, and every later
+    // read of the row it landed in would fail on the way back out. Refuse at
+    // the door, before any write: the feed is rejected whole, not half-stored.
+    let stored = fmt_dt(dt);
+    match parse_dt(&stored) {
+        Ok(back) if back == dt => Ok(dt),
+        _ => Err(cal_err(format!(
+            "{what}: {value:?} names a moment outside the years this database can store"
+        ))),
     }
-    // Floating time: the feed names no zone; read it as UTC.
-    let naive = NaiveDateTime::parse_from_str(value, DT_LOCAL_FMT)
-        .map_err(|e| cal_err(format!("{what}: bad date-time {value:?} ({e})")))?;
-    Ok(naive.and_utc())
 }
 
 #[derive(Default)]
@@ -185,6 +208,19 @@ impl Partial {
 /// Malformed VEVENTs (missing UID/DTSTART, unknown TZID) are hard errors so
 /// a broken feed fails loudly instead of silently dropping meetings.
 pub fn parse_ics(raw: &str) -> Result<Vec<ParsedEvent>> {
+    // The size caps are checked before anything is built from the input:
+    // unfolding and parsing are both bounded by the caps below.
+    if raw.len() > MAX_ICS_BYTES {
+        return Err(cal_err(format!(
+            "calendar feed is too large to parse (over {MAX_ICS_BYTES} bytes)"
+        )));
+    }
+    if raw.matches('\n').count() + 1 > MAX_ICS_LINES {
+        return Err(cal_err(format!(
+            "calendar feed has too many lines (over {MAX_ICS_LINES})"
+        )));
+    }
+
     let mut events: Vec<ParsedEvent> = Vec::new();
     let mut partial: Option<Partial> = None;
     let mut nested = 0usize; // components inside VEVENT (e.g. VALARM)
@@ -203,6 +239,11 @@ pub fn parse_ics(raw: &str) -> Result<Vec<ParsedEvent>> {
             "BEGIN" if partial.is_some() => nested += 1,
             "END" if kind == "VEVENT" && nested == 0 => {
                 if let Some(p) = partial.take() {
+                    if events.len() >= MAX_ICS_EVENTS {
+                        return Err(cal_err(format!(
+                            "calendar feed has too many events (over {MAX_ICS_EVENTS})"
+                        )));
+                    }
                     events.push(p.finish()?);
                 }
             }
@@ -212,7 +253,14 @@ pub fn parse_ics(raw: &str) -> Result<Vec<ParsedEvent>> {
                 match name.as_str() {
                     "UID" => p.uid = Some(cl.value.to_string()),
                     "SUMMARY" => p.summary = unescape_text(cl.value),
-                    "ATTENDEE" => p.attendees.push(normalize_attendee(cl.value)),
+                    "ATTENDEE" => {
+                        if p.attendees.len() >= MAX_ICS_ATTENDEES {
+                            return Err(cal_err(format!(
+                                "calendar event has too many attendees (over {MAX_ICS_ATTENDEES})"
+                            )));
+                        }
+                        p.attendees.push(normalize_attendee(cl.value));
+                    }
                     "DTSTART" => p.start = Some(parse_ical_dt("DTSTART", cl.value, &cl.params)?),
                     "DTEND" => p.end = Some(parse_ical_dt("DTEND", cl.value, &cl.params)?),
                     _ => {}
@@ -421,5 +469,75 @@ mod tests {
     fn empty_feed_is_zero_events() {
         assert!(parse_ics(&ics(wrap(&[]))).unwrap().is_empty());
         assert!(parse_ics("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn timestamps_outside_the_storable_year_range_are_refused() {
+        // The storage codec is RFC 3339 with a four-digit year; a five-digit
+        // year parses here yet could never round-trip through the store, and
+        // the row it landed in would fail every later read. The feed is
+        // refused whole, before any write.
+        let too_far = wrap(&[
+            "BEGIN:VEVENT",
+            "UID:far",
+            "DTSTART:100000101T000000Z",
+            "END:VEVENT",
+        ]);
+        assert!(matches!(
+            parse_ics(&ics(too_far)),
+            Err(TomError::Calendar(_))
+        ));
+        // A date-only value outside the range refuses the same way.
+        let date_only = wrap(&[
+            "BEGIN:VEVENT",
+            "UID:fardate",
+            "DTSTART;VALUE=DATE:100000101",
+            "END:VEVENT",
+        ]);
+        assert!(matches!(
+            parse_ics(&ics(date_only)),
+            Err(TomError::Calendar(_))
+        ));
+        // The four-digit edge still lands: 9999 is storable, so it parses.
+        let edge = wrap(&[
+            "BEGIN:VEVENT",
+            "UID:edge",
+            "DTSTART:99991231T235959Z",
+            "END:VEVENT",
+        ]);
+        assert!(parse_ics(&ics(edge)).is_ok());
+    }
+
+    #[test]
+    fn oversized_feeds_take_the_error_path() {
+        // Bytes: the cap is checked before anything is built from the input.
+        let huge = "A".repeat(MAX_ICS_BYTES + 1);
+        assert!(matches!(parse_ics(&huge), Err(TomError::Calendar(_))));
+
+        // Lines.
+        let many_lines = vec!["X".to_string(); MAX_ICS_LINES + 1].join("\r\n");
+        assert!(matches!(parse_ics(&many_lines), Err(TomError::Calendar(_))));
+
+        // Events: one more than the cap, each a complete minimal VEVENT.
+        let mut lines = vec!["BEGIN:VCALENDAR".to_string()];
+        for i in 0..=MAX_ICS_EVENTS {
+            lines.push(format!("BEGIN:VEVENT\r\nUID:u{i}\r\nDTSTART:20261109T080000Z\r\nEND:VEVENT"));
+        }
+        lines.push("END:VCALENDAR".to_string());
+        assert!(matches!(parse_ics(&lines.join("\n")), Err(TomError::Calendar(_))));
+
+        // Attendees: one more than the cap on a single event.
+        let mut event = vec![
+            "BEGIN:VEVENT".to_string(),
+            "UID:many".to_string(),
+            "DTSTART:20261109T080000Z".to_string(),
+        ];
+        for i in 0..=MAX_ICS_ATTENDEES {
+            event.push(format!("ATTENDEE:mailto:p{i}@example.com"));
+        }
+        event.push("END:VEVENT".to_string());
+        let event_refs: Vec<&str> = event.iter().map(String::as_str).collect();
+        let all = ics(wrap(&event_refs));
+        assert!(matches!(parse_ics(&all), Err(TomError::Calendar(_))));
     }
 }

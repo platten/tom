@@ -237,7 +237,7 @@ public final class FeedRefresher: @unchecked Sendable {
     /// call the wake path itself instead of putting the machine to sleep.
     func resumeFromSleep() async {
         guard policy.scheduled else { return }
-        _ = await refreshPass()
+        _ = await refreshPass(skipPaused: true)
     }
 
     /// Arms the schedule through the injected scheduler, if there is one to
@@ -246,18 +246,20 @@ public final class FeedRefresher: @unchecked Sendable {
     private func arm() {
         guard let interval = policy.interval else { return }
         // One pass soon after launch rather than at launch: the first frame
-        // should not wait on a fetch. Then the interval takes over.
+        // should not wait on a fetch. Then the interval takes over. Both are
+        // the automatic shape: a feed a restore installed paused has not been
+        // asked for by anyone here, so the pass skips it before fetching.
         startupSchedule = scheduler.schedule(
             interval: policy.startupDelay,
             repeats: false
         ) { [weak self] in
-            Task { @MainActor in _ = await self?.refreshPass() }
+            Task { @MainActor in _ = await self?.refreshPass(skipPaused: true) }
         }
         periodSchedule = scheduler.schedule(
             interval: interval,
             repeats: true
         ) { [weak self] in
-            Task { @MainActor in _ = await self?.refreshPass() }
+            Task { @MainActor in _ = await self?.refreshPass(skipPaused: true) }
         }
     }
 
@@ -298,8 +300,15 @@ public final class FeedRefresher: @unchecked Sendable {
     /// Sequentially, and reported per feed rather than as one alert each: a feed
     /// that fails does not stop the ones after it — one dead URL out of four is
     /// no reason to leave the other three stale.
+    ///
+    /// `skipPaused` is the scheduled/automatic shape of the pass: every feed
+    /// whose source a restore installed paused is skipped before fetching,
+    /// because nothing on this machine has asked to fetch it yet — only a
+    /// successful sync lifts the pause, and a sync is the user approving the
+    /// destination. The manual doors (a row's button, the forced fetch-all)
+    /// leave it false: pressing fetch is the approval.
     @discardableResult
-    public func refreshPass(force: Bool = false) async -> [FeedAttempt] {
+    public func refreshPass(force: Bool = false, skipPaused: Bool = false) async -> [FeedAttempt] {
         guard !running else { return [] }
         running = true
         var attempts: [FeedAttempt] = []
@@ -315,11 +324,21 @@ public final class FeedRefresher: @unchecked Sendable {
             // The due set is computed once, from the list just read: a sync can
             // move a stamp, and recomputing per feed would let one pass chase
             // itself around feeds that only became due because of this pass.
-            let targets: [CalendarFeed] = force
+            var targets: [CalendarFeed] = force
                 ? feeds.filter(isFetchable)
                 : policy.dueAmong(feeds, now: now())
+            if skipPaused {
+                // The pass-start list keeps a known-paused feed off the
+                // network without asking; the attempt re-reads the pause at
+                // fetch time, because a restore landing mid-pass can install
+                // a pause this list never saw — and reuse a queued id for a
+                // paused, different source. File feeds are never paused, so
+                // the fetchable filter above already excludes them.
+                let paused = Set(try service.listPausedFeeds())
+                targets = targets.filter { !paused.contains($0.source) }
+            }
             for feed in targets {
-                attempts.append(await attempt(feed))
+                attempts.append(await attempt(feed, skipPaused: skipPaused))
             }
             passProblem = nil
             lastPassAt = now()
@@ -345,7 +364,13 @@ public final class FeedRefresher: @unchecked Sendable {
     /// Fetches `listed`, syncs what came back and stamps the attempt. Never
     /// throws: the caller asked for a line to show, and an unattended pass has
     /// no context in which a throw would mean anything.
-    private func attempt(_ listed: CalendarFeed) async -> FeedAttempt {
+    ///
+    /// `skipPaused` is the automatic shape of the pass, and the attempt
+    /// re-reads the two facts the gate stands on at the door's own moment —
+    /// the row's identity and its pause — because a restore landing mid-pass
+    /// can hand a queued id to a different, paused source. The manual doors
+    /// leave it false: pressing fetch is the approval.
+    private func attempt(_ listed: CalendarFeed, skipPaused: Bool = false) async -> FeedAttempt {
         busyIds.insert(listed.id)
         var failure: (any Error)?
         var line: String
@@ -354,18 +379,56 @@ public final class FeedRefresher: @unchecked Sendable {
             // reports and a restore can take this row away while we fetch,
             // while the etag to send has to come from the row as it is now.
             let feed = try service.getFeed(id: listed.id)
+            if skipPaused {
+                // The row the pass listed is approved by its source: a
+                // restore reusing the id for another source is a different
+                // feed nobody approved here, and it fetches nothing.
+                guard feed.source == listed.source else {
+                    throw TomError(
+                        message: "the feed changed while the pass was running — the fetch was not recorded")
+                }
+                // The pause list is re-read, not carried from the pass start:
+                // a restore landing mid-pass installs pauses the pass never
+                // saw.
+                let paused = Set(try service.listPausedFeeds())
+                guard !paused.contains(feed.source) else {
+                    throw TomError(
+                        message: "the feed arrived paused while the pass was running — a manual fetch is the approval")
+                }
+            }
             let result = try await fetcher.fetch(url: feed.source, etag: feed.etag)
             switch result {
             case .notModified:
                 line = "\(feed.label): up to date"
             case let .fresh(text, etag):
-                let report = try service.syncFeed(
-                    label: feed.label,
-                    kind: feed.sourceKind,
-                    source: feed.source,
+                // Re-read by id before writing anything: a restore that ran
+                // while we were fetching took this row away, and the write
+                // must carry the row's identity as it stands now — a row
+                // replaced under us with another source gets no write at all.
+                // The door is by id as well: `syncFeedInto` refuses a feed
+                // that is gone instead of recreating it by source, so even a
+                // restore landing between this read and the sync cannot
+                // resurrect the row with stale bytes.
+                let current = try service.getFeed(id: listed.id)
+                guard current.source == feed.source else {
+                    throw TomError(
+                        message: "the feed changed while it was being fetched — the fetch was not recorded")
+                }
+                if skipPaused {
+                    // Completion must not clear a pause that landed
+                    // mid-fetch: lifting the pause is the user's approval,
+                    // and an unattended pass is not the user.
+                    let paused = Set(try service.listPausedFeeds())
+                    guard !paused.contains(current.source) else {
+                        throw TomError(
+                            message: "the feed arrived paused while the pass was running — a manual fetch is the approval")
+                    }
+                }
+                let report = try service.syncFeedInto(
+                    feedId: current.id,
                     icsText: text,
                     etag: etag
-                ).report
+                )
                 line = "\(feed.label): \(report.inserted) inserted, \(report.updated) updated"
             }
         } catch {

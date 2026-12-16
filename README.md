@@ -94,9 +94,11 @@ from the nonblank fields marked for email on that meeting — addressed to the
 person when they have an email address, otherwise Mail opens with an empty To for you to
 fill, and CC'ing your own address from Settings when you have one entered —
 and hands it to your mail app formatted: the markdown you wrote
-arrives rendered, headings, lists, and bold intact — in Mail and in Outlook
-alike, both carrying your Settings address on the Cc line. If your mail
-client is a browser, TOM opens Gmail's web compose instead: the same
+arrives rendered, headings, lists, and bold intact — in Mail, carrying
+your Settings address on the Cc line. Outlook's compose does not expose its
+Cc field to automation yet, so there the draft opens without the CC — TOM
+will not type into your keyboard to fill it. If your mail
+client is a browser, TOM asks first, then opens Gmail's web compose: the same
 recipients and subject, with the recap as plain text. **Copy Recap** puts the same recap on the pasteboard as plain text. In the
 meeting editor, the note fields style themselves as you write; **Polish Wording** above them is an optional, entirely on-device
 tidy-up of the fields marked for email. It needs Apple Intelligence and never

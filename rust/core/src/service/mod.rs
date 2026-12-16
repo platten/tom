@@ -86,9 +86,26 @@ impl Service {
     /// this path (see `repository::import`), marker-guarded, and the first
     /// launch writes the schema file beside the store (see
     /// `Schema::ensure_default_file`) so there is always a file to edit.
+    ///
+    /// A refused legacy import does not block the open: the app comes up
+    /// without the import, and the refusal's reason is recorded in `meta`
+    /// (`repository::import::legacy_refusal` reads it). Bricking the open
+    /// over an unreadable old file would strand the user's *current*
+    /// database behind the dead one.
     pub fn open_file(path: &Path) -> Result<Self> {
         let store = Store::open_file(path)?;
-        repository::import::import_legacy_if_present(&store)?;
+        if let Err(e) = repository::import::import_legacy_if_present(&store) {
+            // Best-effort: a failure to record the refusal must not become a
+            // failure to open, so both halves are swallowed.
+            let _ = repository::import::record_legacy_refusal(&store, &e.to_string());
+        }
+        // Heal the dangling `source_meeting_id` links stores written before
+        // the meeting deletion learned to clear them still carry — an import
+        // can bring them in too. One scan each way at open; once healed
+        // there is nothing to find, and the write only runs when something
+        // dangles. A failure here is real (the store cannot be made
+        // consistent), so it propagates.
+        repository::items::repair_dangling_source_links(&store)?;
         // First-launch layout: `schema.json` beside the store, holding the
         // built-in default. An existing file — edited or unusable — is never
         // rewritten, and a refusal to write here does not brick the open:
@@ -106,7 +123,7 @@ impl Service {
     /// recovered from a poisoned guard and the store keeps serving. A write
     /// interrupted mid-transaction rolls back with its Nitrite session, so
     /// the files stay in a state the next open can read.
-    fn store(&self) -> MutexGuard<'_, Store> {
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -237,10 +254,46 @@ impl Service {
     ) -> Result<(i64, ImportReport)> {
         let events = parse_ics(ics_text)?;
         let store = self.store();
+        // The quota is checked before the feed row is touched: the documented
+        // refusal is whole-sync, and a gate that ran after `upsert_feed`
+        // would leave a new feed or a changed label behind on refusal.
+        calendar::check_sync_quota(&store, kind, source, &events)?;
         let feed_id = calendar::upsert_feed(&store, label, kind, source)?;
         let report = calendar::upsert_events(&store, feed_id, &events)?;
         calendar::set_feed_etag(&store, feed_id, etag)?;
+        if kind == FeedSourceKind::Url {
+            // A sync of the feed succeeded: its destination was asked and
+            // answered — the user approving it, by a manual fetch or by
+            // pasting it in. A URL feed a restore installed paused is now
+            // free to fetch on its own (see `settings::resume_feed_source`).
+            settings::resume_feed_source(&store, source)?;
+        }
         Ok((feed_id, report))
+    }
+
+    /// Sync fetched ICS into an *existing* feed, by id — the refresh path's
+    /// door. The feed is read first and answered `NotFound` when it is gone:
+    /// a feed deleted between the fetch and the sync (a restore landing
+    /// mid-fetch, say) refuses the stale bytes instead of being recreated by
+    /// an upsert — which is what [`sync_feed`](Self::sync_feed)'s
+    /// by-source upsert would do, resurrecting a feed the user (or a
+    /// restore) removed. Parsing still happens before any write. A successful
+    /// sync lifts a URL feed's restore pause, as `sync_feed` does.
+    pub fn sync_feed_into(
+        &self,
+        feed_id: i64,
+        ics_text: &str,
+        etag: Option<&str>,
+    ) -> Result<ImportReport> {
+        let events = parse_ics(ics_text)?;
+        let store = self.store();
+        let feed = calendar::get_feed(&store, feed_id)?;
+        let report = calendar::upsert_events(&store, feed_id, &events)?;
+        calendar::set_feed_etag(&store, feed_id, etag)?;
+        if feed.source_kind == FeedSourceKind::Url {
+            settings::resume_feed_source(&store, &feed.source)?;
+        }
+        Ok(report)
     }
 
     pub fn get_feed(&self, id: i64) -> Result<CalendarFeed> {
@@ -260,6 +313,16 @@ impl Service {
     /// for one.
     pub fn mark_feed_checked(&self, id: i64, at: DateTime<Utc>) -> Result<()> {
         calendar::mark_feed_checked(&self.store(), id, at)
+    }
+
+    /// The feed sources a restore installed paused: URL feeds that arrived
+    /// with a backup's contents, not with this machine's user. The app's
+    /// fetch gate asks this before asking a URL on its own; a successful
+    /// sync of the feed lifts its pause (see [`sync_feed`] and
+    /// [`sync_feed_into`]). File feeds have no source to fetch and are
+    /// never paused.
+    pub fn paused_feed_sources(&self) -> Result<Vec<String>> {
+        settings::paused_feed_sources(&self.store())
     }
 
     /// Minutes between the app's own checks of URL feeds, or `None` for "never" —
@@ -637,7 +700,14 @@ impl Service {
     /// archived people are included (an export that quietly drops rows is
     /// worse than no export).
     pub fn export_json(&self) -> Result<String> {
-        let store = self.store();
+        Self::export_json_from(&self.store())
+    }
+
+    /// The document itself, from an already-locked store — so
+    /// [`restore_json`](Self::restore_json) can hold one lock across its
+    /// snapshot and its apply, and the copy it writes is exactly the state
+    /// the apply destroys.
+    fn export_json_from(store: &Store) -> Result<String> {
         let people_rows: Vec<_> = people::list(&store, true)?
             .into_iter()
             .map(|p| {
@@ -820,8 +890,14 @@ impl Service {
         // cost the user a rewritten slot (which would also throw away the record
         // of the last thing they really did replace).
         let backup = restore::parse(text)?;
-        let backup_path = self.snapshot()?;
-        let counts = restore::apply(&self.store(), &backup)?;
+        // One lock held across the snapshot and the apply: a write landing
+        // between them — a feed sync, an edit — would be destroyed by the
+        // restore without ever being copied, and the undo slot would hold a
+        // database that never existed in this order. The lock is taken once,
+        // here, so nothing nested can reach for it twice.
+        let store = self.store();
+        let backup_path = self.snapshot(&store)?;
+        let counts = restore::apply(&store, &backup)?;
         Ok(RestoreReport { counts, backup_path })
     }
 
@@ -840,7 +916,10 @@ impl Service {
     /// - It exports through [`export_json`], one document format for both the
     ///   manual export and this one. So the snapshot carries no `last_checked_at`
     ///   either, and undoing a restore lets the feeds fetch again by themselves.
-    fn snapshot(&self) -> Result<Option<String>> {
+    ///
+    /// The store arrives locked by the caller ([`restore_json`]), so the copy
+    /// and the apply that follows it see one state of the database.
+    fn snapshot(&self, store: &Store) -> Result<Option<String>> {
         let Some(path) = self.path.as_deref() else {
             return Ok(None);
         };
@@ -851,7 +930,7 @@ impl Service {
                 dir.display()
             ))
         })?;
-        let text = self.export_json()?;
+        let text = Self::export_json_from(store)?;
         let tmp = dir.join(format!("{RESTORE_SLOT}.tmp"));
         let slot = dir.join(RESTORE_SLOT);
         fs::write(&tmp, &text).map_err(|e| {
@@ -2261,5 +2340,262 @@ mod tests {
         assert_eq!(warning, None);
         assert_eq!(schema.fields.len(), 1);
         assert_eq!(schema.fields[0].key, "wins");
+    }
+
+    #[test]
+    fn a_refused_legacy_import_does_not_block_the_open() {
+        // Junk where tom.db should be: the app opens without the import,
+        // and the refusal's reason is recorded in `meta` — bricking the
+        // open over a dead legacy file would strand the current database.
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("tom.db"), b"not a database").unwrap();
+        let svc = Service::open_file(&dir.path().join("nitrite")).unwrap();
+        let refusal = repository::import::legacy_refusal(&svc.store()).unwrap();
+        assert!(refusal.is_some(), "the refusal must be recorded");
+        // The store is usable: the open succeeded, and nothing was imported.
+        assert!(svc.list_people(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_meeting_clears_its_items_links() {
+        // An item outliving its meeting's link is a dangling reference —
+        // the app's own export would then fail restore validation on its
+        // own backup — so the delete clears the links with the meeting.
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        let meeting = svc
+            .create_meeting(&MeetingDraft {
+                occurred_at: Utc.with_ymd_and_hms(2026, 10, 20, 10, 0, 0).unwrap(),
+                new_action_items: vec!["ship it".into()],
+                ..meeting(ada.id, "sync")
+            })
+            .unwrap();
+        let item = svc
+            .list_open_items_for_person(ada.id)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.text == "ship it")
+            .unwrap();
+        assert_eq!(item.source_meeting_id, Some(meeting.id));
+
+        svc.delete_meeting(meeting.id).unwrap();
+        let item = svc
+            .list_open_items_for_person(ada.id)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.text == "ship it")
+            .unwrap();
+        assert_eq!(item.source_meeting_id, None, "the link goes with the meeting");
+    }
+
+    #[test]
+    fn a_sync_that_would_overflow_the_storage_quotas_is_refused() {
+        // A feed that keeps minting uids must not grow the store without
+        // bound: a batch past the per-feed cap refuses whole, before the
+        // transaction, and the store keeps what it had.
+        let svc = Service::open_in_memory().unwrap();
+        let ics = vcalendar(&[
+            "BEGIN:VEVENT",
+            "UID:seed@quota",
+            "SUMMARY:1:1",
+            "DTSTART:20270101T090000Z",
+            "END:VEVENT",
+        ]);
+        let (feed_id, _) = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/quota.ics", &ics, None)
+            .unwrap();
+
+        let base = NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_utc();
+        let events: Vec<crate::domain::ParsedEvent> = (0..=calendar::FEED_EVENT_QUOTA)
+            .map(|i| crate::domain::ParsedEvent {
+                uid: format!("u{i}"),
+                summary: "1:1".into(),
+                attendees: Vec::new(),
+                start_at: base + chrono::Duration::hours(i as i64),
+                end_at: None,
+            })
+            .collect();
+        let err = calendar::upsert_events(&svc.store(), feed_id, &events)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refused"), "{err}");
+        // The refusal is whole: the one seeded event stands, nothing new landed.
+        assert_eq!(calendar::list_events_all(&svc.store()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_non_growing_sync_still_works_on_an_over_quota_store() {
+        // The quota governs the events a sync would *add*: a store an older
+        // version grew past the cap keeps updating its own events — refusing
+        // a sync that adds nothing would freeze the user out of their own
+        // calendar.
+        let svc = Service::open_in_memory().unwrap();
+        let feed_id =
+            calendar::upsert_feed(&svc.store(), "Work", FeedSourceKind::Url, "https://x/over.ics")
+                .unwrap();
+
+        // Grow the feed past the per-feed cap the ordinary door allows, the
+        // way an older version could: whole documents, inserted directly.
+        let base = NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_utc();
+        svc.store().transaction(|tx| {
+            let events = tx.collection(crate::db::CALENDAR_EVENTS)?;
+            for i in 0..=calendar::FEED_EVENT_QUOTA {
+                let ev = crate::domain::CalendarEvent {
+                    id: i,
+                    feed_id,
+                    uid: format!("u{i}"),
+                    person_id: None,
+                    summary: "1:1".into(),
+                    attendees: Vec::new(),
+                    start_at: base + chrono::Duration::hours(i as i64),
+                    end_at: None,
+                    kind: EventKind::Feed,
+                };
+                events.insert(calendar::event_to_doc(&ev)?)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // Re-sync three of the feed's own events: every uid already stored,
+        // nothing added. The sync updates and succeeds.
+        let batch: Vec<crate::domain::ParsedEvent> = (0..3)
+            .map(|i| crate::domain::ParsedEvent {
+                uid: format!("u{i}"),
+                summary: "1:1".into(),
+                attendees: Vec::new(),
+                start_at: base + chrono::Duration::hours(i as i64),
+                end_at: None,
+            })
+            .collect();
+        let report = calendar::upsert_events(&svc.store(), feed_id, &batch).unwrap();
+        assert_eq!(report.inserted, 0);
+        assert_eq!(report.updated, 3);
+
+        // A *growing* sync still refuses on the over-quota store: the quota
+        // governs growth, not existence.
+        let mut growing = batch;
+        growing.push(crate::domain::ParsedEvent {
+            uid: "brand-new".into(),
+            summary: "1:1".into(),
+            attendees: Vec::new(),
+            start_at: base,
+            end_at: None,
+        });
+        let err = calendar::upsert_events(&svc.store(), feed_id, &growing)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refused"), "{err}");
+    }
+
+    #[test]
+    fn a_whitespace_padded_source_is_the_same_feed_for_the_quota_preflight() {
+        // The upsert stores the trimmed source, so the preflight must match
+        // the same normalized string: a source differing only in surrounding
+        // whitespace resolves to the stored feed, and a re-sync that adds
+        // nothing is not counted as growth — even on a store over the quota.
+        let svc = Service::open_in_memory().unwrap();
+        let feed_id =
+            calendar::upsert_feed(&svc.store(), "Work", FeedSourceKind::Url, "https://x/over.ics")
+                .unwrap();
+        let base = NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_utc();
+        svc.store().transaction(|tx| {
+            let events = tx.collection(crate::db::CALENDAR_EVENTS)?;
+            for i in 0..=calendar::FEED_EVENT_QUOTA {
+                let ev = crate::domain::CalendarEvent {
+                    id: i,
+                    feed_id,
+                    uid: format!("u{i}"),
+                    person_id: None,
+                    summary: "1:1".into(),
+                    attendees: Vec::new(),
+                    start_at: base + chrono::Duration::hours(i as i64),
+                    end_at: None,
+                    kind: EventKind::Feed,
+                };
+                events.insert(calendar::event_to_doc(&ev)?)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // The batch is every stored uid — growth only if the preflight fails
+        // to see the feed: on the untrimmed source the row is gone from its
+        // eyes and all 10_001 count as new, past the per-feed cap.
+        let events: Vec<crate::domain::ParsedEvent> = (0..=calendar::FEED_EVENT_QUOTA)
+            .map(|i| crate::domain::ParsedEvent {
+                uid: format!("u{i}"),
+                summary: "1:1".into(),
+                attendees: Vec::new(),
+                start_at: base + chrono::Duration::hours(i as i64),
+                end_at: None,
+            })
+            .collect();
+        calendar::check_sync_quota(&svc.store(), FeedSourceKind::Url, " https://x/over.ics ", &events)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_refused_sync_leaves_the_store_untouched() {
+        // The quota gate runs before the feed row is touched: the by-source
+        // door's refusal is whole. A batch past the cap leaves no new feed
+        // behind — and no relabelled existing one either, the gate preceding
+        // both the insert and the update.
+        let svc = Service::open_in_memory().unwrap();
+        let events: Vec<String> = (0..=calendar::FEED_EVENT_QUOTA)
+            .map(|i| {
+                format!(
+                    "BEGIN:VEVENT\r\nUID:u{i}@big\r\nSUMMARY:1:1\r\nDTSTART:20270101T090000Z\r\nEND:VEVENT"
+                )
+            })
+            .collect();
+        let ics = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", events.join("\r\n"));
+        let err = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/big.ics", &ics, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refused"), "{err}");
+        assert!(svc.list_feeds().unwrap().is_empty(), "no feed was left behind");
+        assert!(calendar::list_events_all(&svc.store()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sync_feed_into_syncs_an_existing_feed_and_refuses_a_gone_one() {
+        // The refresh path's door: sync by id, never by upsert-by-source.
+        let svc = Service::open_in_memory().unwrap();
+        let first = vcalendar(&[
+            "BEGIN:VEVENT",
+            "UID:a@into",
+            "SUMMARY:1:1",
+            "DTSTART:20270101T090000Z",
+            "END:VEVENT",
+        ]);
+        let (feed_id, report) = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/into.ics", &first, None)
+            .unwrap();
+        assert_eq!(report.inserted, 1);
+
+        let second = first.replace("a@into", "b@into");
+        let report = svc.sync_feed_into(feed_id, &second, Some("etag-2")).unwrap();
+        assert_eq!(report.inserted, 1);
+        assert_eq!(svc.get_feed(feed_id).unwrap().etag.as_deref(), Some("etag-2"));
+
+        // A feed that is gone refuses: stale bytes never resurrect it —
+        // the by-source upsert would, and that is exactly what a restore
+        // landing mid-fetch must not run into.
+        let err = svc.sync_feed_into(999, &first, None).unwrap_err().to_string();
+        assert!(err.contains("not found"), "{err}");
     }
 }

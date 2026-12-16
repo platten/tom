@@ -110,6 +110,13 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(outcome, SyncOutcome(feedId: 4, report: ImportReport(inserted: 1, updated: 0)))
     }
 
+    func testPausedFeeds() throws {
+        // The paused sources as plain strings: the gate matches a feed's
+        // `source` against them, and the source is the pause's own key.
+        let sources = try TestSupport.decodeFixture("paused_feeds", as: [String].self)
+        XCTAssertEqual(sources, ["https://cal.example/ada.ics"])
+    }
+
     func testSearchResults() throws {
         let results = try TestSupport.decodeFixture("search_results", as: SearchResults.self)
         // The `<mark>` markers travel in the snippet, unmatched text around them

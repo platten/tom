@@ -25,7 +25,7 @@ pub mod skips;
 use chrono::{DateTime, NaiveDate, Utc};
 use nitrite::collection::Document;
 use nitrite::common::Value;
-use nitrite::errors::NitriteResult;
+use nitrite::errors::{ErrorKind, NitriteError, NitriteResult};
 use nitrite::filter::all;
 use nitrite::transaction::NitriteTransaction;
 
@@ -96,14 +96,28 @@ pub fn clear_all(store: &Store) -> Result<()> {
 
 /// The next id for a collection: one past its current maximum, so ids survive
 /// restores and imports — which insert explicit ids — without colliding.
+///
+/// Checked: a stored maximum at the top of the id space must refuse, not
+/// wrap. Restore and import cap the ids they install at [`MAX_ROW_ID`], so
+/// this is the belt, not the suspenders — but a wrapped id would collide
+/// with existing rows, and a refusal is the only honest answer.
 pub(crate) fn next_id(store: &Store, collection: &str) -> Result<i64> {
     let max = all_documents(store, collection)?
         .iter()
         .filter_map(|d| d.get("id").ok())
         .filter_map(|v| v.as_i64().copied())
         .max();
-    Ok(max.map_or(1, |m| m + 1))
+    max.map_or(Ok(1), |m| {
+        m.checked_add(1)
+            .map(Ok)
+            .unwrap_or_else(|| Err(TomError::Validation("the id space is exhausted".into())))
+    })
 }
+
+/// The largest id a row may carry. Ids count up from 1 and allocation answers
+/// one past the current maximum, so the maximum must leave room for that step
+/// — an id at the very top of the space could only ever strand the collection.
+pub(crate) const MAX_ROW_ID: i64 = i64::MAX - 1;
 
 /// The next id inside an open transaction — `next_id`'s transaction-shaped
 /// twin, for a caller writing as part of a larger transaction, where a read
@@ -117,7 +131,11 @@ pub(crate) fn next_id_in(tx: &NitriteTransaction, collection: &str) -> NitriteRe
         .filter_map(|d| d.get("id").ok())
         .filter_map(|v| v.as_i64().copied())
         .max();
-    Ok(max.map_or(1, |m| m + 1))
+    max.map_or(Ok(1), |m| {
+        m.checked_add(1).ok_or_else(|| {
+            NitriteError::new("the id space is exhausted", ErrorKind::InvalidId)
+        })
+    })
 }
 
 /// One document by its `id` field, if the collection holds one.

@@ -36,6 +36,143 @@ public protocol FeedHTTPClient: Sendable {
 
 extension URLSession: FeedHTTPClient {}
 
+/// The hard cap on one feed body, in bytes: an ICS document is a calendar,
+/// not a file system — years of a busy 1:1 feed still fit comfortably. The
+/// production client enforces it chunk by chunk and cancels the download the
+/// moment a body crosses it; the fetcher re-checks whatever it is handed, so
+/// no client — stubbed or real — lands an unbounded body in memory. ICS is
+/// UTF-8 (RFC 5545), so the raw byte count is the decoded byte count.
+extension FeedFetcher {
+    public static let maxBodyBytes = 10 * 1024 * 1024
+
+    /// The refusal an oversized body gets, from either enforcement point —
+    /// one sentence, so the feed-problem card reads the same fact however the
+    /// cap caught it.
+    public static func bodyCapSentence(url: String) -> String {
+        "feed \(url) body exceeds the \(maxBodyBytes / (1024 * 1024)) MB cap — the response was cancelled"
+    }
+}
+
+/// The production feed client: a URLSession of its own whose delegate
+/// collects each body chunk by chunk against the fetcher's cap — a body
+/// that crosses the cap cancels its task mid-download instead of being
+/// buffered whole, and the answer is the cap's refusal. `URLSession.shared`
+/// cannot answer this shape (its delegate is not ours to set per task), so
+/// the feed client carries its own session; feeds are fetched on a schedule,
+/// not in a burst, so connection reuse is not worth the shared pool.
+/// `@unchecked Sendable` records the lock discipline: every field read or
+/// write on the delegate happens under its `lock`.
+public final class CappedFeedClient: FeedHTTPClient, @unchecked Sendable {
+    private let session: URLSession
+    private let collector: BodyCollector
+
+    public init(maxBodyBytes: Int = FeedFetcher.maxBodyBytes) {
+        let collector = BodyCollector(maxBodyBytes: maxBodyBytes)
+        self.collector = collector
+        self.session = URLSession(
+            configuration: .default, delegate: collector, delegateQueue: nil)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
+    }
+
+    public func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await withCheckedThrowingContinuation { continuation in
+            let task = session.dataTask(with: request)
+            collector.register(
+                taskIdentifier: task.taskIdentifier,
+                url: request.url?.absoluteString ?? "",
+                completion: { continuation.resume(with: $0) }
+            )
+            task.resume()
+        }
+    }
+
+    /// The per-task collection: the response is kept when it lands, body
+    /// chunks accumulate against the cap, and a chunk that would cross it
+    /// cancels the task and answers the cap's refusal. Every field is touched
+    /// under `lock` — the delegate callbacks arrive on the session's queue.
+    final class BodyCollector: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private struct Entry {
+            let url: String
+            let completion: @Sendable (Result<(Data, URLResponse), any Error>) -> Void
+            var response: URLResponse?
+            var body = Data()
+            var capped = false
+        }
+
+        private let lock = NSLock()
+        private var entries: [Int: Entry] = [:]
+        let maxBodyBytes: Int
+
+        init(maxBodyBytes: Int) {
+            self.maxBodyBytes = maxBodyBytes
+        }
+
+        func register(
+            taskIdentifier: Int,
+            url: String,
+            completion: @escaping @Sendable (Result<(Data, URLResponse), any Error>) -> Void
+        ) {
+            lock.lock()
+            entries[taskIdentifier] = Entry(url: url, completion: completion)
+            lock.unlock()
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            lock.lock()
+            entries[dataTask.taskIdentifier]?.response = response
+            lock.unlock()
+            completionHandler(.allow)
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            lock.lock()
+            guard var entry = entries[dataTask.taskIdentifier] else {
+                lock.unlock()
+                return
+            }
+            if entry.body.count + data.count > maxBodyBytes {
+                entry.capped = true
+                entries[dataTask.taskIdentifier] = entry
+                lock.unlock()
+                // The download stops here: the cap is a hard ceiling, and a
+                // task allowed to finish would buffer the whole body before
+                // anyone could refuse it.
+                dataTask.cancel()
+                return
+            }
+            entry.body.append(data)
+            entries[dataTask.taskIdentifier] = entry
+            lock.unlock()
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+            lock.lock()
+            guard let entry = entries.removeValue(forKey: task.taskIdentifier) else {
+                lock.unlock()
+                return
+            }
+            lock.unlock()
+            if entry.capped {
+                entry.completion(.failure(TomError(message: FeedFetcher.bodyCapSentence(url: entry.url))))
+            } else if let error {
+                entry.completion(.failure(error))
+            } else if let response = entry.response {
+                entry.completion(.success((entry.body, response)))
+            } else {
+                entry.completion(.failure(TomError(message: "feed \(entry.url) did not answer")))
+            }
+        }
+    }
+}
+
 /// What `FeedRefresher` talks to, so the refresher's tests can drive outcomes
 /// with a fake while the app uses the real `FeedFetcher`.
 public protocol FeedFetching: Sendable {
@@ -64,7 +201,7 @@ func rewrite(_ url: URL, base: String?) -> URL {
 public struct FeedFetcher: FeedFetching {
     private let client: any FeedHTTPClient
 
-    public init(client: any FeedHTTPClient = URLSession.shared) {
+    public init(client: any FeedHTTPClient = CappedFeedClient()) {
         self.client = client
     }
 
@@ -97,6 +234,12 @@ public struct FeedFetcher: FeedFetching {
             request.setValue(etag, forHTTPHeaderField: "If-None-Match")
         }
         let (body, response) = try await client.data(for: request)
+        // The cap the production client enforces mid-download, re-checked
+        // here on whatever it is handed: no client — stubbed or real —
+        // lands an unbounded body in the fetcher.
+        guard body.count <= Self.maxBodyBytes else {
+            throw TomError(message: Self.bodyCapSentence(url: url))
+        }
         guard let http = response as? HTTPURLResponse else {
             throw TomError(message: "feed \(url) did not answer over HTTP")
         }

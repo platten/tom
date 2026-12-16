@@ -5,7 +5,10 @@
 # Standing configuration lives in tool/signing.env (gitignored; see
 # tool/signing.example.env for the template). A variable that is already set
 # when a script starts beats the file — the file is this machine's default,
-# the command line is today's deliberate override.
+# the command line is today's deliberate override. The file is parsed as data
+# (KEY=VALUE lines for the known keys only), never sourced: it configures the
+# scripts, it cannot run code in them. It is still trusted configuration —
+# machine-local, gitignored, and worth reviewing like any other local secret.
 #
 # Everything degrades on purpose when no identity is configured: this machine
 # has no Apple Developer account yet, so "no identity" is a supported mode
@@ -32,10 +35,28 @@ tom_load_config() {
     was_set_flags+=("${!key+set}")
   done
   if [ -f "$file" ]; then
-    set -o allexport
-    # shellcheck disable=SC1090
-    . "$file"
-    set +o allexport
+    # The file is data, never a script: only KEY=VALUE lines whose key is one
+    # of TOM_CONFIG_KEYS are honoured, comments and blanks are skipped, and
+    # anything else is reported and ignored — sourcing it would let this file
+    # run arbitrary code in every signing script. Trust still matters (the
+    # file picks this machine's identity and notary profile), so it stays
+    # gitignored and machine-local; what it can no longer do is execute.
+    local line value
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in ''|'#'*) continue ;; esac
+      key="${line%%=*}"
+      value="${line#*=}"
+      case " $TOM_CONFIG_KEYS " in
+        *" $key "*) ;;
+        *) echo "signing.env: ignoring unsupported entry: $key" >&2; continue ;;
+      esac
+      # One layer of matching quotes comes off, as sourcing would have done.
+      case "$value" in
+        \"*\") value="${value#\"}"; value="${value%\"}" ;;
+        \'*\') value="${value#\'}"; value="${value%\'}" ;;
+      esac
+      printf -v "$key" '%s' "$value"
+    done < "$file"
   fi
   i=0
   for key in $TOM_CONFIG_KEYS; do
@@ -71,15 +92,14 @@ tom_dry() { [ "${TOM_DRY_RUN:-0}" = "1" ]; }
 # and re-signing ad-hoc gains nothing over what Xcode already did.
 tom_signing_real() { [ -n "${TOM_SIGN_IDENTITY:-}" ] && [ "$TOM_SIGN_IDENTITY" != "-" ]; }
 
-# A command line worth copy-pasting: arguments with spaces get quoted, plain
-# ones stay bare so the output stays readable.
+# A command line worth copy-pasting: every argument goes through printf '%q',
+# so whatever a log line shows pastes back exactly — plain words still print
+# bare, anything with a space, quote or shell metacharacter comes out escaped
+# instead of wrapped in a quoting scheme that lies about embedded quotes.
 tom_pretty() {
   local out="" arg
   for arg in "$@"; do
-    case "$arg" in
-      *[!A-Za-z0-9_@%+=:,./-]*) arg="'$arg'" ;;
-    esac
-    out="$out $arg"
+    out="$out $(printf '%q' "$arg")"
   done
   printf '%s' "${out# }"
 }
@@ -161,6 +181,66 @@ EOF
       return 1
     }
   done < <(find "$app/Contents" -type f -print0)
+}
+
+# The hook-absence proof (Review Focus 3): no Mach-O in the bundle may name a
+# TOM_TEST_* launch seam. The match is the TOM_TEST_ prefix itself, so a seam
+# added later is covered the day it lands — no key list to keep in sync.
+# Fails CLOSED: an enumeration, classification or scan error stops the release
+# rather than passing a bundle nobody proved clean. Every file in the bundle
+# is considered, not just the two directories the first version of this check
+# looked at.
+tom_check_hooks() {
+  local bundle="$1" list binary mime scan count rc hooks=0
+  list="$(mktemp)"
+  # shellcheck disable=SC2064 # $list is this function's own mktemp path
+  trap "rm -f '$list'" RETURN
+  if ! find "$bundle" -type f -print0 > "$list"; then
+    echo "hook proof: cannot enumerate $bundle" >&2
+    return 1
+  fi
+  while IFS= read -r -d '' binary; do
+    # Fail closed before anything else: an unreadable file answers nothing
+    # (`file` prints "cannot open" and still exits 0 on this macOS), so a
+    # silence-is-consent scan would let it sail through unproven.
+    if [ ! -r "$binary" ]; then
+      echo "hook proof: cannot read $binary" >&2
+      return 1
+    fi
+    if ! mime="$(file -b --mime-type "$binary" 2>/dev/null)"; then
+      echo "hook proof: cannot classify $binary" >&2
+      return 1
+    fi
+    case "$mime" in
+      *x-mach-binary*) ;;
+      *) continue ;;
+    esac
+    # strings and grep are separated on purpose: grep -c exits 1 on zero
+    # matches (the normal clean result), so folding them into one pipeline
+    # would make a clean binary and a failed scan indistinguishable. The
+    # exit status is captured for the same reason: 1 is "no matches", but
+    # anything >= 2 (unreadable input, bad pattern) is a failed scan and
+    # fails closed, never a clean result.
+    if ! scan="$(strings "$binary")"; then
+      echo "hook proof: cannot scan $binary" >&2
+      return 1
+    fi
+    rc=0
+    count="$(printf '%s\n' "$scan" | grep -cF 'TOM_TEST_' 2>/dev/null)" || rc=$?
+    case "$rc" in
+      0) ;;
+      1) count=0 ;;
+      *)
+        echo "hook proof: cannot scan $binary for hooks" >&2
+        return 1
+        ;;
+    esac
+    hooks=$((hooks + count))
+  done < "$list"
+  [ "$hooks" -eq 0 ] || {
+    echo "release bundle $bundle names $hooks TOM_TEST_* hook strings" >&2
+    return 1
+  }
 }
 
 # Verifies one target and prints how it is signed (ad-hoc vs Developer ID,

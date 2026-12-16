@@ -261,16 +261,11 @@ public struct TomRootView: View {
             return
         }
         // The bookmark first, while the panel's grant is live — a bookmark
-        // made outside a user-selected-access grant carries no grant.
-        if let data = try? url.bookmarkData(
-            options: [],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) {
-            UserDefaults.standard.set(data, forKey: ObsidianSync.bookmarkDefaultsKey)
-        }
+        // made outside a user-selected-access grant carries no grant. The
+        // two halves of the choice ride together or the switch does not
+        // happen at all.
         do {
-            try model.service.setObsidianFolder(url.path)
+            try Self.storeObsidianChoice(model: model, url: url)
         } catch {
             model.publishProblem("\(error)")
             return
@@ -280,6 +275,32 @@ public struct TomRootView: View {
             model.publish("Imported \(count) 1:1s to \(url.path)")
         } catch {
             model.publishProblem("Obsidian sync: \(error)")
+        }
+    }
+
+    /// Storing the folder choice: the security-scoped bookmark and the path
+    /// ride together, or the switch is aborted whole. A bookmark that will
+    /// not be made aborts here with the path untouched — the old choice
+    /// stands as one pair. A path store that fails after the bookmark is
+    /// put back, so the two never stand mismatched: the new path with the
+    /// old bookmark would resolve the export at a folder nobody chose.
+    static func storeObsidianChoice(model: AppModel, url: URL) throws {
+        let data = try url.bookmarkData(
+            options: [],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        let previousBookmark = UserDefaults.standard.data(forKey: ObsidianSync.bookmarkDefaultsKey)
+        UserDefaults.standard.set(data, forKey: ObsidianSync.bookmarkDefaultsKey)
+        do {
+            try model.service.setObsidianFolder(url.path)
+        } catch {
+            if let previousBookmark {
+                UserDefaults.standard.set(previousBookmark, forKey: ObsidianSync.bookmarkDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ObsidianSync.bookmarkDefaultsKey)
+            }
+            throw error
         }
     }
 
@@ -359,10 +380,10 @@ public struct TomRootView: View {
     /// read what is live to set beside it. A throw at any step is a published
     /// refusal and no prompt — the two-call rule leaves the dialog's own
     /// confirm as the only writer in the whole flow.
-    private static func promptRestore(_ model: AppModel, undo: Bool, source: URL) {
+    static func promptRestore(_ model: AppModel, undo: Bool, source: URL) {
         let text: String
         do {
-            text = try String(contentsOf: source, encoding: .utf8)
+            text = try Self.readBackup(source)
         } catch {
             model.publishProblem("\(error)")
             return
@@ -382,5 +403,34 @@ public struct TomRootView: View {
             return
         }
         model.restorePrompt = RestorePrompt(preview: preview, live: live, undo: undo, text: text)
+    }
+
+    /// A backup is at most this many bytes: a JSON dump of one small
+    /// 1:1 database, not a file-system tour. The cap stands ahead of the
+    /// read so an oversized file never reaches the main-actor validation as
+    /// an unbounded load — and the size is re-checked after the read, since
+    /// the file can grow between the two.
+    static let restoreMaxBytes = 64 * 1024 * 1024
+
+    /// The backup read, guarded: a regular file only (a symlink resolves to
+    /// what it points at, and the target's kind is what counts — a directory,
+    /// a FIFO, or a device is refused before a byte is read), and the byte
+    /// cap above. The text is decoded UTF-8 exactly as the flow always did.
+    static func readBackup(_ url: URL, maxBytes: Int = restoreMaxBytes) throws -> String {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else {
+            throw TomError(message: "The backup is not a regular file — pick the backup file itself")
+        }
+        if let size = values.fileSize, size > maxBytes {
+            throw TomError(message: "The backup is too large to be a TOM backup — nothing was read")
+        }
+        let data = try Data(contentsOf: url)
+        guard data.count <= maxBytes else {
+            throw TomError(message: "The backup is too large to be a TOM backup — nothing was read")
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw TomError(message: "The backup's bytes are not valid UTF-8")
+        }
+        return text
     }
 }

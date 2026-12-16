@@ -62,9 +62,41 @@ struct MarkdownText: View {
     }
 
     /// The block's inline content, markdown-parsed; text the parser cannot
-    /// read rides as plain text rather than disappearing.
+    /// read rides as plain text rather than disappearing. Links are held to
+    /// the scheme allowlist below: a disallowed scheme degrades its link to
+    /// the label as plain text.
     private func inlineRuns(_ inline: String) -> AttributedString {
-        (try? AttributedString(markdown: inline)) ?? AttributedString(inline)
+        guard let parsed = try? AttributedString(markdown: inline) else {
+            return AttributedString(inline)
+        }
+        return Self.allowlistedLinks(in: parsed)
+    }
+
+    /// The link scheme allowlist: `http`, `https`, and `mailto` — the only
+    /// schemes a note's link can meaningfully carry. Anything else —
+    /// `javascript:`, `data:`, a schemeless target — degrades to its label
+    /// as plain text: the words survive, the scheme never becomes a
+    /// clickable target.
+    static let allowedLinkSchemes: Set<String> = ["http", "https", "mailto"]
+
+    static func isAllowedLink(_ link: URL?) -> Bool {
+        guard let scheme = link?.scheme?.lowercased() else { return false }
+        return allowedLinkSchemes.contains(scheme)
+    }
+
+    /// The parsed inline with every disallowed link degraded: the run's
+    /// characters ride on as plain text, its link attribute does not. An
+    /// inline with no disallowed link comes back untouched.
+    static func allowlistedLinks(in attributed: AttributedString) -> AttributedString {
+        var result = AttributedString()
+        for run in attributed.runs {
+            if run.link != nil, !isAllowedLink(run.link) {
+                result.append(AttributedString(String(attributed[run.range].characters)))
+            } else {
+                result.append(attributed[run.range])
+            }
+        }
+        return result
     }
 
     private func headingFont(level: Int) -> Font {

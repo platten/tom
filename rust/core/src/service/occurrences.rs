@@ -7,7 +7,10 @@
 //! be a second source of truth that could drift from the person it was
 //! generated from. The same three values, run again, say the same thing.
 
-use chrono::{Days, DateTime, Datelike, Local, Months, NaiveDate, TimeZone, TimeDelta, Utc};
+use chrono::{
+    Days, DateTime, Datelike, Local, LocalResult, Months, NaiveDate, Offset, TimeZone, TimeDelta,
+    Utc,
+};
 
 use crate::domain::{CalendarEvent, Cadence, Person, fmt_date};
 
@@ -118,11 +121,40 @@ pub fn next_after(person: &Person, date: NaiveDate) -> Option<NaiveDate> {
 /// actually had.
 pub fn compose(date: NaiveDate, series_time: Option<&str>) -> DateTime<Utc> {
     let (h, m) = parse_time(series_time.unwrap_or(DEFAULT_SERIES_TIME));
-    Local
-        .from_local_datetime(&date.and_hms_opt(h, m, 0).unwrap())
-        .earliest()
-        .expect("a valid local wall time has a moment")
-        .with_timezone(&Utc)
+    compose_in_zone(Local, date, h, m)
+}
+
+/// Composing a wall time in `tz`, tolerating the one wall time a day may not
+/// have: a spring-forward DST gap (America/New_York at 2026-03-08 02:30, say)
+/// makes `from_local_datetime` answer `None`, and the old code panicked there
+/// — one 1:1 at a strange hour would crash every read of the series. The
+/// fallback reads the day's offset at noon (a time every real zone has) and
+/// applies it to the wall time: the occurrence rings at the instant that
+/// offset makes the wall time, one hour off on the gap day instead of not at
+/// all. A zone that skipped a whole day (Pacific/Apia, 2011-12-30) has no
+/// noon either; there the wall time is read as UTC — a last resort, never a
+/// panic.
+fn compose_in_zone<Tz: TimeZone>(tz: Tz, date: NaiveDate, h: u32, m: u32) -> DateTime<Utc> {
+    let naive = date.and_hms_opt(h, m, 0).expect("hour and minute are validated");
+    match tz.from_local_datetime(&naive) {
+        LocalResult::None => {
+            let noon = date.and_hms_opt(12, 0, 0).unwrap();
+            let offset = match tz.from_local_datetime(&noon) {
+                LocalResult::Single(dt) => dt.offset().fix(),
+                LocalResult::Ambiguous(earlier, _) => earlier.offset().fix(),
+                LocalResult::None => chrono::FixedOffset::east_opt(0).unwrap(),
+            };
+            offset
+                .from_local_datetime(&naive)
+                .single()
+                .expect("a fixed offset gives every wall time one moment")
+                .with_timezone(&Utc)
+        }
+        result => result
+            .earliest()
+            .expect("a wall time the zone did not skip has a moment")
+            .with_timezone(&Utc),
+    }
 }
 
 fn parse_time(time: &str) -> (u32, u32) {
@@ -278,6 +310,34 @@ mod tests {
         let local = at.with_timezone(&Local);
         assert_eq!(local.date_naive(), d(2026, 7, 9));
         assert_eq!(local.hour(), 9);
+    }
+
+    #[test]
+    fn a_dst_gap_wall_time_falls_back_instead_of_panicking() {
+        // 2026-03-08 02:30 does not exist in America/New_York — the clocks
+        // jump 02:00 → 03:00 — and the old `compose` panicked there, taking
+        // every read of the series down with it. Pinned against a fixed zone
+        // so the test does not depend on the machine's own zone.
+        let tz: chrono_tz::Tz = "America/New_York".parse().unwrap();
+        let at = compose_in_zone(tz, d(2026, 3, 8), 2, 30);
+        // The day's noon offset is EDT (UTC-4), so the wall time is read at
+        // 06:30 UTC — one hour off on the gap day, but it rings.
+        assert_eq!(
+            at,
+            DateTime::parse_from_rfc3339("2026-03-08T06:30:00Z").unwrap()
+        );
+        // A normal day still composes to the wall time itself (EDT, UTC-4).
+        let ok = compose_in_zone(tz, d(2026, 3, 9), 2, 30);
+        assert_eq!(
+            ok,
+            DateTime::parse_from_rfc3339("2026-03-09T06:30:00Z").unwrap()
+        );
+        // The ambiguous fallback day composes at its earliest, as before.
+        let fall = compose_in_zone(tz, d(2026, 11, 1), 1, 30);
+        assert_eq!(
+            fall,
+            DateTime::parse_from_rfc3339("2026-11-01T05:30:00Z").unwrap()
+        );
     }
 
     #[test]

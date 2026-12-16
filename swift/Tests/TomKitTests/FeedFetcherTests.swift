@@ -123,6 +123,52 @@ final class FeedFetcherTests: XCTestCase {
         }
     }
 
+    /// The cap's second enforcement point: whatever client answers, a body
+    /// over the cap never becomes text — the fetcher re-checks what it is
+    /// handed, and the refusal is the cap's one sentence.
+    func testAnOversizedBodyIsRefusedByTheFetchersOwnCheck() async throws {
+        let stub = StubHTTPClient()
+        await stub.respond(
+            status: 200, body: Data(repeating: 0x41, count: FeedFetcher.maxBodyBytes + 1))
+        let fetcher = FeedFetcher(client: stub)
+        do {
+            _ = try await fetcher.fetch(url: Self.feedURL, etag: nil)
+            XCTFail("an oversized body must not come back as text")
+        } catch let error as TomError {
+            XCTAssertEqual(error.message, FeedFetcher.bodyCapSentence(url: Self.feedURL))
+        }
+    }
+
+    /// The cap's first enforcement point, end to end against the real
+    /// listener: the production client's delegate counts body chunks against
+    /// the cap and cancels the download the moment it is crossed — the fetch
+    /// answers the cap's refusal instead of an unbounded body. The DEFAULT
+    /// client on purpose — the cap lives in the production client.
+    func testTheCappedClientCancelsAnOversizedDownload() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fetch-cap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A body over the cap: the spec carries it as a string, and the
+        // listener serves it whole — the client must stop it mid-download.
+        let body = String(repeating: "x", count: FeedFetcher.maxBodyBytes + 1024)
+        let spec: [String: Any] = ["paths": ["/huge.ics": ["body": body]]]
+        let specJSON = String(
+            data: try JSONSerialization.data(withJSONObject: spec), encoding: .utf8)!
+        _ = try TestFeedServer.start(specJSON: specJSON, directory: directory)
+        let port = try String(
+            contentsOf: directory.appendingPathComponent(TestFeedServer.portFileName),
+            encoding: .utf8
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let fetcher = FeedFetcher()
+        do {
+            _ = try await fetcher.fetch(url: "http://127.0.0.1:\(port)/huge.ics", etag: nil)
+            XCTFail("an oversized body must not come back as text")
+        } catch let error as TomError {
+            XCTAssertTrue(error.message.contains("cap"), error.message)
+        }
+    }
+
     func testFreshTextCarriesWhatTheServerOffered() async throws {
         let stub = StubHTTPClient()
         let doc = Self.doc()

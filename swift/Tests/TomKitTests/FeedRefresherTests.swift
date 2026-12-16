@@ -92,6 +92,16 @@ actor FakeFetcher: FeedFetching {
     }
 }
 
+/// A clock the test advances by hand, so "two hours later" is a value the
+/// test hands back rather than a sleep. Every read and write happens on the
+/// main actor — the refresher calls `now()` from its main-thread discipline
+/// and the test mutates between awaits — which is what `@unchecked
+/// Sendable` records, the same bargain the refresher itself makes.
+final class HandClock: @unchecked Sendable {
+    var now: Date
+    init(_ now: Date) { self.now = now }
+}
+
 /// The port of the old refresh suite's meaningful cases: due-by-check-stamp,
 /// ask-once-is-enough, 304-and-failures-still-stamp, carry-on-past-failure,
 /// healing, never-policy, busy overlap, and the row-vanishing-mid-fetch branch.
@@ -395,6 +405,232 @@ final class FeedRefresherTests: XCTestCase {
         XCTAssertTrue(attempt.line.contains("not found"), attempt.line)
         XCTAssertEqual(refresher.feedProblems.count, 1)
         XCTAssertEqual(refresher.feedProblems[0].feedId, feed.id)
+    }
+
+    /// The same interleaving with a *fresh* answer: the write door re-reads
+    /// by id before syncing, finds the row the restore took away, and writes
+    /// nothing — `sync_feed` is an upsert by source, and writing through it
+    /// would recreate the feed the user's restore just deleted. The feed
+    /// stays gone.
+    func testRestoreDuringFetchDoesNotRecreateTheFeed() async throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        // A snapshot from before the feed existed…
+        let snapshot = try service.exportJson()
+        let feed = try makeFeed(service, label: "Work", url: "https://cal.example/a.ics")
+        let fake = FakeFetcher()
+        let refresher = FeedRefresher(service: service, fetcher: fake)
+        // …restored while the fetch is in flight, and the fetch answers
+        // fresh: the re-read finds the row gone, so no sync happens.
+        await fake.offer(
+            .restoreThen(
+                .fresh(text: Self.doc(label: "Work", daysOut: 5), etag: nil),
+                service, snapshot),
+            for: "https://cal.example/a.ics"
+        )
+        let attempt = await refresher.refreshOne(feed)
+        XCTAssertTrue(attempt.failed)
+        // The feed was not recreated: no row by id, and no row by source.
+        // Two doors stand against that: the re-read finds the row gone
+        // before any write, and the write door itself (`sync_feed_into`,
+        // by id) refuses a gone feed instead of resurrecting it — pinned
+        // separately in the wire suite.
+        XCTAssertThrowsError(try service.getFeed(id: feed.id))
+        let feeds = try service.listFeeds()
+        XCTAssertFalse(
+            feeds.contains { $0.id == feed.id || $0.source == "https://cal.example/a.ics" },
+            "a restore-deleted feed came back through the sync")
+    }
+
+    /// The refusal's stamp contract: when the sync door refuses a feed that
+    /// is gone, the pass stamps nothing for it — no last_checked, no etag,
+    /// no pause lifted. The door stamps nothing before its id check, and
+    /// the check stamp that follows the attempt finds no row either — the
+    /// line says so, and the store holds no trace of the ask.
+    func testARefusedSyncDoorStampsNothing() async throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        // A snapshot from before the feed existed…
+        let snapshot = try service.exportJson()
+        let feed = try makeFeed(service, label: "Work", url: "https://cal.example/a.ics")
+        let fake = FakeFetcher()
+        let refresher = FeedRefresher(service: service, fetcher: fake)
+        // …restored while the fetch is in flight, and the fetch answers
+        // fresh: the row is gone by the time the pass would record it.
+        await fake.offer(
+            .restoreThen(
+                .fresh(text: Self.doc(label: "Work", daysOut: 5), etag: "v9"),
+                service, snapshot),
+            for: "https://cal.example/a.ics"
+        )
+        let attempt = await refresher.refreshOne(feed)
+        XCTAssertTrue(attempt.failed)
+        // The follow-up stamp found no row to write — the refusal is the
+        // last word, not a recorded ask.
+        XCTAssertTrue(
+            attempt.line.hasPrefix("Work: could not record the attempt ("),
+            attempt.line)
+        XCTAssertTrue(attempt.line.contains("not found"), attempt.line)
+        // Nothing was stamped anywhere: no row by id or source carries a
+        // check stamp, an etag, or a sync stamp — the store is as the
+        // restore left it.
+        XCTAssertThrowsError(try service.getFeed(id: feed.id))
+        XCTAssertTrue(try service.listFeeds().isEmpty)
+    }
+
+    /// A restored feed arrives paused: it came with the backup's contents,
+    /// not with this machine's user, so the automatic shape of the pass
+    /// skips it before fetching — asking is not approving. The forced
+    /// fetch-all stays ungated (the user pressed into it), but a 304
+    /// answers nothing that lifts the pause: only a successful *sync*
+    /// does, and a manual fetch that gets one is the approval.
+    func testTheAutomaticPassSkipsPausedFeedsUntilASyncLiftsThem() async throws {
+        try skipUnlessBridgeBuilt()
+        // A synced feed, exported, then restored into a fresh service —
+        // the restore is what installs the pause.
+        let origin = try TestSupport.makeInMemoryService()
+        _ = try origin.syncFeed(
+            label: "Work",
+            kind: .url,
+            source: "https://cal.example/a.ics",
+            icsText: Self.doc(label: "Work", daysOut: 3),
+            etag: nil
+        )
+        let snapshot = try origin.exportJson()
+        origin.close()
+
+        let service = try TestSupport.makeInMemoryService()
+        _ = try service.restoreJson(text: snapshot)
+        XCTAssertEqual(try service.listPausedFeeds(), ["https://cal.example/a.ics"])
+
+        let fake = FakeFetcher()
+        let refresher = FeedRefresher(service: service, fetcher: fake)
+        // The feed is due (nothing ever stamped a check), but the gate
+        // skips it: no request goes out, and the pause stands.
+        let skipped = await refresher.refreshPass(skipPaused: true)
+        XCTAssertTrue(skipped.isEmpty)
+        let afterSkip = await fake.requestCount()
+        XCTAssertEqual(afterSkip, 0)
+        XCTAssertEqual(try service.listPausedFeeds(), ["https://cal.example/a.ics"])
+
+        // The forced fetch-all is the user pressing in: it fetches the
+        // paused feed — but a 304 syncs nothing, so the pause still
+        // stands afterward.
+        await fake.offer(.result(.notModified), for: "https://cal.example/a.ics")
+        let forced = await refresher.refreshPass(force: true)
+        XCTAssertEqual(forced.map(\.line), ["Work: up to date"])
+        let afterForced = await fake.requestCount()
+        XCTAssertEqual(afterForced, 1)
+        XCTAssertEqual(try service.listPausedFeeds(), ["https://cal.example/a.ics"])
+    }
+
+    /// The other half of the same rule: a manual sync *is* the approval.
+    /// The row button fetches a paused feed ungated, the successful sync
+    /// lifts the pause, and the automatic pass fetches the feed from then
+    /// on — the gate reads the lift on its next pass.
+    func testAManualSyncLiftsThePauseAndTheAutomaticPassFollows() async throws {
+        try skipUnlessBridgeBuilt()
+        let origin = try TestSupport.makeInMemoryService()
+        _ = try origin.syncFeed(
+            label: "Work",
+            kind: .url,
+            source: "https://cal.example/a.ics",
+            icsText: Self.doc(label: "Work", daysOut: 3),
+            etag: nil
+        )
+        let snapshot = try origin.exportJson()
+        origin.close()
+
+        let service = try TestSupport.makeInMemoryService()
+        _ = try service.restoreJson(text: snapshot)
+        let feed = try XCTUnwrap(service.listFeeds().first)
+
+        // The clock the pass stamps with, advanced by hand so the next
+        // automatic pass finds the feed due again.
+        let clock = HandClock(Date())
+        let fake = FakeFetcher()
+        let refresher = FeedRefresher(service: service, fetcher: fake, now: { clock.now })
+
+        await fake.offer(
+            .result(.fresh(text: Self.doc(label: "Work", daysOut: 5), etag: nil)),
+            for: "https://cal.example/a.ics")
+        let attempt = await refresher.refreshOne(feed)
+        XCTAssertFalse(attempt.failed, attempt.line)
+        // The sync succeeded: the pause lifted.
+        XCTAssertEqual(try service.listPausedFeeds(), [])
+
+        // Two hours later, due again — and no longer paused: the automatic
+        // pass fetches it.
+        clock.now = clock.now.addingTimeInterval(7200)
+        await fake.offer(.result(.notModified), for: "https://cal.example/a.ics")
+        let fetched = await refresher.refreshPass(skipPaused: true)
+        XCTAssertEqual(fetched.map(\.line), ["Work: up to date"])
+        let total = await fake.requestCount()
+        XCTAssertEqual(total, 2)
+    }
+
+    /// A restore landing mid-pass can hand a queued id to a different,
+    /// paused source: the automatic pass re-reads the row's identity and
+    /// the pause at the door's own moment, so the replacement stays
+    /// unfetched and no pause is lifted by the pass — while the manual
+    /// door stays ungated: pressing fetch is the approval.
+    func testAnIdReuseReplacementStaysUnfetchedByTheAutomaticPass() async throws {
+        try skipUnlessBridgeBuilt()
+        // A backup with two feeds, ids 1 and 2…
+        let origin = try TestSupport.makeInMemoryService()
+        _ = try origin.syncFeed(
+            label: "X", kind: .url, source: "https://cal.example/x.ics",
+            icsText: Self.doc(label: "X", daysOut: 3), etag: nil)
+        _ = try origin.syncFeed(
+            label: "Y", kind: .url, source: "https://cal.example/y.ics",
+            icsText: Self.doc(label: "Y", daysOut: 3), etag: nil)
+        let snapshot = try origin.exportJson()
+        origin.close()
+
+        // …and a live database where those ids stand for other sources.
+        let service = try TestSupport.makeInMemoryService()
+        let one = try makeFeed(service, label: "One", url: "https://cal.example/l1.ics")
+        let two = try makeFeed(service, label: "Two", url: "https://cal.example/l2.ics")
+        XCTAssertEqual(one.id, 1)
+        XCTAssertEqual(two.id, 2)
+        try plant(service, feed: one, hoursAgo: 2)
+        try plant(service, feed: two, hoursAgo: 2)
+
+        let fake = FakeFetcher()
+        let refresher = FeedRefresher(service: service, fetcher: fake)
+        // The restore lands while the first feed's fetch is in flight: the
+        // database becomes the backup — id 1 now stands for a paused
+        // x.ics, id 2 for a paused y.ics, and the live rows are gone.
+        await fake.offer(
+            .restoreThen(
+                .fresh(text: Self.doc(label: "One", daysOut: 5), etag: nil),
+                service, snapshot),
+            for: "https://cal.example/l1.ics")
+        let attempts = await refresher.refreshPass(skipPaused: true)
+        XCTAssertEqual(attempts.count, 2)
+        XCTAssertTrue(attempts[0].failed)
+        // The replaced row is refused before any fetch: the id stands for
+        // a source the pass never approved.
+        XCTAssertTrue(
+            attempts[1].line.hasPrefix("Two: the feed changed while the pass was running"),
+            attempts[1].line)
+        // Nothing fetched the replacement: only the original first feed
+        // was ever asked, and the automatic pass lifted no pause.
+        let asked = await fake.sentURLs()
+        XCTAssertEqual(asked, ["https://cal.example/l1.ics"])
+        XCTAssertEqual(
+            Set(try service.listPausedFeeds()),
+            Set(["https://cal.example/x.ics", "https://cal.example/y.ics"]))
+
+        // The manual door stays ungated: pressing fetch on the row approves
+        // the replacement's source, and the successful sync lifts that
+        // pause — the one approval an unattended pass may never make.
+        await fake.offer(
+            .result(.fresh(text: Self.doc(label: "Y", daysOut: 5), etag: nil)),
+            for: "https://cal.example/y.ics")
+        let manual = await refresher.refreshOne(two)
+        XCTAssertFalse(manual.failed, manual.line)
+        XCTAssertEqual(Set(try service.listPausedFeeds()), Set(["https://cal.example/x.ics"]))
     }
 
     func testStartAndSetPolicyKeepTheirBookkeeping() throws {

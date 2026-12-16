@@ -437,4 +437,342 @@ final class ObsidianSyncTests: XCTestCase {
             )
         )
     }
+
+    // MARK: - The path and marker guards
+
+    /// The two segments that walk out of any directory fall back like a
+    /// blank does: a user-derived name never rides into a path as a
+    /// traversal, and the rule holds end to end — a person named `..` lands
+    /// under the word that names the situation, inside the vault.
+    func testTraversalNamesCannotEscapeTheVault() throws {
+        XCTAssertEqual(ObsidianSync.sanitize("."), "Unknown")
+        XCTAssertEqual(ObsidianSync.sanitize(".."), "Unknown")
+        XCTAssertEqual(ObsidianSync.sanitize(" .. "), "Unknown")
+
+        let (_, meeting) = try seed(name: "..", roses: "Kept")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: folder!.appendingPathComponent("One on Ones/Unknown/2026-03-14.md").path
+            )
+        )
+    }
+
+    /// The resolved-path guard: a symlink the user planted where a person's
+    /// folder would go points the walk — and every write it lands — out of
+    /// the vault. The resolved path must stay under the chosen folder before
+    /// any read or write, so the sync refuses and nothing lands outside.
+    func testASymlinkedPersonDirectoryIsRefused() throws {
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tom-obsidian-escape", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let oneOnOnes = folder!.appendingPathComponent("One on Ones", isDirectory: true)
+        try FileManager.default.createDirectory(at: oneOnOnes, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: oneOnOnes.appendingPathComponent("Eve"), withDestinationURL: outside)
+
+        let person = try service!.createPerson(
+            draft: PersonDraft(name: "Eve", cadence: .weekly))
+        let meeting = try service!.createMeeting(
+            draft: MeetingDraft(
+                personId: person.id, occurredAt: date(2026, 3, 14), summary: "s"))
+
+        XCTAssertThrowsError(try engine().syncMeeting(id: meeting.id, previous: nil))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: outside.appendingPathComponent("2026-03-14.md").path))
+    }
+
+    /// The marker rule, unit: a block stands only on exactly one exact-line
+    /// pair — a forged substring, a duplicated line, or an end before its
+    /// start is no block, and a CRLF file keeps its block (a trailing
+    /// carriage return is tolerated).
+    func testTheMarkerLineRule() throws {
+        let one = "head\n<!-- tom:start -->\nblock\n<!-- tom:end -->\ntail\n"
+        let block = try XCTUnwrap(ObsidianSync.tomOwnedBlock(in: one))
+        // The seams: what stands before and after the block, byte for byte —
+        // the rewrite keeps both, never one break more or less.
+        XCTAssertEqual(String(one[..<block.start]), "head\n")
+        XCTAssertEqual(String(one[block.end...]), "tail\n")
+        // A forged substring is no block.
+        XCTAssertNil(ObsidianSync.tomOwnedBlock(in: "text <!-- tom:start --> here\n"))
+        // A duplicated line is ambiguous, at either end.
+        XCTAssertNil(ObsidianSync.tomOwnedBlock(
+            in: "<!-- tom:start -->\na\n<!-- tom:start -->\nb\n<!-- tom:end -->\n"))
+        XCTAssertNil(ObsidianSync.tomOwnedBlock(
+            in: "<!-- tom:start -->\na\n<!-- tom:end -->\nb\n<!-- tom:end -->\n"))
+        // An end before its start is no block.
+        XCTAssertNil(ObsidianSync.tomOwnedBlock(in: "<!-- tom:end -->\n<!-- tom:start -->\n"))
+        // No markers at all is no block — the adoption path's case.
+        XCTAssertNil(ObsidianSync.tomOwnedBlock(in: "just text\n"))
+        // CRLF: the carriage return is tolerated, the block stands.
+        XCTAssertNotNil(ObsidianSync.tomOwnedBlock(
+            in: "<!-- tom:start -->\r\nblock\r\n<!-- tom:end -->\r\n"))
+    }
+
+    /// The forgery's teeth: a file whose markers are forged, ambiguous, or
+    /// substring-only is not Tom's to shape — the sync leaves it alone
+    /// rather than reshape the wrong region of the user's writing.
+    func testForgedMarkersLeaveTheNoteAlone() throws {
+        let (person, meeting) = try seed(roses: "Kept")
+        let url = noteURL(person: person)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+
+        // A forged pair standing as exact lines, with no TOM block of its
+        // own: the note is left alone, byte for byte.
+        let forgedPair = """
+        My note.
+        <!-- tom:start -->
+        user writing here
+        <!-- tom:end -->
+        More writing.
+        """
+        try forgedPair.write(to: url, atomically: true, encoding: .utf8)
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        XCTAssertEqual(try readText(url), forgedPair)
+
+        // A forged substring (not standing as its own line): likewise.
+        let forgedInline = "Inline <!-- tom:start --> text.\n"
+        try forgedInline.write(to: url, atomically: true, encoding: .utf8)
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        XCTAssertEqual(try readText(url), forgedInline)
+
+        // A duplicated start line: ambiguous, likewise.
+        let doubled = "<!-- tom:start -->\na\n<!-- tom:start -->\nb\n<!-- tom:end -->\n"
+        try doubled.write(to: url, atomically: true, encoding: .utf8)
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        XCTAssertEqual(try readText(url), doubled)
+    }
+
+    /// The escape's teeth: a note field carrying the markers verbatim can
+    /// never forge a block boundary — the rendered block escapes them, the
+    /// file still carries exactly one exact-line pair, and the re-sync
+    /// rewrites its own block instead of reading a forgery.
+    func testDelimitersInNoteFieldsCannotForgeBoundaries() throws {
+        let (person, meeting) = try seed(roses: "before\n<!-- tom:end -->\nafter")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        let url = noteURL(person: person)
+        let written = try readText(url)
+
+        // Exactly one exact-line end marker remains — TOM's own. The forged
+        // line inside the block rides the zero-width escape and never
+        // stands exact.
+        let endLines = written.split(separator: "\n").filter { $0 == ObsidianSync.markerEnd }
+        XCTAssertEqual(endLines.count, 1)
+        XCTAssertTrue(written.contains("before"))
+        XCTAssertTrue(written.contains("after"))
+
+        // The re-sync rewrites the block and keeps the file whole.
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        XCTAssertEqual(try readText(url), written)
+    }
+
+    /// The move's order: the destination writes FIRST, so a refused
+    /// destination leaves the old file intact. A conflict at the new path,
+    /// or a new-path note the ownership rule leaves alone, never deletes
+    /// the only copy of the meeting — the delete lands only after the
+    /// destination write succeeds.
+    func testAMoveWhoseDestinationIsRefusedKeepsTheOldNote() throws {
+        let (person, meeting) = try seed(roses: "Kept")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        let oldURL = noteURL(person: person)
+        var moved = try service!.getMeeting(id: meeting.id)
+        moved.occurredAt = date(2026, 3, 21)
+        _ = try service!.updateMeeting(moved)
+
+        // A conflict at the destination: the file there changed between
+        // the merge's read and the write. The refusal must leave the old
+        // note standing.
+        var reads = 0
+        let raced = ObsidianSync(service: service!, calendar: utc) { _ in
+            reads += 1
+            return reads == 1 ? "" : "An intervening edit.\n"
+        }
+        let message = tomErrorMessage {
+            try raced.syncMeeting(id: meeting.id, previous: meeting)
+        }
+        XCTAssertTrue(message?.contains("changed on disk") ?? false, message ?? "")
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: oldURL.path),
+            "a refused destination deleted the old note")
+
+        // And the other refusal: a destination the ownership rule leaves
+        // alone — forged markers, no claim of this meeting — writes
+        // nothing, and the old note still stands.
+        let destination = noteURL(person: person, day: "2026-03-21")
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let forged = "My note.\n<!-- tom:start -->\nuser writing\n<!-- tom:end -->\n"
+        try forged.write(to: destination, atomically: true, encoding: .utf8)
+
+        try engine().syncMeeting(id: meeting.id, previous: meeting)
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: oldURL.path),
+            "a left-alone destination deleted the old note")
+        XCTAssertEqual(try readText(destination), forged)
+    }
+
+    /// The no-follow promise for candidate files: a symlink the user
+    /// planted where a note would stand is never read through, followed,
+    /// or written through — the walk leaves it exactly where it is and the
+    /// meeting lands on the next free file, while the target outside the
+    /// vault is untouched.
+    func testASymlinkedCandidateFileIsNeitherReadNorWrittenThrough() throws {
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tom-obsidian-escape-file", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let target = outside.appendingPathComponent("target.md")
+        try "Secret user writing.\n".write(to: target, atomically: true, encoding: .utf8)
+
+        let (person, meeting) = try seed(roses: "Kept")
+        let url = noteURL(person: person)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: target)
+
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+
+        // The symlink stands: never followed, never replaced, never
+        // written through — its target still holds exactly what it held.
+        XCTAssertTrue(ObsidianSync.isSymbolicLink(url))
+        XCTAssertEqual(try readText(target), "Secret user writing.\n")
+        // The meeting landed on the next free file instead.
+        let landed = noteURL(person: person, suffix: "-2")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: landed.path))
+        XCTAssertTrue(try readText(landed).contains("tom_meeting_id: \(meeting.id)"))
+    }
+
+    /// Canonically equivalent Unicode is not the same bytes: a file that
+    /// changed only by normalization — NFC versus NFD — counts as changed
+    /// for the conflict guard, and is not pure TOM output for the
+    /// moved-file rule, so neither clobbers nor deletes it. String
+    /// equality reads the two spellings equal as Characters; both guards
+    /// compare raw bytes instead.
+    func testNormalizationOnlyChangesCountAsChanged() throws {
+        // The conflict guard, over the read seam: the merge's read answers
+        // the file's own (decomposed) spelling, the re-read the composed
+        // spelling of the same text — equal as Characters, not as bytes,
+        // so the write is refused and the file stands.
+        let (person, meeting) = try seed(roses: "Cafe\u{301} shipped")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        let url = noteURL(person: person)
+        let asWritten = try readText(url)
+        let composed = asWritten.precomposedStringWithCanonicalMapping
+        XCTAssertNotEqual(Data(asWritten.utf8), Data(composed.utf8))
+
+        var reads = 0
+        let raced = ObsidianSync(service: service!, calendar: utc) { _ in
+            reads += 1
+            return reads == 1 ? asWritten : composed
+        }
+        let message = tomErrorMessage {
+            try raced.syncMeeting(id: meeting.id, previous: nil)
+        }
+        XCTAssertTrue(message?.contains("changed on disk") ?? false, message ?? "")
+        XCTAssertEqual(try readText(url), asWritten)
+
+        // The moved-file rule: the old file, touched into the other
+        // normalization, is not pure TOM output — the move keeps it.
+        let (grace, graceMeeting) = try seed(name: "Grace Hopper", roses: "Cre\u{301}me shipped")
+        try engine().syncMeeting(id: graceMeeting.id, previous: nil)
+        let graceURL = noteURL(person: grace)
+        let otherSpelling = try readText(graceURL).precomposedStringWithCanonicalMapping
+        try otherSpelling.write(to: graceURL, atomically: true, encoding: .utf8)
+        var movedGrace = try service!.getMeeting(id: graceMeeting.id)
+        movedGrace.occurredAt = date(2026, 3, 21)
+        _ = try service!.updateMeeting(movedGrace)
+
+        try engine().syncMeeting(id: graceMeeting.id, previous: graceMeeting)
+
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: graceURL.path),
+            "a normalization-only edit was deleted as pure TOM output")
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: noteURL(person: grace, day: "2026-03-21").path))
+    }
+
+    /// A time-only edit on the same day: the note's file is the same file,
+    /// and the write lands on it. The old-note rule must not mistake the
+    /// file just written for the old note — its bytes are now TOM's own
+    /// rendering, and a purity check reading them would delete the
+    /// meeting's only file. The note stays, with the new rendering, and no
+    /// second file is minted.
+    func testATimeOnlyEditKeepsTheNoteInPlace() throws {
+        let (person, meeting) = try seed(roses: "Shipped the release")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        let url = noteURL(person: person)
+
+        // The time moves; the day does not — the file stays the same file.
+        var moved = try service!.getMeeting(id: meeting.id)
+        moved.occurredAt = date(2026, 3, 14, hour: 15)
+        _ = try service!.updateMeeting(moved)
+
+        try engine().syncMeeting(id: meeting.id, previous: meeting)
+
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: url.path),
+            "a time-only edit deleted the note it had just written")
+        let written = try readText(url)
+        XCTAssertTrue(written.contains("tom_meeting_id: \(meeting.id)"))
+        XCTAssertTrue(written.contains("## Roses\n\nShipped the release"))
+        // Exactly one file for the day — the edit minted no second note.
+        let dayFiles = try FileManager.default.contentsOfDirectory(
+            at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil
+        ).filter { $0.lastPathComponent.hasPrefix("2026-03-14") }
+        XCTAssertEqual(dayFiles.count, 1)
+    }
+
+    /// An unreadable file is a refusal, never an empty file to overwrite:
+    /// the read that feeds the merge tells absence from unreadable, and a
+    /// note that stands but cannot be read is left exactly where it is.
+    func testAnUnreadableNoteIsRefusedNotOverwritten() throws {
+        let (person, meeting) = try seed(roses: "Kept")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        let url = noteURL(person: person)
+        let original = try readText(url)
+
+        // The file stands, but every read of it fails — whatever the reason
+        // (permissions, a fault below), the merge refuses rather than
+        // reading the refusal as an empty file.
+        let raced = ObsidianSync(service: service!, calendar: utc) { _ in
+            throw TomError(message: "permission denied")
+        }
+        let message = tomErrorMessage {
+            try raced.syncMeeting(id: meeting.id, previous: nil)
+        }
+        XCTAssertTrue(message?.contains("could not be read") ?? false, message ?? "")
+        XCTAssertEqual(try readText(url), original)
+    }
+
+    /// The conflict guard: the read that produced the merge must still be the
+    /// file at the write. The read seam stages the race — the first read
+    /// answers the file as it stands, the second an edit that landed in
+    /// between — and the write is skipped with the conflict reported, the
+    /// note left alone on disk.
+    func testAFileChangedSinceTheReadIsSkippedAndReported() throws {
+        let (person, meeting) = try seed(roses: "Kept")
+        try engine().syncMeeting(id: meeting.id, previous: nil)
+        let url = noteURL(person: person)
+        let original = try readText(url)
+
+        var reads = 0
+        let raced = ObsidianSync(service: service!, calendar: utc) { _ in
+            reads += 1
+            return reads == 1 ? original : original + "\nAn intervening edit.\n"
+        }
+        let message = tomErrorMessage {
+            try raced.syncMeeting(id: meeting.id, previous: nil)
+        }
+        XCTAssertNotNil(message)
+        XCTAssertTrue(message?.contains("changed on disk") ?? false, message ?? "")
+        // The note was left alone: the disk still holds what it held.
+        XCTAssertEqual(try readText(url), original)
+        XCTAssertEqual(reads, 2)
+    }
 }

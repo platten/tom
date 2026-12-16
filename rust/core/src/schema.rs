@@ -13,6 +13,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+/// Caps on the schema file. It is a hand-edited JSON file beside the
+/// database — a display-order handful of note fields — so the byte cap
+/// bounds the file before it is read or parsed, the field count is the
+/// schema's shape (and no larger than the most fields a meeting's frozen
+/// snapshot may carry, which is what restore refuses beyond — the two caps
+/// must not drift apart), and the key/label lengths keep one field from
+/// embedding a flood in every meeting document written under it. Every
+/// refusal flows into the warning-and-default path: a bad schema file never
+/// stops the app from opening.
+const MAX_SCHEMA_BYTES: usize = 64 * 1024;
+const MAX_SCHEMA_FIELDS: usize = 64;
+const MAX_FIELD_KEY_LEN: usize = 64;
+const MAX_FIELD_LABEL_LEN: usize = 256;
+
 /// One note field: the stable `key` documents store, the `label` shown as the
 /// section heading, and `email` — whether this field may be emailed out in
 /// the recap. `email` defaults to false: privacy is opt-in.
@@ -51,6 +65,18 @@ impl Schema {
     /// could not be used — the default then applies. A missing file is
     /// normal (first run, or a user who deleted it) and is not a warning.
     pub fn load(path: &Path) -> (Self, Option<String>) {
+        // The byte cap, by metadata, before the file is read: a huge file
+        // must not be read into memory to be refused.
+        if let Ok(meta) = std::fs::metadata(path)
+            && meta.len() > MAX_SCHEMA_BYTES as u64
+        {
+            return (
+                Self::default_schema(),
+                Some(format!(
+                    "The schema file is too large to read (over {MAX_SCHEMA_BYTES} bytes); the default schema is in effect."
+                )),
+            );
+        }
         let body = match std::fs::read_to_string(path) {
             Ok(body) => body,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -122,14 +148,29 @@ impl Schema {
     /// meant for the warning the app shows, not a `TomError` — a bad schema
     /// file must never stop the app from opening.
     fn parse(body: &str) -> std::result::Result<Self, String> {
+        if body.len() > MAX_SCHEMA_BYTES {
+            return Err(format!("it is too large to read (over {MAX_SCHEMA_BYTES} bytes)"));
+        }
         #[derive(Deserialize)]
         struct File {
             fields: Vec<SchemaField>,
         }
         let file: File =
             serde_json::from_str(body).map_err(|e| format!("it is not valid schema JSON: {e}"))?;
+        if file.fields.len() > MAX_SCHEMA_FIELDS {
+            return Err(format!(
+                "it holds {} fields — a schema holds at most {MAX_SCHEMA_FIELDS}",
+                file.fields.len()
+            ));
+        }
         let mut seen = std::collections::HashSet::new();
         for f in &file.fields {
+            if f.key.len() > MAX_FIELD_KEY_LEN {
+                return Err(format!(
+                    "the field key {:?} is longer than {MAX_FIELD_KEY_LEN} characters",
+                    f.key
+                ));
+            }
             if f.key.is_empty()
                 || !f.key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
             {
@@ -140,6 +181,12 @@ impl Schema {
             }
             if f.label.trim().is_empty() {
                 return Err(format!("the field {:?} has no label", f.key));
+            }
+            if f.label.len() > MAX_FIELD_LABEL_LEN {
+                return Err(format!(
+                    "the field {:?} has a label longer than {MAX_FIELD_LABEL_LEN} characters",
+                    f.key
+                ));
             }
             if !seen.insert(f.key.clone()) {
                 return Err(format!("the field key {:?} appears more than once", f.key));
@@ -275,6 +322,53 @@ mod tests {
         let (schema, warning) = Schema::load(&path);
         assert_eq!(warning, None);
         assert!(schema.fields.is_empty());
+    }
+
+    #[test]
+    fn oversized_files_and_floods_fall_back_with_a_warning() {
+        // Every cap refuses through the warning path — the default applies,
+        // the app still opens — and a file just under a cap still loads.
+        let dir = TempDir::new().unwrap();
+
+        // Bytes: the cap is checked before the file is read.
+        let huge = format!(r#"{{"fields": []}}{}"#, " ".repeat(MAX_SCHEMA_BYTES));
+        let path = write(&dir, &huge);
+        let (schema, warning) = Schema::load(&path);
+        assert_eq!(schema.fields, default_fields());
+        assert!(warning.is_some(), "an oversized file needs a warning");
+
+        // Field count: one past the cap refuses.
+        let flood: Vec<String> = (0..=MAX_SCHEMA_FIELDS)
+            .map(|i| format!(r#"{{"key": "k{i}", "label": "L{i}"}}"#))
+            .collect();
+        let path = write(&dir, &format!(r#"{{"fields": [{}]}}"#, flood.join(",")));
+        let (schema, warning) = Schema::load(&path);
+        assert_eq!(schema.fields, default_fields());
+        assert!(warning.is_some(), "a field flood needs a warning");
+
+        // Key and label lengths: one character past each refuses.
+        let long_key = "a".repeat(MAX_FIELD_KEY_LEN + 1);
+        let path = write(&dir, &format!(r#"{{"fields": [{{"key": "{long_key}", "label": "L"}}]}}"#));
+        let (schema, warning) = Schema::load(&path);
+        assert_eq!(schema.fields, default_fields());
+        assert!(warning.is_some(), "a long key needs a warning");
+
+        let long_label = "l".repeat(MAX_FIELD_LABEL_LEN + 1);
+        let path = write(&dir, &format!(r#"{{"fields": [{{"key": "k", "label": "{long_label}"}}]}}"#));
+        let (schema, warning) = Schema::load(&path);
+        assert_eq!(schema.fields, default_fields());
+        assert!(warning.is_some(), "a long label needs a warning");
+
+        // At the caps, not past them: still a usable schema.
+        let at_cap_key = "a".repeat(MAX_FIELD_KEY_LEN);
+        let at_cap_label = "l".repeat(MAX_FIELD_LABEL_LEN);
+        let path = write(
+            &dir,
+            &format!(r#"{{"fields": [{{"key": "{at_cap_key}", "label": "{at_cap_label}"}}]}}"#),
+        );
+        let (schema, warning) = Schema::load(&path);
+        assert_eq!(warning, None);
+        assert_eq!(schema.fields.len(), 1);
     }
 
     #[test]

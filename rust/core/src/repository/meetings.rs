@@ -190,8 +190,18 @@ pub fn delete(store: &Store, id: i64) -> Result<()> {
     if find_by_id(store, MEETINGS, id)?.is_none() {
         return Err(TomError::NotFound { entity: "meeting", id });
     }
-    store.collection(MEETINGS)?.remove(field("id").eq(id), true)?;
-    Ok(())
+    // One transaction: the meeting and the links to it go together. An item
+    // outliving its meeting's `source_meeting_id` link is a dangling
+    // reference — the app's own export would then fail restore validation on
+    // its own backup — so the links are cleared where the meeting is removed,
+    // not left for a later pass to find. (Links already dangling in stores
+    // written before this discipline are healed at open; see
+    // `items::repair_dangling_source_links`.)
+    store.transaction(|tx| {
+        tx.collection(MEETINGS)?.remove(field("id").eq(id), true)?;
+        items::clear_source_links(tx, id)?;
+        Ok(())
+    })
 }
 
 pub fn list_for_person(

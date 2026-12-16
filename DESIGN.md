@@ -108,7 +108,9 @@ that is already there is never rewritten — an edited schema stays the user's,
 and an unusable one stays unusable for the warning to name. The core reads it
 on demand through `get_schema`, and each new record form takes one snapshot in
 schema order. A missing file selects the defaults silently; an invalid or
-unreadable file selects the same defaults with a warning. Fields are defined
+unreadable file selects the same defaults with a warning. The file is bounded
+too — 64 KiB, 64 fields, keys to 64 characters, labels to 256 — and an
+overflow takes the same warning-plus-default path. Fields are defined
 only in JSON, never added or removed by a meeting editor.
 
 Each meeting stores its own ordered `fields` array (`key`, `label`, `email`,
@@ -118,9 +120,16 @@ this shape and still accept legacy four-column meetings, assigning them the
 built-in snapshot. Obsidian renders nonblank fields in their saved order.
 
 Nitrite uses Fjall for the on-disk store. Opening it looks for a legacy
-`tom.db` alongside it, reads a temporary copy, and preserves the source file.
-The import records its marker in the same transaction as the imported data;
-restore does not clear the marker. A missing legacy file writes no marker.
+`tom.db` alongside it, reads a temporary copy, and preserves the source file —
+the copy lives in a private 0700 scratch directory, removed on every path.
+The import is bounded: the legacy database and WAL together cap at 32 MiB
+before the copy, and each collection at 250k rows, and it proceeds only into
+a store that holds no user documents of its own — a database that already has
+live data refuses rather than collide imported ids with it — and a refused
+import never blocks startup: the reason rides in `meta`
+(`legacy_import_refused`) and a later open retries. The import records its marker in the same transaction as
+the imported data; restore does not clear the marker. A missing legacy file
+writes no marker.
 
 ## The recap email
 
@@ -207,30 +216,31 @@ the accessibility tree by the time the delegate fires, the fill takes
 Mail's frontmost window under its own Subject field as the guard — the
 subject names a window but does not identify one, and the frontmost window
 is the platform's only identity signal — and the field takes the address as a
-real recipient. Outlook, the other client this was tried against, is the same
-chip through a different door: its compose exposes no accessibility children
-and its dictionary cannot see an open compose, so there the address is typed
-— a synthesized click on the window's Cc button, the address, Return — the
-client chosen by the mailto default, never by a guess — an unresolved or
-unknown client gets no channel at all — its titles read
-through System Events rather than CGWindowList (whose names are
-screen-recording-gated), the lookups run off the main actor so a slow
-automation never freezes the viewer, the click stage aims at the window's
-FRESH frame rather than the one the chain started on, the typing stages
-first check the Cc field's caret through the process's readable focused
-element — identified by its row, the caret measured 211pt below the
-window's top (the window itself denies it) — the chain is ordered by its own
-success, each stage scheduling the next only after passing its check — and a
-chain whose target window closes mid-stage stops rather than typing into
-whatever took the focus. The release sandbox carries the automation
-entitlement for that one script; a refused automation or a missing window
-answers nothing, because the draft is open either way and a missing CC is not
-a failure the viewer reports. Web mail is a third door: with a browser as the
-mailto default the sharing item is dropped, so the draft opens through
-Gmail's web compose URL — To, Cc and Subject as parameters, the body as
-plain text, the trade Copy Recap already makes — and the browser's own
-semantics open it in a new tab, a new window when it has none, measured
-beside a signed-in Gmail tab and with no Gmail tab at all.
+real recipient. Outlook, the other client this was tried against, gets no
+synthesis at all: its compose exposes no accessibility children and its
+dictionary cannot see an open compose, and the earlier chain of synthesized
+click, typing and Return was deleted after review — global input events aimed
+at whatever took the focus are not a fill TOM will fire. The one door left is
+the accessibility API itself: one script finds the window by its subject,
+requires the title to match exactly one window, and sets the Cc field's value
+under that identity guard in the same execution; a field that is not exactly
+addressable leaves the Cc empty and posts nothing globally — in practice the
+Outlook fill is a no-op until its compose exposes the field. The client is
+chosen by the mailto default, never by a guess — an unresolved or unknown
+client gets no channel at all — its titles read through System Events rather
+than CGWindowList (whose names are screen-recording-gated), and the lookups
+run off the main actor so a slow automation never freezes the viewer. The
+release sandbox carries the automation entitlement for that one script; a
+refused automation or a missing window answers nothing, because the draft is
+open either way and a missing CC is not a failure the viewer reports. Web mail
+is a third door, and it asks first: with a browser as the mailto default the
+sharing item is dropped, and because the draft then rides a URL, an alert
+names the trade — the recap's content in a Gmail address — and only an
+explicit yes navigates; cancel navigates nothing. The draft opens through
+Gmail's web compose URL — To, Cc and Subject as parameters, the body as plain
+text, the trade Copy Recap already makes — and the browser's own semantics
+open it in a new tab, a new window when it has none, measured beside a
+signed-in Gmail tab and with no Gmail tab at all.
 
 ## Polish Wording
 
@@ -288,7 +298,10 @@ along rather than grow a second vocabulary. An item also carries one
 free-form note (the `comment` column, blank-allowed: a cleared field stores
 back to "no note"), shown as the row's third line and written through the
 edit-item sheet's second field; the note rides the item's wire shape and the
-JSON backup with it.
+JSON backup with it. Deleting a meeting clears its items' `source_meeting_id`
+in the same transaction — the item keeps its text and loses its link — and a
+store already holding dangling links is healed at open, so the app's own
+backups are never restore-rejected over a link to a deleted meeting.
 
 ## The calendar
 
@@ -401,6 +414,32 @@ hands it back to the main window. It lives in a `settings` key/value table (migr
 someone else's data leaves this machine's choice alone, and switching it to
 never stops the ticks without disabling the fetch buttons.
 
+Fetches are bounded before they are trusted: the HTTP client caps the decoded
+body at 10 MiB and cancels a response that crosses it (`CappedFeedClient` is
+the production client, not URLSession's shared one), the ICS parser refuses an
+oversized feed through the ordinary error path (10 MiB, 200k lines, 20k
+events, 100 attendees per event), and a sync commits only inside the storage
+quotas — 10k events per feed, 50k in total — the quota governing the events a
+sync would *add*: an overflow refuses the whole sync rather than evicting
+stored events, the check runs before any mutation so a refused sync leaves the
+store exactly as it was, and updates alone never consume quota — an over-quota
+store still re-syncs its own events. The preflight matches the *normalized*
+source — the same trim the upsert stores — so a whitespace-only difference is
+the same feed, not growth. The refresh pass writes by feed id
+(`sync_feed_into`): a feed deleted mid-fetch is refused, never recreated by a
+by-source upsert.
+
+A restore also lands URL feeds **paused** — a file the user has not chosen on
+this machine is not fetched on the app's initiative. The paused set is keyed by
+source and read through `list_paused_feeds`; the automatic passes (launch,
+interval, resume from sleep) skip paused feeds before fetching, re-reading the
+feed's identity and the paused set per feed — a restore that reuses a queued id
+for a different source cannot slip its replacement into an automatic fetch, and
+a pause installed mid-pass stops that feed's fetch and write in the same pass —
+while every manual fetch is ungated — a successful manual sync *is* the
+approval and lifts the pause. A paused feed answering only 304s stays paused: asking is not
+approving. File feeds are never paused.
+
 ## Recurring 1:1s
 
 A recurring 1:1 is a property of the person, not a row: at most one series
@@ -421,7 +460,9 @@ Each occurrence is the series' hour on its day, composed in the machine's
 local zone — a 09:00 1:1 is 09:00 on the user's clock, whatever the UTC
 offset says — and the composition is what `Service::composed` answers into
 the ordinary event reads, so the due queue, the calendar grid and
-next-meeting see occurrences with no special cases. Their ids
+next-meeting see occurrences with no special cases — and a series time that
+does not exist on a given day, a DST gap, composes at the day's
+post-transition offset rather than failing the read. Their ids
 are stable negatives — rows count up from 1, these count down — a pure
 function of the person and the day, which is what lets a notification
 armed for a date survive a refresh; `edit_event` refuses one with a
@@ -548,8 +589,15 @@ side before the write, which is one transaction, search indexes rebuilt
 inside it. Rows land back at their original ids, so exporting a restored
 database gives the same document bar its stamp. A file of another version,
 one that leaves a table out, duplicates an id or refers to a row it does not
-contain is refused before the dialog appears rather than half-restored. The
-picker is a real `NSOpenPanel` restricted to `.json`. A restore also no
+contain is refused before the dialog appears rather than half-restored, and
+the whole door is bounded: the file caps at 32 MiB before parsing and rows at
+250k per table and a meeting's note fields at 64; ids must be positive and
+below the allocation ceiling, checked on the single and the batch paths
+alike; cadence anchors must fall in 1970–9999; carry counters may hold the
+1,000,000 terminal the carry door writes, and no more. A hostile file is refused whole, never materialized first. The
+picker is a real `NSOpenPanel` restricted to `.json`, and the chosen file must
+be a regular file inside the byte cap before validation runs, so a directory
+or a flood never reaches the main thread. A restore also no
 longer needs the user to have remembered to export: before it replaces
 anything it writes the current database to `backups/before-restore.json`
 beside it (`Service::snapshot`, through the same `export_json`) — to a `.tmp`
@@ -558,14 +606,21 @@ not there at all, since a truncated one wearing that name would read as a
 backup and restore as an error *after* the real data was gone. The order is
 parse, snapshot, apply: a file that cannot restore costs no copy, and a copy
 that cannot be written stops the restore rather than letting it run
-unprotected. An in-memory database has no folder to write into and reports no
-copy. Home shows an "Undo the last restore" card whenever that file exists
+unprotected — and the snapshot capture and the apply run under one held store
+lock, so the copy the undo offers cannot miss a write that landed between the
+two. An in-memory database has no folder to write into and reports no copy. Home shows an "Undo the last restore" card whenever that file exists
 (`restore_backup_path`, one `stat`, re-read on every refresh), and tapping it
 restores the copy through the same two-call confirmation — so the undo is an
 ordinary restore, writes its own copy of what *it* replaced, and stays
 undoable itself. One copy deep, and the next restore replaces it; the export
 the user made themselves is the copy that will not be replaced, which is what
-the confirmation tells them.
+the confirmation tells them. One boundary is deliberate: the snapshot is
+written without a cap, but the undo goes through the same bounded door — a
+store whose export outgrew the 32 MiB cap cannot undo through the card, and
+the refusal says so while leaving the database and the snapshot untouched. A restore also lands every URL feed in the file
+paused (the feeds section): the pause rides the settings collection, outside
+the backup, so a restored database cannot activate destinations this machine
+has not approved.
 
 ## The Excel export
 
@@ -610,9 +665,19 @@ job ends at the last byte written.
 
 Each 1:1 is one file under `<folder>/One on Ones/<Person>/<YYYY-MM-DD>.md` — the
 person's name sanitized for paths (the two characters macOS paths cannot carry
-cleanly replaced with dashes, a blank falling back to `Unknown`), the date the
-meeting's `occurred_at` in the machine's current local calendar day, the same
-source `MonthGrid` draws from. Two meetings on one person and one day cannot
+cleanly replaced with dashes, a blank, `.` or `..` falling back to `Unknown`),
+and every name that reaches the vault is checked after resolution: the
+resolved path must stay under the vault root and must not itself be a symlink,
+so every vault operation — the collision walk's candidate reads, the writes,
+and the old-note deletes alike — resolves and verifies first, and neither a
+symlinked person directory nor a symlinked candidate file can lead TOM outside
+the folder the user chose. The guarantee is check-then-operate rather than
+descriptor-based: an actor who could rewrite a vault component between the
+check and the use could still slip a swap past it — but that actor can already
+edit TOM's own notes directly, and the conflict check reports the divergence,
+so the residual is documented here rather than plumbed around. The date is the meeting's `occurred_at` in
+the machine's current local calendar day, the same source `MonthGrid` draws
+from. Two meetings on one person and one day cannot
 share a file: a file already claimed by another meeting (its frontmatter's
 `tom_meeting_id`) pushes this one to `…-2.md`, `…-3.md`, and a file already
 claimed by *this* meeting is this meeting's file, wherever the walk lands.
@@ -631,19 +696,31 @@ the `#person/<slug>` tag line (the graph's person hub and the `tag:#person/…`
 search's entry), the summary line, the duration and channel line when either
 stands, then the note sections with blank ones omitted (the recap's
 rule). A rewrite replaces only what is between the markers, so anything
-written in Obsidian outside them survives every Tom edit;
-a file TOM did not create — one the user already had at the meeting's natural
-path — is *adopted*: the block is appended (or, once the markers exist,
-rewritten between them), no frontmatter is forced onto it, and its claim
-rides inside the block as a `<!-- tom:meeting N -->` comment, since the
-frontmatter cannot. A file that cannot be read at all is left exactly where
-it is.
+written in Obsidian outside them survives every Tom edit — and the markers
+themselves are exact delimiter *lines*, matched whole rather than as
+substrings, with reserved delimiters escaped inside rendered content (a
+zero-width space within the comment), so note text cannot forge a block
+boundary. A file is Tom's to rewrite only when it carries exactly one marker
+block *and* its claim names this meeting; marker material that is ambiguous,
+doubled, or claimed by nothing is left alone, because a claim-less pair is
+what forgery looks like. A file TOM did not create — one with no markers at
+all, already at the meeting's natural path — is still *adopted*: the block is
+appended, no frontmatter is forced onto it, and its claim rides inside the
+block as a `<!-- tom:meeting N -->` comment, since the frontmatter cannot. A
+file that cannot be read at all is left exactly where it is.
 
 The never-delete rule has one exception, the moved file: editing a meeting's
-date writes the new day's file, and the old file goes only while its bytes
-still equal TOM's rendering of the meeting's previous state — a file the user
-has touched since stays, and deleting the meeting itself never touches the
-vault at all. The export is one-way and deliberately so: action items live in
+date writes the new day's file, and the old file goes only after that write
+succeeded, only while its bytes still equal TOM's rendering of the meeting's
+previous state, and never when the two paths are the same file — a time-only
+edit within one day keeps the note in place. A refused destination (ambiguous marker material, or a
+conflict) leaves the old note intact, a file the user has touched since stays,
+and deleting the meeting itself never touches the vault at all. The same discipline guards the write: before replacing a note,
+TOM re-reads it, and if the bytes changed since the read that produced the
+merged output — compared as exact bytes, so a re-save under different Unicode
+normalization counts as changed — the note is skipped and the conflict reported
+through the problem seam; a note that cannot be read at the re-read is left
+alone and reported the same way. TOM never overwrites an edit it did not see. The export is one-way and deliberately so: action items live in
 TOM's Items screen and are out of scope, and nothing reads back from the
 vault.
 
@@ -661,7 +738,9 @@ security-scoped bookmark rides `UserDefaults` (`obsidianFolderBookmark`) while
 the path string rides the settings collection: the bookmark is an OS capability
 grant, not user data, and is made while the open panel's grant is live. A
 chosen folder that is no longer a folder is a published problem, not a
-directory TOM quietly recreates somewhere.
+directory TOM quietly recreates somewhere. Switching folders stores the two
+together — the new bookmark is created first and a failure aborts the switch,
+so the stored path and the stored grant can never disagree.
 
 ## Menus & keys
 
@@ -987,10 +1066,16 @@ notarization inspects for — then asserts the configured `TOM_TEAM_ID` came out
 the other side.
 
 Configuration is `tool/signing.env` (gitignored; `tool/signing.example.env` is
-the template, meant to sit half-filled until an account exists). A variable set
+the template, meant to sit half-filled until an account exists). The file is
+read as data — whitelisted `KEY=VALUE` assignments, one quote layer stripped,
+anything else warned and ignored — never sourced, so it cannot execute code;
+it is trusted the way any config on disk is trusted. A variable set
 on the command line beats the file, and `TOM_DRY_RUN=1` prints every signing
-and network command instead of running it — how the identity path was exercised
-here, there being nothing to sign with.
+and network command instead of running it — each argument rendered through
+`printf '%q'`, so a pasted log line is faithful — how the identity path was
+exercised here, there being nothing to sign with. A dry run of
+`distribute-macos.sh` says exactly that — nothing was built, signed,
+notarized or packaged — and never labels a non-artifact ready to ship.
 
 ```sh
 ./tool/sign-macos.sh status    # what is configured, what is still missing
@@ -1031,7 +1116,10 @@ sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch
 still refuses to build until the license is accepted). That paragraph is this
 machine's history; `./tool/setup-macos.sh` is the live version of the same
 question on any machine — which of those steps a Mac still owes, which
-toolchains it has, and what each entry point can therefore do today.
+toolchains it has, and what each entry point can therefore do today. It
+installs nothing by default: the rustup install is an explicit
+`--install-rustup` opt-in, fetched to a file, sha256-checked against a pin,
+and executed only on a match.
 
 ## Continuous integration
 
@@ -1045,7 +1133,9 @@ same scripts the local loop uses rather than re-implementing it:
   `xcodebuild` of the native app. That is the same loop documented above
   for local runs — one entry point, one behavior, no CI-specific
   approximation of it. No secrets and no Apple credentials: nothing the loop
-  needs beyond the repo, the runner image and the toolchain. What it does not
+  needs beyond the repo, the runner image and the toolchain. Every action ref
+  is pinned to a full commit SHA (the version tag as a trailing comment), and
+  the fuzz job installs cargo-fuzz pinned and `--locked`. What it does not
   run is the RunnerUITests suite (it launches the built app for about an hour
   and needs the screen unlocked — the same position `dev.sh` already takes),
   so it stays local and manual. The same workflow also runs a second job,
@@ -1056,14 +1146,20 @@ same scripts the local loop uses rather than re-implementing it:
   Release bundle and publishes it as a GitHub Release with the DMG attached.
   It runs the repo's normal pipeline rather than redoing the release by hand:
   icon regen, the Release build (Embed Rust bridge), the dylib embed check,
-  the `TOM_TEST_*` hook-absence proof (a bundle that names a key fails before
-  it is signed), real signing (hardened runtime + secure timestamp,
+  the `TOM_TEST_*` hook-absence proof — every file in the bundle, matched by
+  prefix, failing closed on any enumeration or scan error, and the same check
+  runs before `--no-build` signs a reused bundle — real signing (hardened runtime + secure timestamp,
   innermost-first), notarization and stapling via the notarytool keychain
   profile, and packaging into `dist/tom-<version>.dmg` — the DMG is itself
   signed, notarized and stapled, since the ticket it carries binds to the
-  outer artifact the recipient downloads — then uploads the DMG as the run
-  artifact and either creates the release with the DMG attached or replaces
-  the DMG on the existing release for the same tag. The version comes from
+  outer artifact the recipient downloads — then publishes the DMG without
+  ever deleting the live artifact first: the DMG is staged beside its name
+  (`.new`, same filesystem) and moved into place only after signing,
+  notarization and stapling all pass, and the release upload stages a
+  distinctly named asset, verifies it landed, and only then replaces the
+  real-name asset — with the documented residual that `gh` has no atomic
+  replace and its `--clobber` deletes before uploading, so a retry window
+  exists that the verification gates and the next run heals. The version comes from
   the bundle's `Info.plist`, so the DMG is named for the version in the
   project, not for whatever tag was pushed.
    The release job's last sibling, **update-tap**, then sends the Homebrew tap
@@ -1102,8 +1198,15 @@ with the exact missing pieces instead of uploading an ad-hoc DMG labeled
 
 No `signing.env` in the repo, no private key anywhere except the one secret,
 and no release-specific tooling: the workflow decodes the `.p12` into a
-throwaway keychain inside the ephemeral runner, imports the identity into it,
-verifies it is present, registers the notarytool keychain profile, and only
-then builds. Nothing but `dist/tom-<version>.dmg` and the release itself is
+throwaway keychain inside the ephemeral runner under `umask 077`, imports the
+identity and registers the notarytool profile in the one step whose trap owns
+both secret files' lives — deleted on success *and* failure — verifies it is
+present, and only then builds. The `.p12` password rides `security import`'s
+`-P`, the option's own man page calling its use insecure: there is no stdin or
+file channel, and the residual is documented at the step — an ephemeral
+single-tenant runner, one call, the secret never logged. The workflow's
+permissions are narrowed to the publishing job (`contents: write` only there;
+every checkout runs with `persist-credentials: false`). Nothing but
+`dist/tom-<version>.dmg` and the release itself is
 left behind. Manual runs are tag pushes, not buttons — after a failed release,
 re-pushing the tag (or deleting and re-creating the release) is the path.

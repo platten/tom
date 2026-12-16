@@ -134,6 +134,13 @@ struct MeetingView: View {
     /// draft, and points at where to look.
     static let webOpenedReport =
         "Your browser is opening the recap — check the draft there."
+    /// The web door's confirmation, pinned: the recap's text and both
+    /// addresses ride to Google in the compose URL's query and the
+    /// browser's history keeps them, so the browser opens only on an
+    /// explicit yes.
+    static let webComposePrompt = "Open the recap in your browser?"
+    static let webComposeExplanation =
+        "Your recap and both addresses would travel to Google in the web compose link, and your browser's history keeps them. Only continue if you are signed in to Gmail and want this."
     static let copiedReport = "Copied"
     /// The closed door's in-body reason: the recap is built from the three
     /// note fields and nothing else, so a meeting whose only words are
@@ -383,8 +390,17 @@ struct MeetingView: View {
         // service's item is dropped (measured 2026-12-11: Chrome claims the
         // hand-off and opens a new tab), so the draft opens through Gmail's
         // web compose URL instead — To, Cc, Subject and the body as plain
-        // text, the same trade Copy Recap makes.
+        // text, the same trade Copy Recap makes. The door carries the
+        // recap's text and both addresses to Google in the URL's query, and
+        // the browser's history keeps them, so it opens only on an explicit
+        // yes — never silently.
         if ComposeHandoff.isWebMailClient(ComposeHandoff.mailClientBundleID()) {
+            let alert = NSAlert()
+            alert.messageText = Self.webComposePrompt
+            alert.informativeText = Self.webComposeExplanation
+            alert.addButton(withTitle: "Open in Browser")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
             let body = recapBody(fields: meeting.fields)
             if let url = ComposeHandoff.webComposeURL(
                 to: Self.emailRecipients(target.personEmail).first,
@@ -649,227 +665,69 @@ final class ComposeHandoff: NSObject, NSSharingServiceDelegate {
         """
     }
 
-    /// Outlook's channel, measured 2026-12-11: its compose window exposes no
-    /// accessibility children at all — the header fields Mail answers for do
-    /// not exist there — and its scripting dictionary cannot see an open
-    /// compose, so the Cc line is typed, not scripted: a synthesized click on
-    /// the window's Cc button (the field appears and takes the caret), the
-    /// address, then Return to commit it into a chip. The stages are
-    /// scheduled, not slept — the viewer must not freeze for the chain — and
-    /// a client that is not there, or a window that never opened, answers
-    /// nothing, the same floor as the scripted channel.
+    /// Outlook's channel: the Cc field is addressed through the
+    /// accessibility API — `set value` on the field of the compose window
+    /// whose title carries the subject — and only while that window is
+    /// exactly addressable: exactly one window may carry the subject, and
+    /// the field must answer `set value` on it. The channel measured
+    /// 2026-12-11 exposes zero accessibility children on its compose, so
+    /// the honest answer there is no fill — the old channel's synthesized
+    /// clicks, typing, and Return posted globally and could land in
+    /// whichever window took the focus. No synthesized event posts at all
+    /// now; a field that cannot be addressed directly stays empty.
     static func outlookCcFill(subject: String, address: String) {
-        // The lookups run off the main actor: System Events is another
-        // process, and a slow answer must not freeze the viewer for the
-        // chain — measured 2026-12-11: an off-main execute answers fine
-        // while the main runloop pumps (a blocked main deadlocks the wait,
-        // which is why the probe scripts that blocked main saw nothing).
-        // Only the synthesized events post on main.
+        // The script runs off the main actor: System Events is another
+        // process, and a slow answer must not freeze the viewer — measured
+        // 2026-12-11: an off-main execute answers fine while the main
+        // runloop pumps. Window identity is re-verified at post time
+        // inside the one script — the title count and the `set value`
+        // land in the same execution, so no stage can drift from the
+        // window it checked.
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let outlook = NSRunningApplication.runningApplications(
-                withBundleIdentifier: "com.microsoft.Outlook"
-            ).first,
-                outlookComposeFrame(subject: subject) != nil
-            else { return }
-            DispatchQueue.main.async {
-                outlook.activate()
-                // Every stage re-checks the target — off main for the same
-                // reason — before posting: a window that closed, or an app
-                // that quit mid-chain, must not hand the next synthesized
-                // event to whoever took the focus. The click stage takes
-                // its point from the FRESH frame, not the one the chain
-                // started on: the window may have moved in between. An
-                // uncancellable queue typing into the wrong window is worse
-                // than no CC at all.
-                //
-                // Each stage schedules the next only after passing its own
-                // check, so the chain is ordered by its own success, not by
-                // the clock: a typing that failed its gate skips the Return
-                // behind it, and a Return never posts for an address that
-                // was never typed.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    recheck(subject) { frame in
-                        postClick(at: outlookCcButtonPoint(
-                            origin: frame.origin, size: frame.size))
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                            recheck(subject, focus: true) { _ in
-                                postText(address)
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                                    recheck(subject, focus: true) { _ in
-                                        postReturn()
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let script = NSAppleScript(
+                source: outlookCcFillScript(subject: subject, address: address))
+            _ = script?.executeAndReturnError(nil)
         }
     }
 
-    /// A stage's re-check: the lookup off main, the stage's events back on
-    /// it — and a target that has gone stops the stage. `focus` adds the
-    /// Cc field's caret to the check: Outlook's compose exposes no
-    /// accessibility children of its own, but the process's focused element
-    /// is readable (measured 2026-12-11: AXTextArea on the body, AXTextField
-    /// once the Cc field has taken the caret), which is the focus check the
-    /// window itself denies. A focus that has moved off the Cc field stops
-    /// the stage rather than typing the address into whatever took it.
-    private static func recheck(
-        _ subject: String,
-        focus: Bool = false,
-        _ stage: @MainActor @escaping (CGRect) -> Void
-    ) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard let frame = outlookComposeFrame(subject: subject) else { return }
-            let focused = !focus || ccFieldHoldsFocus(windowY: frame.origin.y)
-            DispatchQueue.main.async {
-                if focused { stage(frame) }
-            }
-        }
-    }
-
-    /// Whether Outlook's focused element is the Cc field — a text field on
-    /// the Cc row, which is the only row a caret lands there. Pinned by the
-    /// suite. The role alone proves neither identity nor placement, and the
-    /// measurement gives both: the Cc caret sits 211pt below the window's
-    /// top (the To row is ~175, the Subject row ~265), so the row band is
-    /// the identity check.
-    static func ccFieldHoldsFocus(windowY: Double) -> Bool {
-        var err: NSDictionary?
-        let script = NSAppleScript(source: ccFieldFocusScript(windowY: windowY))
-        return script?.executeAndReturnError(&err).stringValue == "1"
-    }
-
-    static func ccFieldFocusScript(windowY: Double) -> String {
+    /// The fill's script, pinned by the suite: the compose window is found
+    /// by title-contains-subject through System Events — the same channel
+    /// the Mail fill runs on — and only when exactly one window carries
+    /// it; the address then lands by `set value` on the window's Cc field.
+    /// Two same-subject drafts are ambiguous and skipped, a window without
+    /// an addressable Cc field errors into the `try` and is skipped, and
+    /// nothing posts globally in any case.
+    nonisolated static func outlookCcFillScript(subject: String, address: String) -> String {
         """
         tell application "System Events"
           tell process "Microsoft Outlook"
             try
-              set f to value of attribute "AXFocusedUIElement"
-              if (role of f) is not "AXTextField" then return false
-              set pos to position of f
-              set dy to (item 2 of pos) - \(windowY)
-              if dy < 195 or dy > 235 then return false
-              return true
+              set titleHits to 0
+              set targetWindow to missing value
+              repeat with w in windows
+                if (name of w) contains \(appleScriptLiteral(subject)) then
+                  set titleHits to titleHits + 1
+                  set targetWindow to w
+                end if
+              end repeat
+              if titleHits is 1 then
+                set value of text field "Cc:" of targetWindow to \(appleScriptLiteral(address))
+              end if
             on error
-              return false
             end try
           end tell
         end tell
         """
     }
 
-    /// The compose window's frame, by the only handle its title gives:
-    /// Outlook titles the compose "<subject> • <account>", and the titles
-    /// are read through System Events — the same channel the Mail fill
-    /// already runs on, and the only one whose permission the release
-    /// sandbox carries. CGWindowList's names are screen-recording-gated
-    /// (measured 2026-12-11: an ungranted bundle sees nil names on windows
-    /// a granted process names), and TOM has never asked. Exactly one
-    /// window may carry the subject; two same-subject drafts are ambiguous
-    /// and the fill skips them — the same floor the Mail channel keeps.
-    static func outlookComposeFrame(subject: String) -> CGRect? {
-        var err: NSDictionary?
-        let script = NSAppleScript(source: """
-        tell application "System Events"
-          tell process "Microsoft Outlook"
-            set titleHits to 0
-            set geomLanded to false
-            set px to 0
-            set py to 0
-            set sw to 0
-            set sh to 0
-            repeat with w in windows
-              try
-                if (name of w) contains \(appleScriptLiteral(subject)) then
-                  set titleHits to titleHits + 1
-                  set p to position of w
-                  set sz to size of w
-                  set px to item 1 of p
-                  set py to item 2 of p
-                  set sw to item 1 of sz
-                  set sh to item 2 of sz
-                  set geomLanded to true
-                end if
-              end try
-            end repeat
-            if titleHits is 1 and geomLanded then
-              return (px as text) & "," & (py as text) & "," & (sw as text) & "," & (sh as text)
-            end if
-            return ""
-          end tell
-        end tell
-        """)
-        guard let answer = script?.executeAndReturnError(&err).stringValue,
-              !answer.isEmpty
-        else { return nil }
-        return outlookFrameParsing(answer)
-    }
-
-    /// The frame script's one-line answer — "x,y,width,height" — or nil
-    /// when the compose never opened, the match was ambiguous, the geometry
-    /// never landed, or the process was not there. A zero or negative span
-    /// is a geometry that never landed: the Cc button's place is measured
-    /// off the width, so a zero-width frame would aim the click off the
-    /// window.
-    static func outlookFrameParsing(_ answer: String) -> CGRect? {
-        let parts = answer.split(separator: ",")
-        guard parts.count == 4,
-              let x = Double(parts[0]), let y = Double(parts[1]),
-              let width = Double(parts[2]), let height = Double(parts[3]),
-              width > 0, height > 0
-        else { return nil }
-        return CGRect(x: x, y: y, width: width, height: height)
-    }
-
     /// AppleScript's string grammar: backslashes, quotes and newlines
     /// survive as themselves inside the literal.
-    static func appleScriptLiteral(_ raw: String) -> String {
+    nonisolated static func appleScriptLiteral(_ raw: String) -> String {
         let escaped = raw
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
             .replacingOccurrences(of: "\n", with: "\\n")
         return "\"\(escaped)\""
-    }
-
-    /// The Cc button's place, measured from the probe's capture: the header
-    /// cluster is right-anchored — 108pt in from the right edge at any
-    /// width — and the To row sits 173pt below the window's top.
-    static func outlookCcButtonPoint(origin: CGPoint, size: CGSize) -> CGPoint {
-        CGPoint(x: origin.x + size.width - 108, y: origin.y + 173)
-    }
-
-    private static func postClick(at point: CGPoint) {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let down = CGEvent(
-            mouseEventSource: source, mouseType: .leftMouseDown,
-            mouseCursorPosition: point, mouseButton: .left)
-        let up = CGEvent(
-            mouseEventSource: source, mouseType: .leftMouseUp,
-            mouseCursorPosition: point, mouseButton: .left)
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
-    }
-
-    private static func postText(_ string: String) {
-        let source = CGEventSource(stateID: .hidSystemState)
-        let units = Array(string.utf16)
-        guard !units.isEmpty else { return }
-        let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
-        let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false)
-        down?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-        up?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-        down?.post(tap: .cghidEventTap)
-        up?.post(tap: .cghidEventTap)
-    }
-
-    private static func postReturn() {
-        let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: true)?
-            .post(tap: .cghidEventTap)
-        CGEvent(keyboardEventSource: source, virtualKey: 36, keyDown: false)?
-            .post(tap: .cghidEventTap)
     }
 
     private func answer(_ callback: (@MainActor () -> Void)?) {

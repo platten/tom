@@ -32,9 +32,22 @@ fi
 if [ "$no_build" = "1" ]; then
   # Reusing a build means one already exists; tom_default_app is the check.
   app=$(tom_default_app "$root")
+  # A reused bundle gets the same fail-closed hook proof a fresh build gets —
+  # the build that produced it might predate the gate, and signing a bundle
+  # nobody proved clean is exactly what the proof refuses.
+  tom_check_hooks "$app"
   "$root/tool/sign-macos.sh" "$app"
 else
-  "$root/tool/release-macos.sh"   # build, icon, embed check, sign, verify
+  if tom_dry; then
+    # A dry run writes nothing, and the build writes the most: say what would
+    # run and prove against the build already there (tom_default_app fails
+    # honestly on a machine with none — a dry run cannot name an artifact
+    # that does not exist).
+    echo '$ ./tool/release-macos.sh'
+    echo '(dry run: skipping the build)'
+  else
+    "$root/tool/release-macos.sh"   # build, icon, embed check, sign, verify
+  fi
   # Only now can the bundle exist: on a clean machine (the CI runner) there
   # was no Release product before the build ran.
   app=$(tom_default_app "$root")
@@ -58,7 +71,12 @@ fi
 echo
 echo "gatekeeper   $(spctl --assess --type execute -vv "$app" 2>&1 | tail -1 || true)"
 echo
-if [ "$notarized" = "yes" ]; then
+if tom_dry; then
+  # A dry run notarized nothing and packaged nothing — claiming "Ready to
+  # ship" here would be the exact lie the pipeline exists to refuse.
+  echo "Dry run: nothing was built, signed, notarized or packaged."
+  echo "The commands above are what a real run would execute."
+elif [ "$notarized" = "yes" ]; then
   echo "Ready to ship: the ticket is stapled, so recipients pass Gatekeeper"
   echo "even with no network on first launch."
 else

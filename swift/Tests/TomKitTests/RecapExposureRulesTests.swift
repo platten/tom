@@ -156,14 +156,15 @@ final class RecapExposureRulesTests: XCTestCase {
             script)
     }
 
-    func testTheOutlookChannelIsChosenByTheMailtoDefaultAndItsPointIsRightAnchored() {
-        // Outlook has no accessibility children to script against, so the
-        // hand-off types the Cc line through synthesized events — and the
-        // client is chosen by the mailto default, the door the sharing
-        // service itself walks, never by a guess. The Cc button's place is
-        // right-anchored (108pt in from the right edge) and on the To row
-        // (173pt below the window's top): the probe's measured capture,
-        // pinned as the contract the click chain walks.
+    func testTheOutlookChannelIsChosenByTheMailtoDefaultAndAddressesTheFieldDirectly() {
+        // Outlook's compose exposes no accessibility children to click, so
+        // the hand-off addresses the Cc field through the accessibility API
+        // — `set value` on the field of the compose window identified by
+        // its title — and only when exactly one window carries the subject.
+        // The client is chosen by the mailto default, the door the sharing
+        // service itself walks, never by a guess. No synthesized event posts:
+        // a window that is not exactly addressable leaves the Cc empty
+        // rather than typing into whoever took the focus.
         XCTAssertEqual(
             ComposeHandoff.ccChannel(for: "com.microsoft.Outlook"),
             .outlook)
@@ -173,29 +174,26 @@ final class RecapExposureRulesTests: XCTestCase {
         // client's channel touch another's windows.
         XCTAssertEqual(ComposeHandoff.ccChannel(for: nil), .none)
         XCTAssertEqual(ComposeHandoff.ccChannel(for: "com.example.other"), .none)
-        // The frame script's one-line answer, parsed: the measured capture
-        // parses to the measured frame; an empty answer (the compose never
-        // opened, or the match was ambiguous), a malformed one, and a span
-        // that never landed are nil.
-        XCTAssertEqual(
-            ComposeHandoff.outlookFrameParsing("87,426,600,600"),
-            CGRect(x: 87, y: 426, width: 600, height: 600))
-        XCTAssertNil(ComposeHandoff.outlookFrameParsing(""))
-        XCTAssertNil(ComposeHandoff.outlookFrameParsing("87,426"))
-        XCTAssertNil(ComposeHandoff.outlookFrameParsing("0,0,0,0"))
-        let point = ComposeHandoff.outlookCcButtonPoint(
-            origin: CGPoint(x: 87, y: 426), size: CGSize(width: 600, height: 600))
-        XCTAssertEqual(point, CGPoint(x: 579, y: 599))
-        // The focus gate's script: the compose window denies itself, but the
-        // process's focused element is readable — and the Cc field is
-        // identified by its row, not by the role alone: a text field on the
-        // Cc row (the caret measured 211pt below the window's top, inside
-        // the pinned band) is the only place the address may be typed.
-        let focusScript = ComposeHandoff.ccFieldFocusScript(windowY: 426)
-        XCTAssertTrue(focusScript.contains(#"AXFocusedUIElement"#), focusScript)
-        XCTAssertTrue(focusScript.contains(#"AXTextField"#), focusScript)
-        XCTAssertTrue(focusScript.contains(#"set dy to (item 2 of pos) - 426.0"#), focusScript)
-        XCTAssertTrue(focusScript.contains(#"if dy < 195 or dy > 235 then return false"#), focusScript)
+
+        // The fill script: the window is found by title-contains-subject,
+        // counted before anything lands, and the address goes in by
+        // `set value` only on a sole match — inside the one script, so the
+        // identity check and the post cannot drift apart.
+        let script = ComposeHandoff.outlookCcFillScript(
+            subject: "TOM recap", address: "me@example.com")
+        XCTAssertTrue(script.contains(#"tell process "Microsoft Outlook""#), script)
+        XCTAssertTrue(script.contains(#"if (name of w) contains "TOM recap" then"#), script)
+        XCTAssertTrue(script.contains("if titleHits is 1 then"), script)
+        XCTAssertTrue(
+            script.contains(#"set value of text field "Cc:" of targetWindow to "me@example.com""#),
+            script)
+        // A window without an addressable Cc field errors into the `try`
+        // and is skipped — nothing posts globally in any case.
+        XCTAssertTrue(script.contains("on error"), script)
+        // The subject is free text and rides AppleScript's string grammar.
+        let escaped = ComposeHandoff.outlookCcFillScript(
+            subject: "A \"Q\" \\ B", address: "me@example.com")
+        XCTAssertTrue(escaped.contains(#"contains "A \"Q\" \\ B""#), escaped)
     }
 
     func testTheWebMailChannelOpensTheGmailComposeURLWithPlainBody() {
@@ -241,6 +239,14 @@ final class RecapExposureRulesTests: XCTestCase {
             MeetingView.webOpenedReport,
             "Your browser is opening the recap — check the draft there.")
         XCTAssertNotEqual(MeetingView.webOpenedReport, MeetingView.emailOpenedReport)
+        // The door is confirmation-gated: the recap's text and both
+        // addresses ride to Google in the URL's query and the browser's
+        // history keeps them, so the browser opens only on an explicit yes
+        // — the pinned prompt names the trade before the tap.
+        XCTAssertEqual(
+            MeetingView.webComposePrompt, "Open the recap in your browser?")
+        XCTAssertTrue(MeetingView.webComposeExplanation.contains("Google"))
+        XCTAssertTrue(MeetingView.webComposeExplanation.contains("history"))
     }
 
     // MARK: The editor's cleanup

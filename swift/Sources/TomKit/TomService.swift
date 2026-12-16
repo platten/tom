@@ -253,8 +253,36 @@ public final class TomService: @unchecked Sendable {
         )
     }
 
+    /// Syncs fetched ICS into an *existing* feed, by id — the refresh
+    /// path's door. A feed that is gone refuses instead of being
+    /// resurrected: `syncFeed`'s by-source upsert would bring back a
+    /// feed a restore (or the user) deleted mid-fetch, and stale bytes
+    /// must not do that. A successful sync lifts a URL feed's restore
+    /// pause, as `syncFeed` does.
+    public func syncFeedInto(
+        feedId: Int64,
+        icsText: String,
+        etag: String?
+    ) throws -> ImportReport {
+        try call(
+            "sync_feed_into",
+            params(("feed_id", feedId), ("ics_text", icsText), ("etag", etag))
+        )
+    }
+
     public func listFeeds() throws -> [CalendarFeed] {
         try call("list_feeds")
+    }
+
+    /// The *sources* of the paused feeds: URL feeds a restore installed
+    /// with the backup's contents, not with this machine's user —
+    /// nothing has asked to fetch them yet. Only a successful sync
+    /// lifts a pause, and a sync is the user approving the destination;
+    /// scheduled and automatic callers skip every feed whose source
+    /// appears here before fetching. File feeds have nothing to fetch
+    /// and are never paused.
+    public func listPausedFeeds() throws -> [String] {
+        try call("list_paused_feeds")
     }
 
     /// Says "this feed's source was asked at `at`, whichever answer came back".

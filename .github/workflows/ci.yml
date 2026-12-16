@@ -45,13 +45,19 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        # Pinned to a commit; the toolchain itself still floats, which is the
+        # point of a CI toolchain step. Bump the pin deliberately.
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Build & test (dev loop)
         run: |
@@ -66,16 +72,23 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Rust toolchain (nightly — libFuzzer needs it)
-        uses: dtolnay/rust-toolchain@nightly
+        uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
+        with:
+          toolchain: nightly
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Install cargo-fuzz
-        run: cargo install cargo-fuzz
+        # Pinned and --locked: the fuzz job builds an untrusted-input
+        # boundary's harness, so its tooling must not float to latest.
+        # Reviewed 2026-12-16 against crates.io (0.13.2, current stable).
+        run: cargo install cargo-fuzz --locked --version 0.13.2
 
       - name: Run fuzz targets (~60s each)
         run: |

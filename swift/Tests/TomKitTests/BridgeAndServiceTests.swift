@@ -200,6 +200,48 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertNil(feed.lastCheckedAt)
     }
 
+    func testSyncFeedIntoSyncsByIdAndRefusesAGoneFeed() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let start = Date().addingTimeInterval(3 * 86400)
+        let outcome = try service.syncFeed(
+            label: "Work",
+            kind: .url,
+            source: "https://cal.example/work.ics",
+            icsText: icsDoc(
+                uid: "e1@feed", summary: "1:1 with Bob",
+                attendees: ["bob@example.com"],
+                start: start, end: start.addingTimeInterval(1800)
+            ),
+            etag: nil
+        )
+        // The refresh path's door: sync into the existing feed by id — the
+        // response is the report alone, the id already known. A changed
+        // document with the same UID is one update, no inserts, and the
+        // etag rides the row.
+        let changed = icsDoc(
+            uid: "e1@feed", summary: "1:1 with Bob, moved",
+            attendees: ["bob@example.com"],
+            start: start, end: start.addingTimeInterval(1800)
+        )
+        XCTAssertEqual(
+            try service.syncFeedInto(feedId: outcome.feedId, icsText: changed, etag: "\"abc\""),
+            ImportReport(inserted: 0, updated: 1))
+        XCTAssertEqual(try service.getFeed(id: outcome.feedId).etag, "\"abc\"")
+
+        // A feed that is gone refuses: stale bytes never resurrect it — the
+        // by-source upsert would, and that is what a restore landing
+        // mid-fetch must not run into.
+        do {
+            _ = try service.syncFeedInto(feedId: 999, icsText: changed, etag: nil)
+            XCTFail("a gone feed must refuse the sync")
+        } catch let error as TomError {
+            XCTAssertTrue(error.message.contains("not found"), error.message)
+        }
+        // And nothing came back: the refusal writes no row.
+        XCTAssertFalse(try service.listFeeds().contains { $0.id == 999 })
+    }
+
     func testManualEventCreateWindowAndEdit() throws {
         try skipUnlessBridgeBuilt()
         let service = try TestSupport.makeInMemoryService()

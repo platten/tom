@@ -19,6 +19,7 @@ use chrono::NaiveDate;
 use nitrite::collection::Document;
 use nitrite::common::Value;
 use nitrite::errors::NitriteResult;
+use nitrite::filter::field;
 use nitrite::transaction::NitriteTransaction;
 use rusqlite::{Connection, types::Value as SqlValue};
 
@@ -35,13 +36,41 @@ use crate::repository::calendar::{attendees_from_db, event_to_doc, feed_to_doc};
 use crate::repository::items::item_to_doc;
 use crate::repository::meetings::meeting_to_doc;
 use crate::repository::people::person_to_doc;
-use crate::repository::{put_opt_i64, put_opt_str, skips};
+use crate::repository::{people, put_opt_i64, put_opt_str, skips};
 use crate::schema::Schema;
 use serde::{Deserialize, Serialize};
 
 /// The marker document's key in `meta`. Pinned: a changed marker would
 /// re-import into a store that already holds the data.
 const IMPORT_MARKER: &str = "legacy_import";
+
+/// The marker key holding a *refused* import's reason in `meta`: the legacy
+/// file was there, and the import would not take it. A record, not a guard —
+/// a later open still retries (a replaced or repaired file must be able to
+/// import), and the marker is replaced, never accumulated. Nothing reads it
+/// in this build; the store holds the reason for whoever asks (Swift
+/// follow-up: surface it where the user can see it).
+const REFUSAL_MARKER: &str = "legacy_import_refused";
+
+/// The size bound on the legacy file, checked by metadata before anything is
+/// copied: a pre-Nitrite `tom.db` is one person's 1:1 history — kilobytes to
+/// low megabytes — so a file past the cap is not that database, and copying
+/// it would spend disk and memory on something the import only refuses. The
+/// WAL is bounded beside it: SQLite rebuilds state from both, and an
+/// unbounded WAL is the same flood through the side door.
+const MAX_LEGACY_BYTES: u64 = 32 * 1024 * 1024;
+
+/// The row cap per collection: the legacy database is one person's history,
+/// and a file holding at least this many rows of anything is not that — the
+/// import refuses it whole rather than materializing a flood of owned rows
+/// (the same shape the restore's caps take).
+const MAX_LEGACY_ROWS: usize = 250_000;
+
+fn too_many_legacy_rows(table: &str) -> TomError {
+    TomError::Validation(format!(
+        "the legacy database holds at least {MAX_LEGACY_ROWS} {table} rows — the import was refused"
+    ))
+}
 
 /// What the import wrote, by collection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,13 +105,90 @@ pub fn import_legacy_if_present(store: &Store) -> Result<Option<LegacyImportRepo
         return Ok(None);
     }
 
-    let copy = legacy_copy(&legacy)?;
-    let conn = Connection::open(&copy)?;
-    let data = read_legacy(&conn)?;
-    drop(conn);
-    let result = store.transaction(|tx| write_imported(&data, tx));
-    let _ = std::fs::remove_file(&copy);
+    // The import writes legacy ids and settings verbatim, so it may run
+    // only into a store with no user documents of its own: a refusal retries
+    // on later opens, and live data created since would collide with the rows
+    // this writes — the same ids, the same settings keys. Any document in a
+    // user collection refuses; `meta` is excluded — the markers live there.
+    if store_has_user_documents(store)? {
+        return Err(TomError::Validation(
+            "the legacy import was refused: this database already holds your own data".into(),
+        ));
+    }
+
+    // The size bound, by metadata, before anything is copied: a refused file
+    // costs one stat. (The caller — `Service::open_file` — treats a refusal
+    // as non-fatal: the app opens without the import, and the refusal is
+    // recorded in `meta` by `record_legacy_refusal`.)
+    for file in [&legacy, &dir.join("tom.db-wal")] {
+        if let Ok(meta) = std::fs::metadata(file)
+            && meta.len() > MAX_LEGACY_BYTES
+        {
+            return Err(TomError::Validation(format!(
+                "the legacy database is too large to import (over {MAX_LEGACY_BYTES} bytes)"
+            )));
+        }
+    }
+
+    // The scratch directory is cleaned on every path, refusal included — a
+    // failed copy or a failed read must not leave the file's bytes behind.
+    let scratch = legacy_copy(&legacy)?;
+    let result: Result<LegacyImportReport> = (|| {
+        let copy = scratch.join("tom.db");
+        let conn = Connection::open(&copy)?;
+        let data = read_legacy(&conn)?;
+        drop(conn);
+        store.transaction(|tx| write_imported(&data, tx))
+    })();
+    let _ = std::fs::remove_dir_all(&scratch);
     result.map(Some)
+}
+
+/// Does this store hold any user document? The import's collision guard:
+/// it proceeds only into a store with none, because it writes legacy ids and
+/// settings verbatim. `meta` is excluded — the import's own markers live
+/// there, and a refusal record must not block the retry it describes.
+fn store_has_user_documents(store: &Store) -> Result<bool> {
+    for collection in [PEOPLE, MEETINGS, ACTION_ITEMS, CALENDAR_FEEDS, CALENDAR_EVENTS, SETTINGS] {
+        if !all_documents(store, collection)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Records a refused import's reason in `meta`, beside the import's own
+/// marker. Best-effort by contract: the caller swallows this too, because a
+/// failure to *record* a refusal must never become a failure to open. The
+/// marker is replaced, never accumulated — one reason, the latest.
+pub fn record_legacy_refusal(store: &Store, reason: &str) -> Result<()> {
+    let mut doc = Document::new();
+    doc.put("key", REFUSAL_MARKER)?;
+    doc.put("value", Value::String(reason.to_string()))?;
+    store.transaction(|tx| {
+        let collection = tx.collection(META)?;
+        collection.remove(field("key").eq(REFUSAL_MARKER), true)?;
+        collection.insert(doc)?;
+        Ok(())
+    })
+}
+
+/// The reason the last open refused the legacy import, if it did. A reader
+/// for the marker the refusal path writes; nothing in this build calls it.
+pub fn legacy_refusal(store: &Store) -> Result<Option<String>> {
+    Ok(all_documents(store, META)?.iter().find_map(|d| {
+        (d.get("key")
+            .ok()
+            .and_then(|v| v.as_string().cloned())
+            .as_deref()
+            == Some(REFUSAL_MARKER))
+            .then(|| {
+                d.get("value")
+                    .ok()
+                    .and_then(|v| v.as_string().cloned())
+            })
+            .flatten()
+    }))
 }
 
 /// Has this store already seen the import?
@@ -96,27 +202,47 @@ fn legacy_imported(store: &Store) -> Result<bool> {
     }))
 }
 
-/// Copy the legacy database (and any un-checkpointed WAL) aside, so the read
-/// happens against a file the import may write to freely. The `-shm` is not
-/// copied: SQLite rebuilds it from the WAL when the copy is opened.
+/// Copy the legacy database (and any un-checkpointed WAL) into a private
+/// scratch directory, so the read happens against files the import may write
+/// to freely. The `-shm` is not copied: SQLite rebuilds it from the WAL when
+/// the copy is opened.
+///
+/// The directory is created exclusively (`create_dir` refuses an existing
+/// path) with owner-only permissions, and the caller removes it whole on
+/// every path: the old predictable name in the shared temp directory was a
+/// race and symlink target — a hostile process could pre-create the path and
+/// have the copy, or SQLite's recovery of it, write through a link. A
+/// collision refuses the import instead — the safe direction.
 fn legacy_copy(legacy: &Path) -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let copy =
-        std::env::temp_dir().join(format!("tom-legacy-import-{}-{stamp}.db", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "tom-legacy-import-{}-{stamp}",
+        std::process::id()
+    ));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| {
+            TomError::Io(format!(
+                "the legacy database's scratch directory could not be created: {e}"
+            ))
+        })?;    let copy = dir.join("tom.db");
     std::fs::copy(legacy, &copy)
         .map_err(|e| TomError::Io(format!("the legacy database could not be copied for reading: {e}")))?;
     let wal = legacy.with_file_name("tom.db-wal");
     if wal.is_file() {
-        std::fs::copy(&wal, copy.with_extension("db-wal")).map_err(|e| {
+        std::fs::copy(&wal, dir.join("tom.db-wal")).map_err(|e| {
             TomError::Io(format!(
                 "the legacy database's write-ahead log could not be copied: {e}"
             ))
         })?;
     }
-    Ok(copy)
+    Ok(dir)
 }
 
 /// Everything the legacy database holds, read into owned values — the write
@@ -151,6 +277,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if people.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("people"));
+        }
         people.push(Person {
             id: row.get("id")?,
             name: row.get("name")?,
@@ -162,7 +291,13 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
                 .as_deref()
                 .map(parse_date)
                 .transpose()?,
-            series_time: row.get("series_time")?,
+            // Validated at the same door the person form uses: a legacy row
+            // with a hand-mangled series time must refuse here, not panic
+            // every later read of the series (`occurrences::parse_time`
+            // expects this shape).
+            series_time: people::clean_series_time(
+                row.get::<_, Option<String>>("series_time")?.as_deref(),
+            )?,
             color_seed: row.get("color_seed")?,
             notes: row.get("notes")?,
             is_archived: row.get::<_, i64>("is_archived")? != 0,
@@ -179,6 +314,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if meetings.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("meetings"));
+        }
         meetings.push(Meeting {
             id: row.get("id")?,
             person_id: row.get("person_id")?,
@@ -205,6 +343,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if action_items.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("action_items"));
+        }
         action_items.push(ActionItem {
             id: row.get("id")?,
             person_id: row.get("person_id")?,
@@ -232,6 +373,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if calendar_feeds.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("calendar_feeds"));
+        }
         calendar_feeds.push(CalendarFeed {
             id: row.get("id")?,
             label: row.get("label")?,
@@ -260,6 +404,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if calendar_events.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("calendar_events"));
+        }
         let id: i64 = row.get("id")?;
         calendar_events.push(CalendarEvent {
             id,
@@ -290,6 +437,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     let mut stmt = conn.prepare("SELECT key, value FROM settings ORDER BY key")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if settings.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("settings"));
+        }
         // The old table declared `value INTEGER` but held whatever the app
         // wrote — NULL, text, or integer — and each row's real type is kept,
         // because the readers answer by type.
@@ -309,6 +459,9 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
+        if skipped_dates.len() >= MAX_LEGACY_ROWS {
+            return Err(too_many_legacy_rows("skipped_dates"));
+        }
         skipped_dates.push((row.get("person_id")?, parse_date(&row.get::<_, String>("date")?)?));
     }
 
@@ -764,5 +917,127 @@ mod tests {
         // The import ran off the open path — no call asked for it.
         assert_eq!(service.get_person(7).unwrap().name, "Ada Lovelace");
         assert_eq!(service.get_meeting(9).unwrap().summary, "Weekly sync");
+    }
+
+    #[test]
+    fn the_scratch_directory_is_private_and_exclusive() {
+        // The scratch holds another process's database bytes for the read:
+        // owner-only permissions, and a name that refuses a collision —
+        // the old predictable temp name was a race and symlink target.
+        let dir = TempDir::new().unwrap();
+        write_legacy_database(&dir.path().join("tom.db"));
+        let legacy = dir.path().join("tom.db");
+        let scratch = legacy_copy(&legacy).unwrap();
+        assert!(scratch.join("tom.db").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&scratch).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "the scratch must be owner-only");
+        }
+        // Exclusive: the same path cannot be taken twice.
+        assert!(std::fs::create_dir(&scratch).is_err());
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_legacy_file_is_refused_whole() {
+        // Junk where tom.db should be: the copy is read and refused, no row
+        // lands, and the failure path leaves no scratch behind.
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("tom.db"), b"this is not a sqlite database").unwrap();
+        let store = Store::open_file(&dir.path().join("nitrite")).unwrap();
+        assert!(import_legacy_if_present(&store).is_err());
+        assert!(all_documents(&store, PEOPLE).unwrap().is_empty());
+        assert!(all_documents(&store, META).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_oversized_legacy_file_is_refused_before_it_is_copied() {
+        // A file past the cap is not a 1:1 history: one stat refuses it,
+        // before any copy spends disk on it.
+        let dir = TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("tom.db"),
+            vec![0u8; MAX_LEGACY_BYTES as usize + 1],
+        )
+        .unwrap();
+        let store = Store::open_file(&dir.path().join("nitrite")).unwrap();
+        let err = import_legacy_if_present(&store).unwrap_err().to_string();
+        assert!(err.contains("too large"), "{err}");
+    }
+
+    #[test]
+    fn a_legacy_series_time_outside_the_valid_shape_is_refused() {
+        // The legacy row bypassed the form's door: a hand-mangled series
+        // time must refuse the import here, not panic every later read of
+        // the series (`occurrences::parse_time` expects HH:MM).
+        let dir = TempDir::new().unwrap();
+        let legacy = dir.path().join("tom.db");
+        {
+            let conn = Connection::open(&legacy).unwrap();
+            conn.execute_batch(LEGACY_DDL).unwrap();
+            conn.execute(
+                "INSERT INTO people VALUES
+                 (1, 'Ada', NULL, NULL, 'weekly', NULL, 0, '', 0,
+                  '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '9:00')",
+                [],
+            )
+            .unwrap();
+        }
+        let store = Store::open_file(&dir.path().join("nitrite")).unwrap();
+        let err = import_legacy_if_present(&store).unwrap_err().to_string();
+        assert!(err.contains("HH:MM"), "{err}");
+        // The refusal is whole: nothing was imported.
+        assert!(all_documents(&store, PEOPLE).unwrap().is_empty());
+        assert!(all_documents(&store, META).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_import_refuses_a_store_that_already_holds_live_data() {
+        // A refused import retries on later opens — and live data created
+        // since would collide with the verbatim ids and settings the import
+        // writes. The import proceeds only into a store with no user
+        // documents; `meta` (the markers) does not count.
+        let dir = TempDir::new().unwrap();
+        write_legacy_database(&dir.path().join("tom.db"));
+
+        // The proceeding path: an empty store beside the legacy file takes
+        // the import.
+        let fresh = Store::open_file(&dir.path().join("nitrite")).unwrap();
+        assert!(import_legacy_if_present(&fresh).unwrap().is_some());
+        drop(fresh);
+
+        // The refusing path: the same file beside a store holding live data
+        // is refused whole.
+        let live = Store::open_file(&dir.path().join("live")).unwrap();
+        people::create(
+            &live,
+            &PersonDraft {
+                name: "Live".into(),
+                email: None,
+                team: None,
+                cadence: Cadence::None,
+                cadence_anchor: None,
+                series_time: None,
+                notes: String::new(),
+            },
+        )
+        .unwrap();
+        let err = import_legacy_if_present(&live).unwrap_err().to_string();
+        assert!(err.contains("refused"), "{err}");
+        // Nothing landed beside the live row.
+        assert_eq!(all_documents(&live, PEOPLE).unwrap().len(), 1);
+        assert!(all_documents(&live, SETTINGS).unwrap().is_empty());
+        drop(live);
+
+        // Through the open door: the open succeeds, the reason rides in
+        // `legacy_import_refused`, and the live person is the only one.
+        let svc = Service::open_file(&dir.path().join("live")).unwrap();
+        let refusal = legacy_refusal(&svc.store()).unwrap().unwrap();
+        assert!(refusal.contains("refused"), "{refusal}");
+        let people = svc.list_people(true).unwrap();
+        assert_eq!(people.len(), 1);
+        assert_eq!(people[0].name, "Live");
     }
 }

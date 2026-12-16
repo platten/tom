@@ -7,10 +7,12 @@ import Foundation
 public protocol ObsidianSyncing {
     /// Writes or refreshes the one meeting's note file in the chosen folder.
     /// `previous`, when given, is the row as it stood before the edit: if the
-    /// edit moved the meeting to a different file, the old file is deleted
+    /// edit moved the meeting to a different file, the destination is written
+    /// first and the old file is deleted only after that write succeeds, and
     /// only while its bytes still equal TOM's rendering of that previous
-    /// state — a file the user has touched since stays. No folder chosen is
-    /// not an error: the export is off, and silence is the right answer.
+    /// state — a file the user has touched since stays, and a refused
+    /// destination leaves the old file intact. No folder chosen is not an
+    /// error: the export is off, and silence is the right answer.
     func syncMeeting(id: Int64, previous: Meeting?) throws
 
     /// Every saved 1:1, person by person, oldest first — the bulk import
@@ -60,15 +62,26 @@ public struct ObsidianSync: ObsidianSyncing {
     private let service: TomService
     private let defaults: UserDefaults
     private let calendar: Calendar
+    /// The file-read seam: every read inside a write goes through here, so
+    /// the suite can stage an intervening edit deterministically — the
+    /// conflict guard's second read answers what the file stands as *now*,
+    /// and a seam answer of different bytes is exactly the race the guard
+    /// exists for. Production reads the file, and the default keeps that
+    /// shape.
+    private let diskRead: (URL) throws -> String
 
     public init(
         service: TomService,
         defaults: UserDefaults = .standard,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        diskRead: ((URL) throws -> String)? = nil
     ) {
         self.service = service
         self.defaults = defaults
         self.calendar = calendar
+        self.diskRead = diskRead ?? { url throws -> String in
+            try String(contentsOf: url, encoding: .utf8)
+        }
     }
 
     // MARK: - The protocol's doors
@@ -79,14 +92,17 @@ public struct ObsidianSync: ObsidianSyncing {
         guard let folder = try resolveFolder() else { return }
         try ensureFolderExists(folder)
         try withAccess(folder) {
-            // The moved-file rule first: the old file, while still pure TOM
-            // output, goes before the new one is written.
-            if let previous,
+            // The destination writes FIRST: a refused destination — a
+            // conflict, or a note the ownership rule leaves alone — must
+            // leave the old file intact, so the old note goes only once the
+            // new one is safely in place. Deleting first would lose the
+            // meeting's only file whenever the destination refused.
+            let writtenURL = try write(meeting: meeting, person: person, in: folder)
+            if let writtenURL, let previous,
                previous.occurredAt != meeting.occurredAt
                    || previous.personId != meeting.personId {
-                try removePreviousIfPure(previous, in: folder)
+                try removePreviousIfPure(previous, movedTo: writtenURL, in: folder)
             }
-            try write(meeting: meeting, person: person, in: folder)
         }
     }
 
@@ -101,10 +117,12 @@ public struct ObsidianSync: ObsidianSyncing {
                 personId: person.id, offset: 0, limit: 1_000_000
             )
             for meeting in meetings.sorted(by: { $0.occurredAt < $1.occurredAt }) {
-                try withAccess(folder) {
+                let didWrite = try withAccess(folder) {
                     try write(meeting: meeting, person: person, in: folder)
-                }
-                written += 1
+                } != nil
+                // A left-alone or conflicted note wrote no file, so it is
+                // not counted — the count is files written, nothing else.
+                if didWrite { written += 1 }
             }
         }
         return written
@@ -161,18 +179,65 @@ public struct ObsidianSync: ObsidianSyncing {
 
     // MARK: - The file's place and shape
 
+    /// Whether `url` stands under `root` after symlink resolution and
+    /// standardization — the vault-root guard. The resolved path is what
+    /// a read or write would actually touch: a symlink the user planted
+    /// where a folder would go resolves out of the vault, and TOM refuses
+    /// rather than writes outside the folder the user chose. Checked
+    /// before any read, write, or delete of a derived path.
+    static func staysUnder(_ url: URL, root: URL) -> Bool {
+        let resolved = url.resolvingSymlinksInPath().standardized.path
+        let rootPath = root.resolvingSymlinksInPath().standardized.path
+        return resolved == rootPath || resolved.hasPrefix(rootPath + "/")
+    }
+
+    /// Whether `url` is a symlink — the path itself, never its target: a
+    /// failed check answers "not a symlink", and the resolved-path guard
+    /// still stands behind every operation.
+    static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink ?? false
+    }
+
+    /// Whether TOM may touch `url` at all: its resolved path stays under the
+    /// chosen folder AND the path itself is not a symlink. The no-follow
+    /// discipline every read, write, and delete of a derived path runs
+    /// behind — a planted symlink stands between TOM and whatever it points
+    /// at, and following it would read or write outside the vault the user
+    /// chose.
+    static func isVaultLocal(_ url: URL, root: URL) -> Bool {
+        staysUnder(url, root: root) && !isSymbolicLink(url)
+    }
+
     /// Where the meeting's file stands: `One on Ones/<Person>/<day>.md`, with the
     /// day's file already claimed by another meeting pushing this one to
     /// `…-2.md`, `…-3.md` — a file already tagged to this meeting is this
     /// meeting's file, wherever the walk lands.
-    private func noteURL(for meeting: Meeting, person: Person, in folder: URL) -> URL {
+    private func noteURL(for meeting: Meeting, person: Person, in folder: URL) throws -> URL {
         let personDir = folder
             .appendingPathComponent(Self.noteSubfolder, isDirectory: true)
             .appendingPathComponent(Self.sanitize(person.name), isDirectory: true)
+        // The resolved person directory must stand under the chosen
+        // folder before the walk reads anything inside it: a symlink
+        // planted there points the walk — and every write it lands — out
+        // of the vault.
+        guard Self.staysUnder(personDir, root: folder) else {
+            throw TomError(
+                message: "The Obsidian path for \(person.name) points outside the chosen folder — TOM refuses to write there"
+            )
+        }
         let day = Self.dayString(for: meeting.occurredAt, calendar: calendar)
         var candidate = personDir.appendingPathComponent("\(day).md", isDirectory: false)
         var index = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
+            // A candidate that is a symlink — or resolves out of the
+            // vault — is never read: the walk moves on, leaving it exactly
+            // where it is, and the meeting lands on the next free file.
+            // Following it would reach outside the chosen folder.
+            guard Self.isVaultLocal(candidate, root: folder) else {
+                candidate = personDir.appendingPathComponent("\(day)-\(index).md", isDirectory: false)
+                index += 1
+                continue
+            }
             // A file claimed by this meeting is its file; a file with no
             // claim at all — one the user wrote — is one TOM adopts; a file
             // claimed by another meeting, or one that cannot be read at all,
@@ -221,12 +286,16 @@ public struct ObsidianSync: ObsidianSyncing {
 
     /// The person's name as a path component: trimmed, the two characters
     /// macOS paths cannot carry cleanly (`/` and `:`) replaced with dashes,
-    /// and a blank falling back to a word that names the situation.
+    /// and a blank falling back to a word that names the situation. The two
+    /// segments that walk out of any directory — `.` and `..` — fall back
+    /// the same way a blank does: a user-derived name never rides into a
+    /// path as a traversal.
     static func sanitize(_ name: String) -> String {
         let cleaned = name
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
+        guard cleaned != ".", cleaned != ".." else { return "Unknown" }
         return cleaned.isEmpty ? "Unknown" : cleaned
     }
 
@@ -306,18 +375,20 @@ public struct ObsidianSync: ObsidianSyncing {
     /// The marker block's body: the heading, the summary line, the
     /// duration/channel line when either stands, then the meeting's note
     /// fields — only the ones with something written, in schema order (the
-    /// recap's omit-blanks rule).
+    /// recap's omit-blanks rule). Every user-derived string rides through
+    /// `escapeDelimiters`, so a note field carrying a reserved delimiter
+    /// verbatim cannot forge a block boundary the next sync reads.
     static func blockBody(meeting: Meeting, person: Person, day: String) -> String {
         // The heading's date is a wikilink — it resolves to the vault's
         // daily note when the vault uses the default `YYYY-MM-DD` format,
         // and forms the graph's date hub either way — and the tag line
         // below it is the person's hub for the graph and tag search. Both
         // ride the marker block, so every rewrite re-shapes them.
-        var text = "# \(person.name) — [[\(day)]]\n\n"
+        var text = "# \(escapeDelimiters(person.name)) — [[\(day)]]\n\n"
         text += "#person/\(tagSlug(person.name))\n\n"
         let summary = meeting.summary.trimmingCharacters(in: .whitespacesAndNewlines)
         if !summary.isEmpty {
-            text += "*\(summary)*\n\n"
+            text += "*\(escapeDelimiters(summary))*\n\n"
         }
         var meta: [String] = []
         if let minutes = meeting.durationMin {
@@ -325,7 +396,7 @@ public struct ObsidianSync: ObsidianSyncing {
         }
         if let channel = meeting.channel?.trimmingCharacters(in: .whitespacesAndNewlines),
            !channel.isEmpty {
-            meta.append("**Channel:** \(channel)")
+            meta.append("**Channel:** \(escapeDelimiters(channel))")
         }
         if !meta.isEmpty {
             text += meta.joined(separator: " · ") + "\n\n"
@@ -337,7 +408,7 @@ public struct ObsidianSync: ObsidianSyncing {
         for field in meeting.fields {
             let trimmed = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                text += "## \(field.label)\n\n\(trimmed)\n\n"
+                text += "## \(escapeDelimiters(field.label))\n\n\(escapeDelimiters(trimmed))\n\n"
             }
         }
         return text
@@ -350,24 +421,102 @@ public struct ObsidianSync: ObsidianSyncing {
 
     // MARK: - The writes
 
+    /// The marker block a file Tom owns: exactly one `markerStart` and one
+    /// `markerEnd` standing as exact delimiter LINES — a trailing carriage
+    /// return tolerated, nothing else — with the end after the start. The
+    /// answer is the start line's first index and the end line's last index
+    /// *including* its newline, so the rewrite splices the block in without
+    /// growing or eating a line break at either seam. A forged substring, a
+    /// duplicated line, or an end before its start is no block at all: the
+    /// caller leaves the note alone rather than reshape the wrong region of
+    /// the user's file.
+    static func tomOwnedBlock(in text: String) -> (start: String.Index, end: String.Index)? {
+        var start: String.Index?
+        var end: String.Index?
+        var lineStart = text.startIndex
+        while lineStart < text.endIndex {
+            // The line's end: the first LF, or the CR+LF cluster Swift
+            // counts as one Character — `firstIndex(of: "\n")` would never
+            // see a CRLF file's breaks, because there the LF never stands
+            // alone. The slice stops before the break either way, so a CRLF
+            // line reads exactly as its LF twin.
+            let lineEnd = text[lineStart...]
+                .firstIndex { $0 == "\n" || $0 == "\r\n" } ?? text.endIndex
+            let line = text[lineStart..<lineEnd]
+            if line == Self.markerStart {
+                if start != nil { return nil }
+                start = lineStart
+            } else if line == Self.markerEnd {
+                if end != nil { return nil }
+                // The end's boundary swallows the line's break: the seam
+                // after the block keeps exactly what followed it, never one
+                // break more or less.
+                end = lineEnd == text.endIndex ? lineEnd : text.index(after: lineEnd)
+            }
+            if lineEnd == text.endIndex { break }
+            lineStart = text.index(after: lineEnd)
+        }
+        guard let start, let end, start < end else { return nil }
+        return (start, end)
+    }
+
+    /// A zero-width space, the invisible escape: user text carrying a
+    /// reserved delimiter verbatim would forge a block boundary the next
+    /// sync reads as exact, so the delimiter keeps its shape on screen and
+    /// stops being the exact line a marker match reads.
+    static func escapeDelimiters(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: markerStart, with: "<!--\u{200B}tom:start -->")
+            .replacingOccurrences(of: markerEnd, with: "<!--\u{200B}tom:end -->")
+    }
+
     /// Writes or refreshes one meeting's file: create it when absent (the
     /// whole TOM shape), rewrite only the marked block when the file already
-    /// carries one, append the block when it carries nothing — everything the
-    /// file holds is kept, and no frontmatter is forced onto a file that does
-    /// not start with one.
-    private func write(meeting: Meeting, person: Person, in folder: URL) throws {
-        let url = noteURL(for: meeting, person: person, in: folder)
+    /// carries exactly one marker block, append the block when the file
+    /// carries no marker material at all — everything the file holds is
+    /// kept, and no frontmatter is forced onto a file that does not start
+    /// with one. A file whose markers are ambiguous, forged, or carrying no
+    /// claim of this meeting is left alone, and a file that changed on disk
+    /// since the read that produced this merge is skipped rather than
+    /// clobbered.
+    /// - Returns: the file that was written, or `nil` (a left-alone or
+    /// conflicted note writes nothing).
+    private func write(meeting: Meeting, person: Person, in folder: URL) throws -> URL? {
+        let url = try noteURL(for: meeting, person: person, in: folder)
+        // The destination is vault-local before anything reads or writes
+        // it: the walk left it a regular file or nothing, but a symlink
+        // planted in between — or a dangling one, which the walk's
+        // existence check never sees — must be refused, not followed.
+        guard Self.isVaultLocal(url, root: folder) else {
+            throw TomError(
+                message: "The Obsidian path for \(person.name) points outside the chosen folder — TOM refuses to write there"
+            )
+        }
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        // The read that feeds the merge. A read that throws is either
+        // absence — the create path — or a file that stands but cannot be
+        // read: the latter is a refusal, never an empty file to overwrite.
+        let existing: String
+        if let text = try? diskRead(url) {
+            existing = text
+        } else if FileManager.default.fileExists(atPath: url.path) {
+            throw TomError(
+                message: "The Obsidian note for \(person.name) could not be read — the note was left alone"
+            )
+        } else {
+            existing = ""
+        }
         let day = Self.dayString(for: meeting.occurredAt, calendar: calendar)
         // Where the id rides is decided by what the file is: a file TOM
         // created carries it in frontmatter at position 0, and everything
         // else TOM writes to is one it adopted — frontmatter cannot be forced
         // onto those, so the adopted file's id rides inside the marker block.
-        // (A created file whose id line a user deleted is adopted here again
-        // and re-stamped, healing its claim.)
+        // The ownership rule below reads the same claim: a file that no
+        // longer carries this meeting's claim is not Tom's to reshape — the
+        // old healing re-stamp died with it, because a claim-less marker pair
+        // is exactly what a forgery looks like.
         let tomCreated = existing.hasPrefix("---\n") && Self.claimedMeetingID(existing) != nil
         let stamp = existing.isEmpty || tomCreated ? "" : Self.stamp(meeting.id) + "\n"
         let block = stamp + Self.blockBody(meeting: meeting, person: person, day: day)
@@ -377,29 +526,78 @@ public struct ObsidianSync: ObsidianSyncing {
                 frontmatter: Self.frontmatter(meeting: meeting, person: person, day: day),
                 block: block
             )
-        } else if let start = existing.range(of: Self.markerStart),
-                  let end = existing.range(
-                      of: Self.markerEnd, range: start.upperBound..<existing.endIndex
-                  ),
-                  end.lowerBound > start.upperBound {
-            text = String(existing[..<start.lowerBound])
+        } else if let (blockStart, blockEnd) = Self.tomOwnedBlock(in: existing),
+                  Self.claimedMeetingID(existing) == meeting.id {
+            // Tom-owned: exactly one exact-line block, and the file claims
+            // this meeting — the block between the markers is reshaped, and
+            // everything outside it stands.
+            text = String(existing[..<blockStart])
                 + Self.markerStart + "\n" + block + Self.markerEnd + "\n"
-                + String(existing[end.upperBound...])
+                + String(existing[blockEnd...])
+        } else if existing.contains(Self.markerStart) || existing.contains(Self.markerEnd) {
+            // Marker material the ownership rule will not claim: forged,
+            // ambiguous, or carrying no claim of this meeting. The note is
+            // not Tom's to shape, and appending over it would only pile a
+            // second block onto the ambiguity. Left alone.
+            return nil
         } else {
             text = existing + "\n" + Self.markerStart + "\n" + block + Self.markerEnd + "\n"
         }
+        // The read that produced this merge must still be the file: an
+        // editor — in Obsidian or elsewhere — touched it since, and the
+        // replacement would clobber whatever landed in between. The note is
+        // left alone and the conflict reported; a skipped write is never a
+        // silent one. The comparison is raw bytes, not String equality:
+        // canonically equivalent spellings (NFC vs NFD) read equal as
+        // Characters but are not the same file, and a guard that called
+        // them equal would clobber the edit that landed in between. A file
+        // that has gone missing matches an empty first read; one that stands
+        // but cannot be read is a conflict, never a match.
+        let reRead: Data?
+        if let text = try? diskRead(url) {
+            reRead = Data(text.utf8)
+        } else if !FileManager.default.fileExists(atPath: url.path) {
+            reRead = Data()
+        } else {
+            reRead = nil
+        }
+        guard reRead == Data(existing.utf8) else {
+            throw TomError(
+                message: "The Obsidian note for \(person.name) changed on disk since TOM read it — the note was left alone; sync again to retry"
+            )
+        }
         try text.write(to: url, atomically: true, encoding: .utf8)
+        return url
     }
 
     /// The moved-file rule's half: the meeting's old file, while its bytes
     /// still equal TOM's rendering of the row as it stood before the edit,
     /// goes. A file the user has touched — or one that never was pure TOM
     /// output — stays exactly where it is; TOM never deletes vault writing.
-    private func removePreviousIfPure(_ previous: Meeting, in folder: URL) throws {
+    /// The purity comparison reads the file's disk bytes against the
+    /// rendered bytes directly: canonically equivalent spellings (NFC vs
+    /// NFD) read equal as Characters but are not the same file, and a
+    /// purity check that called them equal would delete a file the user
+    /// had touched. A file that cannot be read is never pure: nothing is
+    /// deleted.
+    private func removePreviousIfPure(
+        _ previous: Meeting, movedTo destination: URL, in folder: URL
+    ) throws {
+        // A same-day time edit lands on the same file: the "old" note is
+        // the note just written, and its bytes are now TOM's own rendering
+        // — a purity check would read them, call the file pure, and delete
+        // the meeting's only file. An identical destination path means no
+        // move happened: nothing to delete.
         let person = try service.getPerson(id: previous.personId)
-        let url = noteURL(for: previous, person: person, in: folder)
-        guard let text = try? String(contentsOf: url, encoding: .utf8),
-              text == render(meeting: previous, person: person) else {
+        let url = try noteURL(for: previous, person: person, in: folder)
+        guard url.path != destination.path else { return }
+        // The no-follow discipline stands before the read, as much as the
+        // walk and the writes: a planted symlink is never read through nor
+        // deleted, and the delete only lands where the resolution stayed
+        // inside the chosen vault.
+        guard Self.isVaultLocal(url, root: folder),
+              let disk = try? Data(contentsOf: url),
+              disk == Data(render(meeting: previous, person: person).utf8) else {
             return
         }
         try FileManager.default.removeItem(at: url)

@@ -12,8 +12,13 @@
 //! has ever chosen, a document whose `value` is `Null` means the user chose
 //! "never", and a number or text value means exactly that.
 
+use std::collections::HashSet;
+
 use nitrite::collection::Document;
 use nitrite::common::Value;
+use nitrite::errors::NitriteResult;
+use nitrite::filter::all;
+use nitrite::transaction::NitriteTransaction;
 
 use crate::db::{SETTINGS, Store, all_documents};
 use crate::error::{Result, TomError};
@@ -29,6 +34,14 @@ const USER_EMAIL_KEY: &str = "user_email";
 /// folder on *this* computer holds the vault is not content the JSON backup
 /// is a snapshot of.
 const OBSIDIAN_FOLDER_KEY: &str = "obsidian_folder";
+
+/// The key holding the feed sources a restore installed paused: a backup's
+/// URL feeds arrive with the file's contents, not with this machine's user,
+/// so nothing fetches them on its own until the user asks. The value is an
+/// array of source strings; a source leaves it the moment a sync of that
+/// feed succeeds — a manual fetch, or a paste carrying it in — which is the
+/// user approving the destination.
+const PAUSED_FEED_SOURCES_KEY: &str = "paused_feed_sources";
 
 /// What a database in which nobody has chosen does: check hourly, which is what
 /// every build of this app has done since automatic refresh existed, so upgrading
@@ -183,6 +196,102 @@ pub fn set_obsidian_folder(store: &Store, folder: Option<&str>) -> Result<()> {
     )
 }
 
+/// The feed sources installed paused: a reader for the set the restore wrote,
+/// so the app's fetch gate can ask it before asking a URL on its own.
+pub fn paused_feed_sources(store: &Store) -> Result<Vec<String>> {
+    Ok(match stored(store, PAUSED_FEED_SOURCES_KEY)? {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(|v| v.as_string().cloned())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+/// Installs the paused sources inside an open transaction — the restore's own
+/// write, so the pause lands with the feeds it pauses or not at all. Sources
+/// already paused stay paused (the set is a set); the document is written so
+/// the key's presence means "this store decided", the same discipline the
+/// other preferences keep.
+pub(crate) fn pause_feed_sources_in(
+    tx: &NitriteTransaction,
+    sources: &[String],
+) -> NitriteResult<()> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let collection = tx.collection(SETTINGS)?;
+    let existing = collection
+        .find(all())?
+        .filter_map(|d| d.ok())
+        .find(|d| {
+            d.get("key")
+                .ok()
+                .and_then(|v| v.as_string().cloned())
+                .as_deref()
+                == Some(PAUSED_FEED_SOURCES_KEY)
+        });
+    let mut merged: Vec<Value> = match &existing {
+        Some(doc) => match doc.get("value").unwrap_or(Value::Null) {
+            Value::Array(items) => items.clone(),
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    let mut known: HashSet<String> = merged
+        .iter()
+        .filter_map(|v| v.as_string().cloned())
+        .collect();
+    for source in sources {
+        if known.insert(source.clone()) {
+            merged.push(Value::String(source.clone()));
+        }
+    }
+    match existing {
+        Some(mut doc) => {
+            doc.put("value", Value::Array(merged))?;
+            collection.update_one(&doc, false)?;
+            Ok(())
+        }
+        None => {
+            let mut doc = Document::new();
+            doc.put("key", PAUSED_FEED_SOURCES_KEY)?;
+            doc.put("value", Value::Array(merged))?;
+            collection.insert(doc)?;
+            Ok(())
+        }
+    }
+}
+
+/// Lifts the pause on one source: a sync of the feed succeeded, so its
+/// destination was asked and answered — the user approving it, by a manual
+/// fetch or by pasting it in. Absent or already-free sources are a no-op: the
+/// record exists to be lifted, never to accumulate.
+pub fn resume_feed_source(store: &Store, source: &str) -> Result<()> {
+    let Some(mut doc) = all_documents(store, SETTINGS)?
+        .into_iter()
+        .find(|d| {
+            d.get("key")
+                .ok()
+                .and_then(|v| v.as_string().cloned())
+                .as_deref()
+                == Some(PAUSED_FEED_SOURCES_KEY)
+        })
+    else {
+        return Ok(());
+    };
+    let remaining: Vec<Value> = match doc.get("value").unwrap_or(Value::Null) {
+        Value::Array(items) => items
+            .into_iter()
+            .filter(|v| v.as_string().is_none_or(|s| s != source))
+            .collect(),
+        _ => return Ok(()),
+    };
+    doc.put("value", Value::Array(remaining))?;
+    store.collection(SETTINGS)?.update_one(&doc, false)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,5 +443,36 @@ mod tests {
         doc.put("value", 42_i64).unwrap();
         store.collection(SETTINGS).unwrap().insert(doc).unwrap();
         assert_eq!(obsidian_folder(&store).unwrap(), None);
+    }
+
+    #[test]
+    fn paused_feed_sources_set_and_lift_without_accumulating() {
+        let store = db::Store::open_in_memory().unwrap();
+        // Nothing paused reads as the empty set, not an error.
+        assert!(paused_feed_sources(&store).unwrap().is_empty());
+
+        // A restore's write lands inside its transaction; pausing the same
+        // source twice is the set it already was — one document, no dupes.
+        store
+            .transaction(|tx| {
+                pause_feed_sources_in(tx, &["https://a/feed.ics".to_string()])
+            })
+            .unwrap();
+        store
+            .transaction(|tx| {
+                pause_feed_sources_in(tx, &["https://a/feed.ics".to_string()])
+            })
+            .unwrap();
+        assert_eq!(
+            paused_feed_sources(&store).unwrap(),
+            vec!["https://a/feed.ics".to_string()]
+        );
+
+        // Lifting the pause empties the set; lifting an unpaused source is a
+        // no-op, and reading after is still the empty set.
+        resume_feed_source(&store, "https://a/feed.ics").unwrap();
+        assert!(paused_feed_sources(&store).unwrap().is_empty());
+        resume_feed_source(&store, "https://never/paused.ics").unwrap();
+        assert!(paused_feed_sources(&store).unwrap().is_empty());
     }
 }

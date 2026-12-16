@@ -26,10 +26,15 @@ codesign --verify "$app" 2>&1 | head -1 >&2
 
 version=$(tom_bundle_version "$app")
 out="$root/dist/tom-$version.dmg"
+# The replacement is built beside the live artifact under a staging name and
+# renamed over it only after signing, notarization and stapling have passed —
+# the live DMG is never deleted before its replacement exists and is proven
+# (diskutil cannot write over an existing file, hence the staging name).
+staged="$out.new"
 # diskutil needs the destination's directory to exist; a clean machine has
 # no dist/ (it is gitignored), so the image creation died on the first run
-# anywhere but a machine with a leftover one.
-mkdir -p "$root/dist"
+# anywhere but a machine with a leftover one. A dry run writes nothing.
+tom_dry || mkdir -p "$root/dist"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -39,12 +44,14 @@ tom_run ditto "$app" "$staging/$(basename "$app")"
 tom_run ln -s /Applications "$staging/Applications"
 
 # diskutil packs the staged folder into a read-only compressed image.
-# Destination must not exist — diskutil has no -ov, so remove it first.
-tom_run rm -f "$out"
-tom_run diskutil image create from --format UDZO --volumeName TOM "$staging" "$out"
+# Destination must not exist — diskutil has no -ov, so remove the staging
+# name first. Only the staging file is ever removed; the live artifact is
+# untouched until the rename below.
+tom_run rm -f "$staged"
+tom_run diskutil image create from --format UDZO --volumeName TOM "$staging" "$staged"
 
 if tom_signing_real; then
-  tom_run codesign --force --sign "$TOM_SIGN_IDENTITY" --timestamp "$out"
+  tom_run codesign --force --sign "$TOM_SIGN_IDENTITY" --timestamp "$staged"
 fi
 
 if tom_signing_real && ! tom_dry && [ -z "$TOM_NOTARY_PROFILE" ]; then
@@ -54,8 +61,12 @@ if tom_signing_real && ! tom_dry && [ -z "$TOM_NOTARY_PROFILE" ]; then
   echo "note: identity configured but no TOM_NOTARY_PROFILE — DMG not notarized." >&2
   echo "      Gatekeeper needs the ticket, so this DMG is for local runs only." >&2
 elif tom_signing_real; then
-  tom_notarize "$out" "$out"
+  tom_notarize "$staged" "$staged"
 fi
+
+# The live artifact moves only now: same filesystem as the staging file, so
+# the rename is atomic and a recipient never sees a half-written DMG.
+tom_run mv -f "$staged" "$out"
 
 # The honest readout: what was produced, who signed it, whether Apple vouched.
 printf '\nartifact    %s\n' "$out"

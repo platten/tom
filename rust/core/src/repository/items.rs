@@ -1,17 +1,28 @@
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
 use nitrite::collection::Document;
+use nitrite::common::Value;
 use nitrite::errors::NitriteResult;
 use nitrite::filter::field;
+use nitrite::transaction::NitriteTransaction;
 
-use crate::db::{ACTION_ITEMS, Store, all_documents};
+use crate::db::{ACTION_ITEMS, MEETINGS, Store, all_documents};
 use crate::domain::{ActionItem, ItemStatus, fmt_dt};
 use crate::error::{Result, TomError};
 use crate::repository::{
     get_bool, get_doc, get_dt, get_i64, get_opt_dt, get_opt_i64, get_opt_str, get_str, next_id,
     people, put_opt_i64, put_opt_str, required_text,
 };
+
+/// The carry counter's supported ceiling. A carry count is a small human
+/// number — a task deferred meeting after meeting — so a million is past any
+/// real chain by orders of magnitude; the bound keeps the open listing's sort
+/// key an honest integer and leaves the clone's `+ 1` room to be checked
+/// against something. Restore refuses a counter at or past it, so the bound
+/// is the same on the way in as on the way up.
+pub(crate) const MAX_CARRY_COUNT: i64 = 1_000_000;
 
 /// The document a fresh open item starts as — `create` and `carry`'s clone
 /// both start here; the carry adds its link fields on top. Built from domain
@@ -209,6 +220,21 @@ pub fn carry(store: &Store, id: i64) -> Result<ActionItem> {
     if item.status != ItemStatus::Open {
         return Err(TomError::Validation("only open items can be carried".into()));
     }
+    // The carry counter is checked both ways before anything is written: a
+    // counter at or past the supported ceiling refuses (a hostile or
+    // hand-written store must not be able to carry forever), and the clone's
+    // count is the original's plus one, checked — the write refuses instead
+    // of wrapping even if the ceiling and the top of the value space ever
+    // meet.
+    if item.carry_count >= MAX_CARRY_COUNT {
+        return Err(TomError::Validation(format!(
+            "this item has been carried {MAX_CARRY_COUNT} times — the carry limit is reached"
+        )));
+    }
+    let new_carry_count = item
+        .carry_count
+        .checked_add(1)
+        .ok_or_else(|| TomError::Validation("this item's carry count is out of range".into()))?;
     let now = Utc::now();
     let new_id = next_id(store, ACTION_ITEMS)?;
     store.transaction(|tx| {
@@ -222,7 +248,7 @@ pub fn carry(store: &Store, id: i64) -> Result<ActionItem> {
             now,
         )?;
         put_opt_i64(&mut clone, "carried_from_id", Some(id))?;
-        clone.put("carry_count", item.carry_count + 1)?;
+        clone.put("carry_count", new_carry_count)?;
         collection.insert(clone)?;
         // The original flips to `carried`.
         let mut update = Document::new();
@@ -270,4 +296,125 @@ pub fn edit_text(store: &Store, id: i64, text: &str) -> Result<ActionItem> {
         return Err(TomError::NotFound { entity: "action item", id });
     }
     get(store, id)
+}
+
+/// Clears the `source_meeting_id` links pointing at `meeting_id`, inside the
+/// caller's transaction. A meeting deletion runs this with the delete itself:
+/// an item outliving its meeting's link is a dangling reference, and a
+/// dangling reference is what makes an export fail its own restore validation.
+pub(crate) fn clear_source_links(tx: &NitriteTransaction, meeting_id: i64) -> NitriteResult<()> {
+    let mut update = Document::new();
+    update.put("source_meeting_id", Value::Null)?;
+    tx.collection(ACTION_ITEMS)?
+        .update(field("source_meeting_id").eq(meeting_id), &update)?;
+    Ok(())
+}
+
+/// Heals the dangling `source_meeting_id` links a meeting deletion left behind
+/// before the deletion cleared them in its own transaction: an item pointing
+/// at a meeting the store no longer holds. Stores written before that
+/// discipline still carry those rows, and a dangling link makes the app's own
+/// backup fail restore validation — so the link is cleared at open, before any
+/// read or export trusts it. The scan is one read of each collection; once
+/// healed there is nothing to find, and the write transaction only runs when
+/// something dangles.
+pub fn repair_dangling_source_links(store: &Store) -> Result<usize> {
+    let meeting_ids: HashSet<i64> = all_documents(store, MEETINGS)?
+        .iter()
+        .filter_map(|d| d.get("id").ok())
+        .filter_map(|v| v.as_i64().copied())
+        .collect();
+    let dangling: Vec<i64> = all_documents(store, ACTION_ITEMS)?
+        .iter()
+        .filter_map(|d| d.get("source_meeting_id").ok())
+        .filter_map(|v| v.as_i64().copied())
+        .filter(|id| !meeting_ids.contains(id))
+        .collect();
+    if dangling.is_empty() {
+        return Ok(0);
+    }
+    let mut healed = 0;
+    store.transaction(|tx| {
+        for id in &dangling {
+            let mut update = Document::new();
+            update.put("source_meeting_id", Value::Null)?;
+            let result =
+                tx.collection(ACTION_ITEMS)?.update(field("source_meeting_id").eq(*id), &update)?;
+            healed += result.affected_nitrite_ids().len();
+        }
+        Ok(())
+    })?;
+    Ok(healed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An item document carrying only what the heal reads: the link and the
+    /// id. The repair is a link fixer, not a row validator.
+    fn item_with_link(store: &Store, id: i64, meeting: i64) {
+        let mut doc = Document::new();
+        doc.put("id", id).unwrap();
+        doc.put("source_meeting_id", meeting).unwrap();
+        store.collection(ACTION_ITEMS).unwrap().insert(doc).unwrap();
+    }
+
+    fn link_of(store: &Store, id: i64) -> Option<i64> {
+        all_documents(store, ACTION_ITEMS)
+            .unwrap()
+            .into_iter()
+            .find(|d| d.get("id").ok().and_then(|v| v.as_i64().copied()) == Some(id))
+            .and_then(|d| d.get("source_meeting_id").ok())
+            .and_then(|v| v.as_i64().copied())
+    }
+
+    #[test]
+    fn repair_clears_links_to_meetings_that_are_gone() {
+        let store = Store::open_in_memory().unwrap();
+        // A meeting exists, and two items point at meetings — one real, one
+        // not.
+        let mut meeting = Document::new();
+        meeting.put("id", 5i64).unwrap();
+        store.collection(MEETINGS).unwrap().insert(meeting).unwrap();
+        item_with_link(&store, 1, 5);
+        item_with_link(&store, 2, 999);
+
+        assert_eq!(repair_dangling_source_links(&store).unwrap(), 1);
+        assert_eq!(link_of(&store, 1), Some(5), "the live link stands");
+        assert_eq!(link_of(&store, 2), None, "the dangling link is cleared");
+
+        // Healed once, there is nothing left to find: the second pass is a
+        // no-op, not a rewrite.
+        assert_eq!(repair_dangling_source_links(&store).unwrap(), 0);
+    }
+
+    #[test]
+    fn repair_on_a_clean_store_writes_nothing() {
+        let store = Store::open_in_memory().unwrap();
+        item_with_link(&store, 1, 7);
+        let mut meeting = Document::new();
+        meeting.put("id", 7i64).unwrap();
+        store.collection(MEETINGS).unwrap().insert(meeting).unwrap();
+        assert_eq!(repair_dangling_source_links(&store).unwrap(), 0);
+        assert_eq!(link_of(&store, 1), Some(7));
+    }
+
+    #[test]
+    fn carry_refuses_once_the_supported_ceiling_is_reached() {
+        let store = Store::open_in_memory().unwrap();
+        // An item one below the ceiling: the carry lands exactly on it.
+        let mut doc = fresh_item_doc(1, 1, None, "ship it", Utc::now()).unwrap();
+        doc.put("carry_count", MAX_CARRY_COUNT - 1).unwrap();
+        store.collection(ACTION_ITEMS).unwrap().insert(doc).unwrap();
+
+        let carried = carry(&store, 1).unwrap();
+        assert_eq!(carried.carry_count, MAX_CARRY_COUNT);
+
+        // At the ceiling, the door refuses: a hostile or hand-written store
+        // must not be able to carry forever, and the clone's count is the
+        // original's plus one, checked.
+        let err = carry(&store, carried.id).unwrap_err().to_string();
+        assert!(err.contains("carry limit"), "{err}");
+    }
 }
