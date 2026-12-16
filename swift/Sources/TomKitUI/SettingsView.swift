@@ -220,7 +220,7 @@ private struct GeneralSettingsView: View {
                     .accessibilityIdentifier(TomIdentifiers.obsidianSyncNow)
                 }
             } footer: {
-                Text("While on, each 1:1 is written to 1:1/<Person>/<date>.md in the chosen folder")
+                Text("While on, each 1:1 is written to One on Ones/<Person>/<date>.md in the chosen folder")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -76,14 +76,15 @@ complete/carry/pin/edit-text, recently-done with reopen, recent meetings
 — a row opening a read-only viewer that renders the meeting's notes as
 markdown, empty sections hidden and no nonblank fields answering one quiet
 line, "No notes recorded.", the pencil and the editor still opening the
-meeting editor, which gains an Edit|Preview toggle over the note fields,
+meeting editor, whose note fields are live markdown editors,
 and deletion staying in the editor — the person's next matched calendar
 event), the record-a-1:1 screen (the meeting plus the current schema’s
 multi-line Markdown fields and its new action items, blank item lines
-dropped; the summary stays the only required field; and a Return typed into
-any note field lands as a newline at the caret, intercepted from the
-field editor's commit (`TomKitUI/ReturnInsertsNewLine.swift`), which
-selected the whole text and swallowed the second line), and the meeting/item editors;
+dropped; the summary stays the only required field; and the note fields are
+native markdown editors — `TomKitUI/MarkdownNoteEditor.swift` over
+`MarkdownLivePresentation.swift`: raw Markdown typed in, styled in place
+with inactive delimiters visually hidden while the caret’s line shows its
+source), and the meeting/item editors;
 full-text search from the window toolbar's search field, on every screen, with
 `<mark>` highlights rendered (not shown raw), people section first — typing
 into the field shows the results in the detail, a destination with no
@@ -240,7 +241,7 @@ chose), a copyedit-only instruction set — the hardware spike's prompt plus
 both drift fixes, keep the writer's first-person voice and do not soften a
 blocker — and structured output so the boundary instruction has structure behind it.
 The spike's two drifts (softened blockers, flattened first-person voice)
-are what the instructions fight, and the Edit | Preview toggle is what
+are what the instructions fight, and the fields themselves are what
 catches the rest: Polish Wording lives in the editor and polishes the
 current wording of eligible fields. If that wording changes while a response
 is in flight, the writer’s edits win. Touching the summary or a private
@@ -248,8 +249,8 @@ field doesn’t invalidate the cleanup. Nothing persists until Save, and
 Cancel is the undo. The cleanup must not silently erase a populated field: a
 response that drops its content leaves the draft untouched.
 
-**Polish Wording** sits with **Edit | Preview**, above the notes, so it
-is visible when the editor opens. It is always drawn, and a grayed button
+**Polish Wording** sits above the notes, so it is
+visible when the editor opens. It is always drawn, and a grayed button
 carries its reason beneath it — "Turn on Apple Intelligence in System
 Settings to clean up the wording." for the device-ineligible case and the
 toggle-off case alike,
@@ -502,12 +503,20 @@ own — its sidebar carries its tabs and its title follows the selected one.
 
 Every editing sheet is a grouped form under its title (`FormSheet`), Cancel
 and Save in the sheet's standard action slots so Escape and Return behave as
-on any macOS sheet. The three confirmations — archive a person, delete a
-meeting, replace the database — are alert-shaped (`ConfirmSheet`), and their
-destructive button sits in the *destructive* slot, never the confirmation
-one: on macOS the confirmation slot makes its button the window's default,
-and a bare Return once archived a person that way. `PersonFlowTests` types
-that Return at the open archive sheet and requires nothing to happen.
+on any macOS sheet. The meeting forms' own refusals — a missing summary, a
+non-numeric duration — are drawn inside the sheet, as a red warning label
+with the queue's own problem treatment: the sheet is modal and the report
+banners ride over the window *beneath* it, so a refusal spoken only through
+the queue would be invisible exactly when the reader must see it. The model
+stores the last refusal (`AppModel.lastFormRejection`), each sheet reads it
+after a refused save, and editing either guarded field clears it — the
+sentence never outlives the attempt that earned it. The three confirmations —
+archive a person, delete a meeting, replace the database — are alert-shaped
+(`ConfirmSheet`), and their destructive button sits in the *destructive* slot,
+never the confirmation one: on macOS the confirmation slot makes its button
+the window's default, and a bare Return once archived a person that way.
+`PersonFlowTests` types that Return at the open archive sheet and requires
+nothing to happen.
 
 ## Export, backup, and restore
 
@@ -596,7 +605,7 @@ files do natively. Files appear in Obsidian with no plugin at all, and ride
 whatever sync the vault already runs (Obsidian Sync, iCloud, Dropbox); TOM's
 job ends at the last byte written.
 
-Each 1:1 is one file under `<folder>/1:1/<Person>/<YYYY-MM-DD>.md` — the
+Each 1:1 is one file under `<folder>/One on Ones/<Person>/<YYYY-MM-DD>.md` — the
 person's name sanitized for paths (the two characters macOS paths cannot carry
 cleanly replaced with dashes, a blank falling back to `Unknown`), the date the
 meeting's `occurred_at` in the machine's current local calendar day, the same

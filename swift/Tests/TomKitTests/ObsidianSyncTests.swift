@@ -87,7 +87,7 @@ final class ObsidianSyncTests: XCTestCase {
         person: Person, day: String = "2026-03-14", suffix: String = ""
     ) -> URL {
         folder!
-            .appendingPathComponent("1:1", isDirectory: true)
+            .appendingPathComponent("One on Ones", isDirectory: true)
             .appendingPathComponent(ObsidianSync.sanitize(person.name), isDirectory: true)
             .appendingPathComponent("\(day)\(suffix).md", isDirectory: false)
     }
@@ -169,7 +169,7 @@ final class ObsidianSyncTests: XCTestCase {
         try engine().syncMeeting(id: meeting.id, previous: nil)
         XCTAssertTrue(
             FileManager.default.fileExists(
-                atPath: folder!.appendingPathComponent("1:1/A-B-C/2026-03-14.md").path
+                atPath: folder!.appendingPathComponent("One on Ones/A-B-C/2026-03-14.md").path
             )
         )
     }
@@ -415,7 +415,7 @@ final class ObsidianSyncTests: XCTestCase {
         XCTAssertEqual(try engine().syncAll(), 0)
         XCTAssertFalse(
             FileManager.default.fileExists(
-                atPath: folder!.appendingPathComponent("1:1").path
+                atPath: folder!.appendingPathComponent("One on Ones").path
             )
         )
     }

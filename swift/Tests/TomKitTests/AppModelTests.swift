@@ -741,7 +741,8 @@ final class AppModelTests: XCTestCase {
         )
 
         XCTAssertFalse(saved)
-        XCTAssertEqual(model.reports.visible.map(\.text), ["A summary is required"])
+        XCTAssertEqual(model.lastFormRejection, "A summary is required")
+        XCTAssertTrue(model.reports.visible.isEmpty)
         XCTAssertEqual(try service.getMeeting(id: meeting.id).summary, "Sync")
         XCTAssertEqual(model.dataRevision, revision)
     }
@@ -769,7 +770,8 @@ final class AppModelTests: XCTestCase {
             id: meeting.id, summary: "Sync", durationText: "half an hour", channel: nil,
             notes: MeetingNotes(), occurredAt: meeting.occurredAt
         ))
-        XCTAssertEqual(model.reports.visible.map(\.text), ["Duration must be a number"])
+        XCTAssertEqual(model.lastFormRejection, "Duration must be a number")
+        XCTAssertTrue(model.reports.visible.isEmpty)
         XCTAssertNil(try service.getMeeting(id: meeting.id).durationMin)
         // The refusal left the counter exactly where the accepted save put it.
         XCTAssertEqual(model.dataRevision, revision)
@@ -920,6 +922,40 @@ final class AppModelTests: XCTestCase {
         ])
     }
 
+    /// The record sheet's field list is the schema read when the sheet
+    /// opens — the UI's answer to a JSON schema modification is the next
+    /// open rendering the modification, never a list cached at launch.
+    /// The test stands in for the two opens: read the fields the file
+    /// starts as, modify the file (a renamed label, an added field), read
+    /// again — the second read carries the modification, key, label, and
+    /// email flag together, in the file's order.
+    func testRecordFieldsFollowsAJSONSchemaModification() throws {
+        try skipUnlessBridgeBuilt()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let schema = directory.appendingPathComponent("schema.json")
+        let bridge = try Bridge.load()
+        let service = try TomService(bridge: bridge, handle: bridge.open(
+            path: directory.appendingPathComponent("nitrite").path
+        ))
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+
+        try Data(#"{"fields":[{"key":"roses","label":"Roses","email":true},{"key":"thorns","label":"Thorns","email":false}]}"#.utf8).write(to: schema)
+        XCTAssertEqual(try model.recordFields(), [
+            MeetingField(key: "roses", label: "Roses", email: true, value: ""),
+            MeetingField(key: "thorns", label: "Thorns", email: false, value: ""),
+        ])
+
+        try Data(#"{"fields":[{"key":"roses","label":"Wins","email":true},{"key":"thorns","label":"Thorns","email":false},{"key":"help","label":"Help wanted","email":false}]}"#.utf8).write(to: schema)
+        XCTAssertEqual(try model.recordFields(), [
+            MeetingField(key: "roses", label: "Wins", email: true, value: ""),
+            MeetingField(key: "thorns", label: "Thorns", email: false, value: ""),
+            MeetingField(key: "help", label: "Help wanted", email: false, value: ""),
+        ])
+    }
+
     /// The empty-summary refusal: one sentence, no meeting, no revision —
     /// live's guard ran before `createMeeting`, so a refused record writes
     /// nothing and the sheet can stay open on the words.
@@ -942,7 +978,8 @@ final class AppModelTests: XCTestCase {
         )
 
         XCTAssertFalse(recorded)
-        XCTAssertEqual(model.reports.visible.map(\.text), ["A summary is required"])
+        XCTAssertEqual(model.lastFormRejection, "A summary is required")
+        XCTAssertTrue(model.reports.visible.isEmpty)
         XCTAssertTrue(try service.listMeetings(personId: alice.id, offset: 0, limit: 20).isEmpty)
         XCTAssertEqual(model.dataRevision, revision)
     }
@@ -968,7 +1005,8 @@ final class AppModelTests: XCTestCase {
         )
 
         XCTAssertFalse(recorded)
-        XCTAssertEqual(model.reports.visible.map(\.text), ["Duration must be a number"])
+        XCTAssertEqual(model.lastFormRejection, "Duration must be a number")
+        XCTAssertTrue(model.reports.visible.isEmpty)
         XCTAssertTrue(try service.listMeetings(personId: alice.id, offset: 0, limit: 20).isEmpty)
         XCTAssertEqual(model.dataRevision, revision)
     }

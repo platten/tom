@@ -17,10 +17,8 @@ struct MeetingEditTarget: Identifiable {
 /// {name}", a delete in the title row asking through its own confirm, and
 /// the form fields labelled verbatim — Summary, Duration (minutes), Channel
 /// (optional) with its hint — then the saved note fields under their own
-/// titles with an Edit | Preview
-/// segmented control above them: Edit shows the multi-line text
-/// fields, Preview renders them as markdown in place — the sheet's height
-/// stays put either way. Date and time ride one `DatePicker`; no test
+/// titles, each a native markdown editor that styles the words in place as
+/// they're typed. Date and time ride one `DatePicker`; no test
 /// moves the date, and the pick-date/pick-time button pair it replaced had
 /// no drivable channel to aim at (Ruling C's reasoning about pickers
 /// applies).
@@ -34,13 +32,15 @@ struct MeetingEditTarget: Identifiable {
 /// prominent-button's keyboard meaning and its routing where it works. The
 /// summary field opens focused with its text selected (Ruling D), so a typed
 /// rename replaces. `AppModel.saveMeeting` re-runs the guards ("A summary
-/// is required" / "Duration must be a number") and only a `true` closes the
-/// sheet.
+/// is required" / "Duration must be a number"); their sentences are stored
+/// for the sheet to draw in-body — the report banners ride over the window
+/// beneath this modal — and only a `true` closes the sheet.
 ///
-/// The note fields take a typed Return as a newline
-/// (`ReturnInsertsNewLine`): the commit it intercepts re-armed the field
-/// with everything selected and swallowed the second line — the same
-/// finding RecordView's header tells, the same fix on the same wiring.
+/// The note fields are native markdown editors (`MarkdownNoteEditor`), the
+/// same surface RecordView's header describes — bounded here at ten lines
+/// with the scroll view catching the overflow, and the walk's
+/// whole-selection arriving as a one-shot token rather than a selection
+/// binding.
 ///
 /// Delete confirms into the same success-only shape as the archive sheet:
 /// the confirm dismisses, the delete runs, and only on success does the
@@ -48,7 +48,7 @@ struct MeetingEditTarget: Identifiable {
 /// published sentence.
 ///
 /// The cleanup lives here, on the words themselves: **Polish Wording** is
-/// ALWAYS drawn with Edit | Preview above the note fields (the dead sheet
+/// ALWAYS drawn above the note fields (the dead sheet
 /// used to hide it on `.deviceNotEligible`;
 /// now the grayed button carries its reason sentence beneath it, and
 /// availability is rechecked whenever the sheet displays — a model that
@@ -57,8 +57,8 @@ struct MeetingEditTarget: Identifiable {
 /// private notes reach it. Nothing persists until Save; Cancel is the
 /// undo. The stale rule carries over from the sheet whole-for-whole: a
 /// field edited while the response is in flight keeps the user's words, and
-/// the report card says so. The request dies with the sheet. The
-/// Edit | Preview toggle is the review surface for the cleaned words.
+/// the report card says so. The request dies with the sheet. The fields
+/// themselves are the review surface for the cleaned words.
 ///
 /// Debug walk: the sheet claims above the detail and parks on its first
 /// declared stop (the toolbar's delete), while *real* focus parks on the
@@ -74,9 +74,6 @@ struct MeetingEditView: View {
     @State private var summary = ""
     @State private var durationText = ""
     @State private var channel = ""
-    /// The notes area's Edit | Preview mode — sheet-local, and the Preview
-    /// replaces the fields *in place* so the sheet's height never jumps.
-    @State private var previewing = false
     /// The running polish request, tracked so the sheet's lifetime owns it —
     /// a late answer must never write over another screen.
     @State private var polishTask: Task<Void, Never>?
@@ -90,17 +87,29 @@ struct MeetingEditView: View {
     /// sheet. nil shows nothing; a polish that lands writes the fields and
     /// clears it — the fields are the answer.
     @State private var polishFeedback: String?
+    /// The validation error from the last save attempt, rendered in-body below
+    /// the form — the same reasoning as `polishFeedback`: the report banners
+    /// ride over the window *beneath* this modal sheet, so the sheet reads the
+    /// model's stored refusal sentence (`lastFormRejection`) and draws it
+    /// itself. Editing either guarded field clears it.
+    @State private var validationError: String?
     @State private var summarySelection: TextSelection?
     @State private var durationSelection: TextSelection?
     @State private var channelSelection: TextSelection?
     @State private var confirmPresented = false
     @State private var fields: [MeetingField] = []
-    @State private var fieldSelections: [String: TextSelection] = [:]
-    private func selection(for key: String) -> Binding<TextSelection?> {
-        Binding(get: { fieldSelections[key] }, set: { fieldSelections[key] = $0 })
-    }
+    /// One-shot whole-selection requests for the note editors — the walk's
+    /// `.field` activation, applied as an explicit request rather than a
+    /// selection binding replayed on every update.
+    @State private var fieldSelectAllTokens: [String: UUID] = [:]
 
     @FocusState private var focused: Stop?
+
+    /// The note field the walk granted focus to — plain state, not the focus
+    /// system's: the editor is an NSViewRepresentable the focus system cannot
+    /// reach, and a `@FocusState` write does not re-render a view that reads
+    /// it as a plain value. This is what the editor's `isFocused` rides on.
+    @State private var fieldFocus: String?
     #if DEBUG
     /// Where the walk stands; the claim itself — park above the detail,
     /// release, tick answers — lives in `FocusWalkModifier`.
@@ -119,12 +128,11 @@ struct MeetingEditView: View {
     #endif
 
     /// The walk's stops in body order: toolbar delete first, then the date,
-    /// the three prose fields, the notes area's Edit | Preview toggle and
-    /// cleanup button, the note fields, then the bottom row's Cancel
-    /// and Save.
+    /// the three prose fields, the notes area's cleanup button, the note
+    /// fields, then the bottom row's Cancel and Save.
     private enum Stop: Hashable {
         case delete, date, summary, duration, channel
-        case previewToggle, polish
+        case polish
         case field(String)
         case cancel, save
     }
@@ -145,10 +153,12 @@ struct MeetingEditView: View {
                     .accessibilityIdentifier(TomIdentifiers.summary)
                     .focused($focused, equals: .summary)
                     .onSubmit { save() }
+                    .onChange(of: summary) { _, _ in validationError = nil }
                 TextField("Duration (minutes)", text: $durationText, selection: $durationSelection)
                     .accessibilityIdentifier(TomIdentifiers.duration)
                     .focused($focused, equals: .duration)
                     .onSubmit { save() }
+                    .onChange(of: durationText) { _, _ in validationError = nil }
                 TextField(
                     "Channel (optional)",
                     text: $channel,
@@ -159,6 +169,13 @@ struct MeetingEditView: View {
                 .focused($focused, equals: .channel)
                 .onSubmit { save() }
             }
+            if let validationError {
+                Section {
+                    Label(validationError, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier(TomIdentifiers.validationError)
+                }
+            }
             // The cleanup, always drawn — the dead sheet used to hide the
             // button on `.deviceNotEligible`, and its absence was the
             // explanation; now the grayed button carries its reason sentence
@@ -166,18 +183,11 @@ struct MeetingEditView: View {
             // — the stale rule's card, a failure sentence — renders in-body
             // with the notes controls: the app's report banners ride over
             // the window beneath this modal sheet. Nothing persists until
-            // Save; Edit | Preview is the review surface, and Cancel is the
+            // Save; the fields are the review surface, and Cancel is the
             // undo.
-            // Keep the cleanup with the toggle so the note fields cannot
-            // push the action or its explanation below the opening fold.
+            // Keep the cleanup above the note fields so they cannot push
+            // the action or its explanation below the opening fold.
             Section {
-                Picker("Notes", selection: $previewing) {
-                    Text("Edit").tag(false)
-                    Text("Preview").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .focused($focused, equals: .previewToggle)
                 VStack(alignment: .leading, spacing: 6) {
                     Button("Polish Wording") { polish() }
                         .buttonStyle(.borderless)
@@ -198,19 +208,40 @@ struct MeetingEditView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if previewing {
-                notesPreview
-            } else {
-                ForEach($fields, id: \.key) { $field in
-                    let selection = selection(for: field.key)
-                    Section(field.noteHeading) {
-                        TextField(field.label, text: $field.value, selection: selection, axis: .vertical)
-                            .labelsHidden()
-                            .lineLimit(4...10)
-                            .accessibilityIdentifier(TomIdentifiers.meetingField(key: field.key))
-                            .focused($focused, equals: .field(field.key))
-                            .returnInsertsNewLine(text: $field.value, selection: selection)
-                    }
+            ForEach($fields, id: \.key) { $field in
+                Section(field.noteHeading) {
+                    // The native editor, bounded at ten lines with the
+                    // scroll view catching the overflow. The walk's
+                    // whole-selection arrives as a one-shot token.
+                    MarkdownNoteEditor(
+                        text: $field.value,
+                        label: field.label,
+                        identifier: TomIdentifiers.meetingField(key: field.key),
+                        isFocused: fieldFocus == field.key,
+                        onFocusChange: { became in
+                            if became {
+                                fieldFocus = field.key
+                            } else if fieldFocus == field.key {
+                                fieldFocus = nil
+                            }
+                        },
+                        // The editor reports typed text here. Writing through the
+                        // @State array (a fresh copy) is the reliable path: a
+                        // ForEach item binding captured in an escaping closure
+                        // writes to a stale snapshot, and the reconcile then
+                        // chases its own tail.
+                        onTextChange: { newText in
+                            if let i = fields.firstIndex(where: { $0.key == field.key }) {
+                                var updated = fields
+                                updated[i].value = newText
+                                fields = updated
+                            }
+                        },
+                        onTab: { shift in traverse(from: .field(field.key), shift: shift) },
+                        selectAllToken: fieldSelectAllTokens[field.key],
+                        minLines: 4,
+                        maxLines: 10
+                    )
                 }
             }
         } hidden: {
@@ -298,37 +329,30 @@ struct MeetingEditView: View {
         }
     }
 
-    /// The Preview's body: each note field's markdown rendered, empty ones
-    /// hidden. All blank draws the viewer's quiet line rather than an
-    /// empty box — the same words, so the two surfaces agree.
-    @ViewBuilder
-    private var notesPreview: some View {
-        let visible = fields.filter(\.hasNote)
-        ForEach(visible, id: \.key) { field in
-            Section(field.noteHeading) {
-                MarkdownText(field.value)
-            }
-        }
-        if visible.isEmpty {
-            Section {
-                Text("No notes recorded.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-        }
+    /// The walk follows the saved field order.
+    /// Tab and Shift-Tab walk the same list.
+    private var walkStops: [Stop] {
+        let leading: [Stop] = [.delete, .date, .summary, .duration, .channel, .polish]
+        return leading + fields.map { .field($0.key) } + [.cancel, .save]
+    }
+
+    /// Tab and Shift-Tab move focus to the neighbouring stop — focusing
+    /// without activating, because a Tab into Cancel must not dismiss. The
+    /// editor hands the keystroke here; an unhandled Tab (the list's ends)
+    /// falls through to the text view.
+    private func traverse(from stop: Stop, shift: Bool) -> Bool {
+        let stops = walkStops
+        guard let index = stops.firstIndex(of: stop) else { return false }
+        let next = shift ? stops.index(before: index) : stops.index(after: index)
+        guard stops.indices.contains(next) else { return false }
+        focused = stops[next]
+        return true
     }
 
     #if DEBUG
-    /// The walk follows the saved field order and skips editors in Preview.
-    private var walkStops: [Stop] {
-        let leading: [Stop] = [.delete, .date, .summary, .duration, .channel, .previewToggle, .polish]
-        return leading + (previewing ? [] : fields.map { .field($0.key) }) + [.cancel, .save]
-    }
-
     /// The date stop reports as "date" — the New sibling of the sheets'
     /// "cancel" convention: no identifier lives on a `DatePicker`, and no
-    /// test walks toward it. The toggle reports as "preview-toggle" the same
-    /// way: a control whose words are its own report.
+    /// test walks toward it.
     private func stopIdentifier(_ stop: Stop) -> String {
         switch stop {
         case .delete: TomIdentifiers.delete
@@ -336,7 +360,6 @@ struct MeetingEditView: View {
         case .summary: TomIdentifiers.summary
         case .duration: TomIdentifiers.duration
         case .channel: TomIdentifiers.channel
-        case .previewToggle: "preview-toggle"
         case .field(let key): TomIdentifiers.meetingField(key: key)
         case .polish: TomIdentifiers.meetingEditPolish
         case .cancel: "cancel"
@@ -357,12 +380,12 @@ struct MeetingEditView: View {
         case .channel:
             focused = .channel
             channelSelection = .whole(channel)
-        case .previewToggle: previewing.toggle()
         case .field(let key):
-            focused = .field(key)
-            if let field = fields.first(where: { $0.key == key }) {
-                fieldSelections[key] = .whole(field.value)
-            }
+            fieldFocus = key
+            // The whole-selection, as an explicit one-shot request: the
+            // token changes, the editor selects — no selection binding
+            // replays it on every update.
+            fieldSelectAllTokens[key] = UUID()
         case .polish: polish()
         case .cancel: dismiss()
         case .save: save()
@@ -497,8 +520,9 @@ struct MeetingEditView: View {
         confirmPresented = true
     }
 
-    /// Guards and all, through `saveMeeting`; only a save
-    /// that happened closes the sheet.
+    /// Guards and all, through `saveMeeting`; only a save that happened
+    /// closes the sheet — a refusal's sentence is stored by the model and
+    /// drawn in-body, the published banners riding beneath this modal.
     private func save() {
         do {
             if try model.saveMeeting(
@@ -510,6 +534,8 @@ struct MeetingEditView: View {
                 occurredAt: when
             ) {
                 dismiss()
+            } else {
+                validationError = model.lastFormRejection
             }
         } catch {
             model.publish("\(error)")

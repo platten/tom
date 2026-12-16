@@ -301,4 +301,77 @@ final class TestSeedTests: XCTestCase {
         try TestSeed.apply(#"{"never":true}"#, to: service)
         XCTAssertNil(try service.feedRefreshMinutes())
     }
+
+    /// (h) A seed naming `schemaFields` writes them to `schema.json` beside
+    /// the store — the record UI reads the schema on the first frame, so the
+    /// file lands before a single row — and `service.schema()` reads the
+    /// written fields back through the real `get_schema` call, warning-free:
+    /// the file the seed wrote is the file the app answers from.
+    func testSchemaFieldsWriteTheSchemaFileAndReadBackThroughTheService() throws {
+        try skipUnlessBridgeBuilt()
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tom-seed-schema-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let bridge = try Bridge.load()
+        let service = try TomService(
+            bridge: bridge,
+            handle: bridge.open(path: dir.appendingPathComponent("nitrite").path)
+        )
+        defer { service.close() }
+
+        let json = """
+        {"schemaFields":[
+          {"key":"follow_up","label":"Follow up","email":false},
+          {"key":"roses","label":"Roses","email":true}
+        ]}
+        """
+        try TestSeed.apply(json, to: service, schemaDirectory: dir.path)
+
+        let schema = try service.schema()
+        XCTAssertNil(schema.warning, "the seed's own file must load clean")
+        XCTAssertEqual(schema.fields.map(\.key), ["follow_up", "roses"])
+        XCTAssertEqual(schema.fields.first?.label, "Follow up")
+        XCTAssertEqual(schema.fields.first?.email, false)
+        XCTAssertEqual(schema.fields.last?.email, true)
+    }
+
+    /// (i) The refusal: a seed naming schema fields with no scratch
+    /// directory is refused, not silently skipped — the schema file is the
+    /// one thing a seed must never write anywhere but a test's own scratch
+    /// space, so "no directory" is a hard stop with the reason in the
+    /// message the launch log carries.
+    func testSchemaFieldsWithoutAScratchDirectoryAreRefused() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        let message = tomErrorMessage {
+            try TestSeed.apply(
+                #"{"schemaFields":[{"key":"k","label":"K","email":false}]}"#,
+                to: service
+            )
+        }
+        XCTAssertNotNil(message)
+        XCTAssertTrue(message?.contains("schemaFields") ?? false)
+    }
+
+    /// (j) A legacy seed payload — no `schemaFields` — touches no schema
+    /// file: an in-memory service has no directory and always answers the
+    /// built-in default, so every seed predating the key keeps working
+    /// exactly as it did.
+    func testLegacySeedTouchesNoSchemaFile() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        defer { service.close() }
+        try TestSeed.apply(
+            #"{"people":[{"name":"Alice","cadence":"weekly","anchorDaysAgo":20}]}"#,
+            to: service
+        )
+        let schema = try service.schema()
+        XCTAssertNil(schema.warning)
+        XCTAssertEqual(
+            schema.fields.map(\.key), ["roses", "thorns", "help_needed", "other_notes"]
+        )
+    }
 }

@@ -18,8 +18,9 @@ Requires macOS 26.
 - **Record the meeting.** When you meet, write a few lines about it and the
   action items that came out of it. The default note fields are Roses (wins),
   Thorns (challenges), Help Needed (support), and Other Notes. Write in Markdown
-  and TOM renders it when you read the meeting back. You can customize the fields
-  with a JSON file.
+  — TOM styles it in place as you type: the line you're editing shows its
+  source, the rest stays rendered, and markup that isn't active hides itself.
+  You can customize the fields with a JSON file.
 - **See what's due.** A daily list of who you're due to meet, who you've
   missed, and every open item you've agreed to, each one able to carry a note.
 - **Your calendar, in the loop.** Connect your calendar feeds and see your 1:1s
@@ -31,7 +32,7 @@ Requires macOS 26.
   per person, every meeting with all its notes — or draft a formatted recap
   email from a saved meeting, polished on-device if you like.
 - **Keep your 1:1s in Obsidian.** Choose a vault folder in Settings and every
-  1:1 TOM saves becomes a markdown note under `1:1/<Person>/<date>.md` —
+  1:1 TOM saves becomes a markdown note under `One on Ones/<Person>/<date>.md` —
   written on record and on edit, with the date linked and the person tagged
   so Obsidian's graph and search connect your 1:1s, and anything you add
   outside TOM's marked block left untouched.
@@ -97,8 +98,7 @@ arrives rendered, headings, lists, and bold intact — in Mail and in Outlook
 alike, both carrying your Settings address on the Cc line. If your mail
 client is a browser, TOM opens Gmail's web compose instead: the same
 recipients and subject, with the recap as plain text. **Copy Recap** puts the same recap on the pasteboard as plain text. In the
-meeting editor, an Edit | Preview toggle flips between the markdown and how
-it reads; **Polish Wording** beside it is an optional, entirely on-device
+meeting editor, the note fields style themselves as you write; **Polish Wording** above them is an optional, entirely on-device
 tidy-up of the fields marked for email. It needs Apple Intelligence and never
 sends anything over the network.
 

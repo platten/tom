@@ -638,28 +638,37 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
+    /// The sentence the last `parseMeetingForm` refusal stored, nil after a
+    /// parse that passed. The meeting sheets are modal and the report banners
+    /// float over the window *beneath* them, so a refusal spoken only through
+    /// the queue is invisible while a sheet is up — the sheet reads this after
+    /// a `false` answer and draws the sentence in-body. Every parse clears it:
+    /// a refusal never outlives the attempt that earned it.
+    public private(set) var lastFormRejection: String?
+
     /// The form parse both meeting saves share, in the long-standing order
     /// — summary before duration, the order the refusals appeared. A refusal
-    /// publishes its one sentence and answers nil, because the caller must
-    /// write nothing and bump nothing so its sheet stays open on the words.
-    /// What comes back is what the store gets: the summary trimmed, the
-    /// duration as minutes or genuinely nil — empty means *no* duration,
-    /// not zero — and a channel blanked to nil once it trimmed away.
+    /// stores its one sentence in `lastFormRejection` and answers nil, because
+    /// the caller must write nothing and bump nothing so its sheet stays open
+    /// on the words. What comes back is what the store gets: the summary
+    /// trimmed, the duration as minutes or genuinely nil — empty means *no*
+    /// duration, not zero — and a channel blanked to nil once it trimmed away.
     private func parseMeetingForm(
         summary: String,
         durationText: String,
         channel: String?
     ) -> (summary: String, durationMin: Int64?, channel: String?)? {
+        lastFormRejection = nil
         let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedSummary.isEmpty else {
-            publish("A summary is required")
+            lastFormRejection = "A summary is required"
             return nil
         }
         let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
         var durationMin: Int64?
         if !trimmedDuration.isEmpty {
             guard let parsed = Int64(trimmedDuration) else {
-                publish("Duration must be a number")
+                lastFormRejection = "Duration must be a number"
                 return nil
             }
             durationMin = parsed
@@ -669,7 +678,7 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// The meeting edit's save, guards first and in the long-standing order
-    /// — the shared `parseMeetingForm` speaks the refusals now: an empty
+    /// — the shared `parseMeetingForm` stores the refusals' sentences now: an empty
     /// summary first, a duration that is neither empty nor a whole number
     /// second. The accepted path rebuilds the whole row, because
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
@@ -734,7 +743,7 @@ public final class AppModel: @unchecked Sendable {
 
     /// The record screen's save: the same two guards in the same order —
     /// literally the same parse as `saveMeeting`'s now, `parseMeetingForm`
-    /// speaking both refusals — and then `createMeeting` with the form's
+    /// storing both refusals' sentences — and then `createMeeting` with the form's
     /// freshly typed item texts. Item rows trim and blanks drop before
     /// sending (the core also skips blanks, so the words that survive are
     /// the same either way — the unit test names them). The note

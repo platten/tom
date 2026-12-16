@@ -4,8 +4,8 @@ import XCTest
 // mutations: rename the open item, reopen the done one, edit the seeded
 // meeting's summary, and delete that meeting while the items it spawned
 // survive — plus the meeting viewer's own flow (rendered markdown, hidden
-// empty sections, the Edit door into the editor, and the editor's Preview
-// toggle). The old app built its fixture through widget callbacks in setup; this
+// empty sections, the Edit door into the editor, and the editor's live
+// markdown fields). The old app built its fixture through widget callbacks in setup; this
 // port launches into the same state through `TestSeed` (the meeting seed's
 // fields and its items' done-states are that extension), so every assertion
 // below reads the app exactly as the old app's did, through `TomAppSession`'s
@@ -22,7 +22,7 @@ import XCTest
 // A meeting row now opens the **viewer** (row → viewer → Edit → editor);
 // the seeded meeting carries markdown in two of the four note fields so the
 // viewer test can pin that the rendered words surface, the empty sections'
-// titles stay hidden, and the editor's Preview renders the same words.
+// titles stay hidden, and the editor carries the same words as source.
 //
 // Item ids are 1 ("Review deck", seeded done) and 2 ("Book offsite"); the
 // meeting is 1. Identifier literals at the call sites, as everywhere here.
@@ -164,9 +164,11 @@ final class EditFlowTests: XCTestCase {
     /// note fields opens as rendered words — the filled sections draw their
     /// markdown, the empty sections' titles stay hidden, and the all-empty
     /// line never draws (Review Focus 3). The viewer's Edit door then opens
-    /// the editor carrying the SOURCE markdown in its four fields, and the
-    /// editor's Preview toggle renders the same words in place.
-    func testViewerRendersMarkdownAndPreviewsItInPlace() throws {
+    /// the editor carrying the SOURCE markdown in its four fields. Editing a
+    /// populated note pins the editor's focus and source contract — the
+    /// same field stays the keyboard target and carries the exact raw
+    /// source — and Cancel leaves the saved content standing.
+    func testViewerRendersMarkdownAndEditorCarriesTheSource() throws {
         let app = TomAppSession.launch(
             dbDirectory: TomAppSession.scratch(prefix: "viewer-flow"),
             seed: try seed([
@@ -253,18 +255,35 @@ final class EditFlowTests: XCTestCase {
             "the editor's empty notes field was not empty"
         )
 
-        // The Preview toggle renders the same words in place — the fields
-        // give their room to the rendered markdown.
-        try TomAppSession.focus(app, identifier: "preview-toggle", maxHops: 24)
+        // Edit the populated note: the walk's grant lands on the same field
+        // — it remains the keyboard target — and the typed replacement is
+        // the field's exact raw source, markers and all. (The walk's
+        // whole-selection makes the typing replace — the replace-on-type
+        // convention every rename in this file rides.)
+        try TomAppSession.focus(app, identifier: "roses", maxHops: 24)
         try TomAppSession.activate(app)
-        XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "Shipped the release")
-                .waitForExistence(timeout: 10),
-            "the editor's Preview never rendered the markdown"
+        let rosesFocused = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ AND hasKeyboardFocus == 1", "roses")
+        ).firstMatch
+        XCTAssertTrue(rosesFocused.waitForExistence(timeout: 10), "the roses field never took focus")
+        try TomAppSession.enter(app, "**Shipped** the release twice", identifier: "roses")
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "roses"), "**Shipped** the release twice",
+            "the edited roses field never carried its exact raw source"
         )
-        XCTAssertFalse(
-            TomAppSession.element(app, identifier: "roses").exists,
-            "the Preview left the source fields on screen beside the render"
+
+        // Cancel discards the draft — and the saved content stands: the
+        // meeting reopens into the editor wearing its original source.
+        try TomAppSession.focus(app, identifier: "cancel", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.focus(app, identifier: "meeting-1", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.focus(app, identifier: "meeting-view-edit", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "roses")
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "roses"), "**Shipped** the release",
+            "Cancel left the saved content changed"
         )
 
         // And the all-empty meeting (Review Focus 3's other half): out of
