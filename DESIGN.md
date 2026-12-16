@@ -316,7 +316,9 @@ in the accent. One read drives the screen: the grid's half-open window
 the stored rows beside the composed occurrences of every standing series —
 the event's `kind` (feed, local, recurring) is derived at read time, a
 column nowhere — and the screen re-reads when a feed pass settles: the
-Feeds tab's rule for the same fact.
+Feeds tab's rule for the same fact. It also watches the store generation,
+like every other screen, so a restore landing under the open grid
+refreshes it rather than leaving the pre-restore month painted.
 Each event draws as a chip wearing its person's `personTint` — the one colour
 rule shared with the monogram, so due queue, people list and chips cannot drift
 — and an event whose person is gone or archived stays on the grid as a neutral
@@ -387,7 +389,7 @@ Each feed carries two stamps: `last_sync_at`, written only when content
 actually imported, and `last_checked_at`, written after every attempt — a 200,
 a 304 and a 500 alike. Staleness reads the *check* stamp, which is the only
 way a server that has answered 304 for a month stops being refetched on every
-pass (migration `0002_feed_check.sql` backfills it from the sync stamp, so
+pass (the migration that added it backfilled it from the sync stamp, so
 upgrading does not fetch every feed at once; the backup format does not carry
 it, so a restored feed re-fetches). Failures are in memory only and surface as
 a persistent card on home naming the feed ("{n} feeds did not refresh ·
@@ -402,8 +404,8 @@ rather than a property of any screen: one app-wide interval — 15 minutes to a 
 one, since a feed checked more often than the others is not a thing a 1:1
 calendar needs. The same tab is where the user's own email address is
 entered — the recap's CC line, recorded in the recap email section above —
-and both settings ride the same key/value table (migration
-`0003_settings.sql`) kept deliberately out of the JSON backup, so restoring
+and both settings ride the same key/value table, kept deliberately out of
+the JSON backup, so restoring
 someone else's data leaves this machine's choices alone, and switching the
 interval to never stops the ticks without disabling the fetch buttons. The
 address field commits on Return, on focus loss, and when its window goes —
@@ -452,10 +454,11 @@ per person — a cadence, a start day and a time — and its occurrences are
 computed, never stored. A stored occurrence would be a second source of
 truth that could drift from the person it was generated from; the same
 three values, run again, say the same thing. The start day is the person's
-anchor column — migration `0006_recurring_series.sql` backfills it to the
+anchor column — the migration that added it backfilled it to the
 creation day for everyone, because a pre-anchor person's series already
 meant to start when the person did — and the time column is defaulted at
-read time instead: a null `series_time` reads as 09:00, so a person who
+read time instead: a null `series_time` — or one no reader could ever have
+written, a hand-mangled shape — reads as 09:00, so a person who
 never sets an hour rings at nine without a backfill touching their row.
 Occurrence generation walks forward from the start only — there is nothing
 before the series' first day, and a series has no end: weekly adds seven
@@ -500,9 +503,8 @@ synced ones, so the calendar grid and next-meeting see them with no special
 cases. A hand-made event shares the same re-sync story as a synced one, because
 a person's correction never lives inside the values a fetch owns: `edit_event`
 writes provided times to the override columns `start_override_at` /
-`end_override_at` (migration `0004_event_overrides.sql`) and a hand-assigned
-person to the sibling column `person_override_id` (migration
-`0005_person_override.sql`), and every read sees each override COALESCEd over
+`end_override_at` and a hand-assigned
+person to the sibling column `person_override_id`, and every read sees each override COALESCEd over
 its own base column — `person_override_id` over `person_id`, the column
 attendee matching recomputes on every fetch — so base columns stay untouched
 and a re-sync rewrites only its own matched numbers and times while edits
@@ -576,8 +578,8 @@ top-level `skipped_dates` array in the other tables' shape; the backup
 version stays 1, because both keys are optional with defaults — a v1 file
 restores cleanly into a new build (a null time reads as 09:00, no skips) —
 and restoring forward is the supported direction. The meeting note fields
-ride the same rule: migration `0008_meeting_note_fields.sql` renames
-`notes_md` to `other_notes_md` and adds `roses_md`, `thorns_md` and
+ride the same rule: the migration that added the fields renamed
+`notes_md` to `other_notes_md` and added `roses_md`, `thorns_md` and
 `help_needed_md`, empty for old meetings rather than back-filled — and old
 v1 backups, which carry `notes_md` and none of the new keys, restore
 through the same alias-and-default path. The export leaves through a
@@ -807,7 +809,9 @@ destination commands deep-link by selecting their destination — the same move 
 sidebar row click makes for the shell's rows — because the selection is the
 model's, not a route pushed on top of it; the feeds destination is the
 Settings window's Feeds tab, so ⌘⇧F opens that window at the tab instead of
-selecting a row. SwiftUI items are static and resolve *at invoke* against the claim
+selecting a row — and the open-window door rides the shell's status-item
+label, mounted for the app's whole life, so it answers even while the main
+window is closed and TOM lives in the menu bar. SwiftUI items are static and resolve *at invoke* against the claim
 stack — so what gets asserted is "the right handler answers", not "the menu
 redrew".
 

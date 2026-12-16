@@ -126,7 +126,12 @@ pub fn next_after(person: &Person, date: NaiveDate) -> Option<NaiveDate> {
 /// maps the wall time to one instant, and the earliest is the one the day
 /// actually had.
 pub fn compose(date: NaiveDate, series_time: Option<&str>) -> DateTime<Utc> {
-    let (h, m) = parse_time(series_time.unwrap_or(DEFAULT_SERIES_TIME));
+    // Read-time tolerance, the way `start_of` treats a missing anchor: an
+    // unparsable stored time reads as absent and composes at the default, so
+    // a hand-edited store document cannot panic a read.
+    let (h, m) = parse_time(series_time.unwrap_or(DEFAULT_SERIES_TIME))
+        .or_else(|| parse_time(DEFAULT_SERIES_TIME))
+        .expect("the default is a constant in HH:MM shape");
     compose_in_zone(Local, date, h, m)
 }
 
@@ -141,7 +146,9 @@ pub fn compose(date: NaiveDate, series_time: Option<&str>) -> DateTime<Utc> {
 /// noon either; there the wall time is read as UTC — a last resort, never a
 /// panic.
 fn compose_in_zone<Tz: TimeZone>(tz: Tz, date: NaiveDate, h: u32, m: u32) -> DateTime<Utc> {
-    let naive = date.and_hms_opt(h, m, 0).expect("hour and minute are validated");
+    // `parse_time` range-checks the hour and minute, so this construction
+    // cannot fail for anything that reached it through `compose`.
+    let naive = date.and_hms_opt(h, m, 0).expect("parse_time range-checked h and m");
     match tz.from_local_datetime(&naive) {
         LocalResult::None => {
             let noon = date.and_hms_opt(12, 0, 0).unwrap();
@@ -163,12 +170,18 @@ fn compose_in_zone<Tz: TimeZone>(tz: Tz, date: NaiveDate, h: u32, m: u32) -> Dat
     }
 }
 
-fn parse_time(time: &str) -> (u32, u32) {
-    let (h, m) = time.split_once(':').expect("validated as HH:MM at the door");
-    (
-        h.parse().expect("validated as HH:MM at the door"),
-        m.parse().expect("validated as HH:MM at the door"),
-    )
+/// A stored wall-clock hour read tolerantly: `Some((hour, minute))` only for
+/// a well-formed `HH:MM` inside the day's range, `None` for anything else —
+/// validation lives at the writers, and a read must not panic over a document
+/// the writers never saw.
+fn parse_time(time: &str) -> Option<(u32, u32)> {
+    let (h, m) = time.split_once(':')?;
+    let h: u32 = h.parse().ok()?;
+    let m: u32 = m.parse().ok()?;
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some((h, m))
 }
 
 /// A stable id for an occurrence, negative so it can never collide with a
@@ -316,6 +329,18 @@ mod tests {
         let local = at.with_timezone(&Local);
         assert_eq!(local.date_naive(), d(2026, 7, 9));
         assert_eq!(local.hour(), 9);
+    }
+
+    #[test]
+    fn a_malformed_series_time_reads_as_absent_and_composes_at_the_default() {
+        // The writers validate, but a store document edited by hand never went
+        // through them: a bad hour reads as absent, not a panic on a read.
+        for bad in ["9:00", "25:00", "09:70", "ab:cd", "", "0900", "09:00:00"] {
+            let at = compose(d(2026, 7, 9), Some(bad));
+            let local = at.with_timezone(&Local);
+            assert_eq!(local.date_naive(), d(2026, 7, 9), "{bad:?}");
+            assert_eq!(local.hour(), 9, "{bad:?}");
+        }
     }
 
     #[test]

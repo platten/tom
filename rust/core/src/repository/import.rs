@@ -298,9 +298,10 @@ fn read_legacy(conn: &Connection) -> Result<LegacyData> {
                 .map(parse_date)
                 .transpose()?,
             // Validated at the same door the person form uses: a legacy row
-            // with a hand-mangled series time must refuse here, not panic
-            // every later read of the series (`occurrences::parse_time`
-            // expects this shape).
+            // with a hand-mangled series time refuses here rather than land
+            // malformed in the store. Reads tolerate it now (the occurrence
+            // composition falls back to the default time), but the door is
+            // what keeps stores clean.
             series_time: people::clean_series_time(
                 row.get::<_, Option<String>>("series_time")?.as_deref(),
             )?,
@@ -976,8 +977,9 @@ mod tests {
     #[test]
     fn a_legacy_series_time_outside_the_valid_shape_is_refused() {
         // The legacy row bypassed the form's door: a hand-mangled series
-        // time must refuse the import here, not panic every later read of
-        // the series (`occurrences::parse_time` expects HH:MM).
+        // time refuses the import here rather than land malformed in the
+        // store (reads fall back to the default time, but the door is what
+        // keeps stores clean).
         let dir = TempDir::new().unwrap();
         let legacy = dir.path().join("tom.db");
         {

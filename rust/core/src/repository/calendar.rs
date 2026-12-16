@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use nitrite::collection::Document;
 use nitrite::errors::{ErrorKind, NitriteError, NitriteResult};
 use nitrite::filter::field;
@@ -439,21 +439,6 @@ pub fn next_event_for_person(
         .collect();
     events.sort_by(|a, b| a.start_at.cmp(&b.start_at));
     Ok(events.into_iter().next())
-}
-
-/// All events in `[now, now + within_days)`, soonest first.
-pub fn list_upcoming(
-    store: &Store,
-    now: DateTime<Utc>,
-    within_days: i64,
-) -> Result<Vec<CalendarEvent>> {
-    let end = now + Duration::days(within_days);
-    let mut events: Vec<CalendarEvent> = all_event_docs(store)?
-        .into_iter()
-        .filter(|e| e.start_at > now && e.start_at < end)
-        .collect();
-    events.sort_by(|a, b| a.start_at.cmp(&b.start_at));
-    Ok(events)
 }
 
 /// All events whose effective start lies in `[start, end)` — the half-open

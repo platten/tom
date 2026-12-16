@@ -7,10 +7,9 @@
 //! and the *collection* stays the general part: a fourth preference adds a
 //! function here, not a migration.
 //!
-//! The three states of a preference are the point of the shape (the old
-//! `0003_settings.sql` said the same for its rows): no document means nobody
-//! has ever chosen, a document whose `value` is `Null` means the user chose
-//! "never", and a number or text value means exactly that.
+//! The three states of a preference are the point of the shape: no document
+//! means nobody has ever chosen, a document whose `value` is `Null` means the
+//! user chose "never", and a number or text value means exactly that.
 
 use std::collections::HashSet;
 

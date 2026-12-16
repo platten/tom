@@ -65,30 +65,6 @@ pub fn counts(store: &Store) -> Result<TableCounts> {
     })
 }
 
-/// Empties every collection a backup is a snapshot *of*.
-///
-/// `settings` is not in the list, and that is not an oversight: the file is a
-/// copy of what the user recorded, and how often this machine asks a server is
-/// nothing the user recorded, so a restore leaves the choice they made here
-/// rather than replacing it with the exporting machine's.
-///
-/// There is no index to fall out of step anymore: search reads the documents
-/// themselves (see `search`), so emptying a collection empties its search
-/// results with it.
-pub fn clear_all(store: &Store) -> Result<()> {
-    for collection in [
-        crate::db::SKIPPED_DATES,
-        crate::db::CALENDAR_EVENTS,
-        crate::db::CALENDAR_FEEDS,
-        crate::db::ACTION_ITEMS,
-        crate::db::MEETINGS,
-        crate::db::PEOPLE,
-    ] {
-        store.collection(collection)?.remove(all(), false)?;
-    }
-    Ok(())
-}
-
 // --- Document helpers ------------------------------------------------------
 //
 // Writes and reads of the two shape rules above, in one place so every
@@ -286,63 +262,6 @@ mod tests {
         assert_eq!(clean_email(Some("")).unwrap(), None);
         assert!(matches!(clean_email(Some("nope")), Err(TomError::Validation(_))));
         assert!(matches!(clean_email(Some("a @b.co")), Err(TomError::Validation(_))));
-    }
-
-    /// The default schema's four fields, as a draft carries them.
-    fn sample_fields() -> Vec<crate::domain::MeetingField> {
-        use crate::domain::MeetingField;
-        vec![
-            MeetingField { key: "roses".into(), label: "Roses".into(), email: true, value: String::new() },
-            MeetingField { key: "thorns".into(), label: "Thorns".into(), email: true, value: String::new() },
-            MeetingField { key: "help_needed".into(), label: "Help Needed".into(), email: true, value: String::new() },
-            MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: String::new() },
-        ]
-    }
-
-    #[test]
-    fn counts_and_clear_all_across_collections() {
-        let store = crate::db::Store::open_in_memory().unwrap();
-        let draft = crate::repository::people::PersonDraft {
-            name: "Ada".into(),
-            email: None,
-            team: None,
-            cadence: crate::domain::Cadence::Weekly,
-            cadence_anchor: None,
-            series_time: None,
-            notes: String::new(),
-        };
-        let ada = people::create(&store, &draft).unwrap();
-        meetings::create_with_items(
-            &store,
-            &meetings::MeetingDraft {
-                person_id: ada.id,
-                occurred_at: chrono::Utc::now(),
-                duration_min: None,
-                channel: None,
-                summary: "sync".into(),
-                fields: sample_fields(),
-                new_action_items: vec!["ship it".into()],
-            },
-        )
-        .unwrap();
-
-        let full = counts(&store).unwrap();
-        assert_eq!((full.people, full.meetings, full.action_items), (1, 1, 1));
-        assert_eq!((full.calendar_feeds, full.calendar_events), (0, 0));
-
-        clear_all(&store).unwrap();
-        assert_eq!(counts(&store).unwrap(), TableCounts {
-            people: 0,
-            meetings: 0,
-            action_items: 0,
-            calendar_feeds: 0,
-            calendar_events: 0,
-        });
-        // Emptying a collection empties its search results with it: search
-        // reads the documents themselves, so there is no index to fall out
-        // of step.
-        assert!(search::all(&store, "Ada", 10).unwrap().people.is_empty());
-        assert!(search::all(&store, "ship", 10).unwrap().items.is_empty());
     }
 
     #[test]

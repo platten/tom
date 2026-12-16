@@ -346,7 +346,7 @@ impl Service {
     /// Deliberately not part of a JSON backup, and a restore leaves it alone: how
     /// often this machine asks a server is not content the file is a snapshot of,
     /// and a restore that reset it would turn a chosen "never" back into an hour
-    /// without saying so (see `0003_settings.sql`).
+    /// without saying so.
     pub fn set_feed_refresh_minutes(&self, minutes: Option<i64>) -> Result<()> {
         settings::set_refresh_minutes(&self.store(), minutes)
     }
@@ -1201,6 +1201,35 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].kind, EventKind::Recurring);
         assert_eq!(events[1].kind, EventKind::Local);
+    }
+
+    #[test]
+    fn a_malformed_stored_series_time_composes_at_the_default_without_panicking() {
+        use chrono::Timelike;
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2027, 6, 2));
+        d.series_time = Some("12:00".into());
+        let ada = svc.create_person(&d).unwrap();
+
+        // Hand-edit the store past the writers' validation: the composed read
+        // must treat the malformed hour as absent, not panic.
+        let mut update = nitrite::collection::Document::new();
+        update.put("series_time", "9:00").unwrap();
+        svc.store()
+            .collection(crate::db::PEOPLE)
+            .unwrap()
+            .update(nitrite::filter::field("id").eq(ada.id), &update)
+            .unwrap();
+
+        let start = Utc.with_ymd_and_hms(2027, 6, 1, 0, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2027, 7, 1, 0, 0, 0).unwrap();
+        let events = svc.events_between(start, end).unwrap();
+        assert!(!events.is_empty());
+        for e in &events {
+            let local = e.start_at.with_timezone(&Local);
+            assert_eq!(local.hour(), 9, "{}", e.start_at);
+        }
     }
 
     #[test]

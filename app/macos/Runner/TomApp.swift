@@ -260,10 +260,30 @@ struct TomApp: App {
         MenuBarExtra {
             TomStatusMenu(model: model)
         } label: {
-            Image(nsImage: TomStatusMark.image)
-                .accessibilityLabel("TOM")
+            TomStatusLabel(model: model)
         }
         .menuBarExtraStyle(.menu)
+    }
+}
+
+/// The status item's mark — and the one observer of `settingsOpenTick` that
+/// outlives every window. `openFeedsSettings` bumps the tick; while the main
+/// window is open `TomRootView` hears it and opens the Settings window, but
+/// with the window closed the app lives on behind this status item and the
+/// View menu's "Calendar Feeds…" leaf must still open it. This label view is
+/// mounted for exactly as long as the app, so the tick is always heard.
+/// `openSettings` is idempotent — when both doors hear the same bump, the
+/// second call just brings the window that is already up.
+private struct TomStatusLabel: View {
+    let model: AppModel?
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        Image(nsImage: TomStatusMark.image)
+            .accessibilityLabel("TOM")
+            .onChange(of: model?.settingsOpenTick ?? -1) { _, _ in
+                openSettings()
+            }
     }
 }
 

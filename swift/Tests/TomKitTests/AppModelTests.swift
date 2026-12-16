@@ -302,6 +302,23 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.reports.visible.map(\.text), ["Restored Bob"])
     }
 
+    /// The feeds door's contract at the model: "Calendar Feeds…" selects the
+    /// Feeds tab *and* bumps the tick — the tab first, so the window opens
+    /// *at* Feeds, and the tick is the signal every door that can open the
+    /// Settings window listens to: the shell while it is mounted, and the
+    /// status item's label for as long as the app lives (the window can be
+    /// closed while the app stays behind the menu bar).
+    func testOpenFeedsSettingsSelectsTheTabAndTicks() throws {
+        try skipUnlessBridgeBuilt()
+        let (bridge, service) = try TestSupport.makeInMemoryPair()
+        defer { service.close() }
+        let model = AppModel(bridge: bridge, service: service, scheduler: FakeScheduler())
+        let tick = model.settingsOpenTick
+        model.openFeedsSettings()
+        XCTAssertEqual(model.settingsTab, .feeds)
+        XCTAssertEqual(model.settingsOpenTick, tick + 1)
+    }
+
     /// Branch 1: "unscheduled" outranks everything — even a database with no
     /// feeds whatsoever reports the missing schedule, not the missing feed,
     /// exactly as the old handler checked `scheduled` first.

@@ -87,9 +87,12 @@ public struct TomRootView: View {
         }
         // The feeds doors' one request: the floor claim behind ⌘⇧F and the
         // feed-problem card both set the Feeds tab on the model and bump
-        // this tick; this onChange is the only door that opens the Settings
-        // window from in-process code (the tab is already set, so the window
-        // opens at the Feeds tab).
+        // this tick. Two observers answer it — this one (the main window's
+        // body, when mounted) and the shell's status-item label (always
+        // mounted, so the door answers from menu-bar residency too); the
+        // double openSettings is idempotent — the second call fronts the
+        // already-open window. The tab is already set, so the window opens
+        // at the Feeds tab.
         .onChange(of: model.settingsOpenTick) { _, _ in
             openSettings()
         }

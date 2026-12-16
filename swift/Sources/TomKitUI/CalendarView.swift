@@ -211,6 +211,13 @@ public struct CalendarView: View {
         .onChange(of: model.refresher.running) { _, running in
             if !running { reload() }
         }
+        // A database-wide swap — a restore or its undo — lands through the
+        // revision counter, the same signal the other split screens watch;
+        // without this the grid keeps showing the events it read before the
+        // restore landed.
+        .onChange(of: model.dataRevision) { _, _ in
+            reload()
+        }
         // The popover's assign picker applies the moment a name is picked —
         // a pick *is* the save, there is no button for it (the create sheet
         // is the door with buttons). One person-only edit, then the reload
