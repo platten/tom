@@ -1,7 +1,20 @@
-//! Data access. Every function takes `&Connection`; the service layer owns
-//! the `Arc<Mutex<Connection>>`. Tests run these against real migrations.
+//! Data access on the Nitrite document store. Every function takes a `&Store`;
+//! the service layer owns the `Arc<Mutex<Store>>`. Tests run these against an
+//! in-memory store — the same code path the app uses, minus the files.
+//!
+//! Two shape rules keep the documents honest:
+//!
+//! * Every document that is referenced by id carries an explicit `id` — the
+//!   legacy i64 primary key — handed out as one past the collection's current
+//!   maximum, so a restored or imported row keeps its identity and the next
+//!   create cannot collide with it.
+//! * Every write sets every key it owns; an absent optional is written as
+//!   `Value::Null`. Readers answer `None` for Null and for a missing key alike,
+//!   which is the state SQL's NULL columns carried: "cleared" and "never had"
+//!   read the same, by design.
 
 pub mod calendar;
+pub mod import;
 pub mod items;
 pub mod meetings;
 pub mod people;
@@ -9,10 +22,17 @@ pub mod search;
 pub mod settings;
 pub mod skips;
 
-use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use chrono::{DateTime, NaiveDate, Utc};
+use nitrite::collection::Document;
+use nitrite::common::Value;
+use nitrite::errors::NitriteResult;
+use nitrite::filter::all;
+use nitrite::transaction::NitriteTransaction;
 
+use crate::db::{Store, all_documents};
+use crate::domain::{parse_date, parse_dt};
 use crate::error::{Result, TomError};
+use serde::{Deserialize, Serialize};
 
 /// How many rows each table holds. The same shape serves as a backup's contents
 /// (what the file would write) and as the live database's size (what a restore
@@ -29,59 +49,176 @@ pub struct TableCounts {
     pub calendar_events: i64,
 }
 
-fn count(conn: &Connection, table: &str) -> Result<i64> {
-    // Table names come from the call site's literals, never from user input.
-    Ok(conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?)
+fn count(store: &Store, collection: &str) -> Result<i64> {
+    // Collection names come from the call site's constants, never user input.
+    Ok(all_documents(store, collection)?.len() as i64)
 }
 
-/// Row counts across every content table, in one read.
-pub fn counts(conn: &Connection) -> Result<TableCounts> {
+/// Row counts across every content collection, in one read.
+pub fn counts(store: &Store) -> Result<TableCounts> {
     Ok(TableCounts {
-        people: count(conn, "people")?,
-        meetings: count(conn, "meetings")?,
-        action_items: count(conn, "action_items")?,
-        calendar_feeds: count(conn, "calendar_feeds")?,
-        calendar_events: count(conn, "calendar_events")?,
+        people: count(store, crate::db::PEOPLE)?,
+        meetings: count(store, crate::db::MEETINGS)?,
+        action_items: count(store, crate::db::ACTION_ITEMS)?,
+        calendar_feeds: count(store, crate::db::CALENDAR_FEEDS)?,
+        calendar_events: count(store, crate::db::CALENDAR_EVENTS)?,
     })
 }
 
-/// Empties every table a backup is a snapshot *of*. `DELETE`, never `DROP`: the
-/// FTS `*_ad` triggers are what keep the search index in step, and dropping a
-/// table would skip them and leave stale index entries behind. Children
-/// first, so the foreign-key pragma never has an excuse to complain.
+/// Empties every collection a backup is a snapshot *of*.
 ///
 /// `settings` is not in the list, and that is not an oversight: the file is a
 /// copy of what the user recorded, and how often this machine asks a server is
 /// nothing the user recorded, so a restore leaves the choice they made here
 /// rather than replacing it with the exporting machine's.
-pub fn clear_all(conn: &Connection) -> Result<()> {
-    for table in [
-        "person_skipped_dates",
-        "calendar_events",
-        "calendar_feeds",
-        "action_items",
-        "meetings",
-        "people",
+///
+/// There is no index to fall out of step anymore: search reads the documents
+/// themselves (see `search`), so emptying a collection empties its search
+/// results with it.
+pub fn clear_all(store: &Store) -> Result<()> {
+    for collection in [
+        crate::db::SKIPPED_DATES,
+        crate::db::CALENDAR_EVENTS,
+        crate::db::CALENDAR_FEEDS,
+        crate::db::ACTION_ITEMS,
+        crate::db::MEETINGS,
+        crate::db::PEOPLE,
     ] {
-        conn.execute(&format!("DELETE FROM {table}"), [])?;
+        store.collection(collection)?.remove(all(), false)?;
     }
     Ok(())
 }
 
-/// Rebuilds the three search indexes from the content tables — the post-condition
-/// of a restore. Doing this rather than *checking* is deliberate: an FTS5
-/// external-content table answers `COUNT(*)` with its **content table's** row
-/// count, so comparing the two numbers is a tautology that cannot fail, and
-/// `integrity-check` reports no error for the desyncs we care about (a ghost
-/// index entry, or a content row the index never saw). Only reading the ghost
-/// row complains, at query time, with "missing row … from content table".
-/// A rebuild costs a full re-read of rows that were just written anyway, and
-/// leaves the index as a copy of what is actually stored.
-pub fn rebuild_search_indexes(conn: &Connection) -> Result<()> {
-    for index in ["people_fts", "meetings_fts", "action_items_fts"] {
-        conn.execute(&format!("INSERT INTO {index}({index}) VALUES('rebuild')"), [])?;
+// --- Document helpers ------------------------------------------------------
+//
+// Writes and reads of the two shape rules above, in one place so every
+// repository spells them the same way.
+
+/// The next id for a collection: one past its current maximum, so ids survive
+/// restores and imports — which insert explicit ids — without colliding.
+pub(crate) fn next_id(store: &Store, collection: &str) -> Result<i64> {
+    let max = all_documents(store, collection)?
+        .iter()
+        .filter_map(|d| d.get("id").ok())
+        .filter_map(|v| v.as_i64().copied())
+        .max();
+    Ok(max.map_or(1, |m| m + 1))
+}
+
+/// The next id inside an open transaction — `next_id`'s transaction-shaped
+/// twin, for a caller writing as part of a larger transaction, where a read
+/// that bypassed the session would see whatever the last commit left and a
+/// write would land outside it.
+pub(crate) fn next_id_in(tx: &NitriteTransaction, collection: &str) -> NitriteResult<i64> {
+    let max = tx
+        .collection(collection)?
+        .find(all())?
+        .filter_map(|d| d.ok())
+        .filter_map(|d| d.get("id").ok())
+        .filter_map(|v| v.as_i64().copied())
+        .max();
+    Ok(max.map_or(1, |m| m + 1))
+}
+
+/// One document by its `id` field, if the collection holds one.
+pub(crate) fn find_by_id(store: &Store, collection: &str, id: i64) -> Result<Option<Document>> {
+    Ok(all_documents(store, collection)?
+        .into_iter()
+        .find(|d| d.get("id").ok().and_then(|v| v.as_i64().copied()) == Some(id)))
+}
+
+/// Fetch-or-404 — the sentence every `get` in this module gives for a missing id.
+pub(crate) fn get_doc(
+    store: &Store,
+    collection: &str,
+    id: i64,
+    entity: &'static str,
+) -> Result<Document> {
+    find_by_id(store, collection, id)?.ok_or(TomError::NotFound { entity, id })
+}
+
+/// Write an optional string: `None` is the `Value::Null` readers answer `None`
+/// for — the cleared-row state SQL's NULL columns carried.
+pub(crate) fn put_opt_str(doc: &mut Document, key: &str, value: Option<&str>) -> NitriteResult<()> {
+    match value {
+        Some(v) => doc.put(key, v.to_string()),
+        None => doc.put(key, Value::Null),
     }
-    Ok(())
+}
+
+/// Write an optional number, with the same cleared-row discipline.
+pub(crate) fn put_opt_i64(doc: &mut Document, key: &str, value: Option<i64>) -> NitriteResult<()> {
+    match value {
+        Some(v) => doc.put(key, v),
+        None => doc.put(key, Value::Null),
+    }
+}
+
+/// Read a required string. A key holding something else is a document written
+/// by a hand or a bug, and says so rather than guessing.
+pub(crate) fn get_str(doc: &Document, key: &str) -> Result<String> {
+    match doc.get(key)? {
+        Value::String(s) => Ok(s),
+        other => Err(TomError::Validation(format!(
+            "stored field '{key}' should hold text, found {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn get_opt_str(doc: &Document, key: &str) -> Result<Option<String>> {
+    match doc.get(key)? {
+        Value::String(s) => Ok(Some(s)),
+        Value::Null => Ok(None),
+        other => Err(TomError::Validation(format!(
+            "stored field '{key}' should hold text or nothing, found {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn get_i64(doc: &Document, key: &str) -> Result<i64> {
+    match doc.get(key)? {
+        Value::I64(i) => Ok(i),
+        other => Err(TomError::Validation(format!(
+            "stored field '{key}' should hold a number, found {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn get_opt_i64(doc: &Document, key: &str) -> Result<Option<i64>> {
+    match doc.get(key)? {
+        Value::I64(i) => Ok(Some(i)),
+        Value::Null => Ok(None),
+        other => Err(TomError::Validation(format!(
+            "stored field '{key}' should hold a number or nothing, found {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn get_bool(doc: &Document, key: &str) -> Result<bool> {
+    match doc.get(key)? {
+        Value::Bool(b) => Ok(b),
+        other => Err(TomError::Validation(format!(
+            "stored field '{key}' should hold a boolean, found {other:?}"
+        ))),
+    }
+}
+
+pub(crate) fn get_dt(doc: &Document, key: &str) -> Result<DateTime<Utc>> {
+    parse_dt(&get_str(doc, key)?)
+}
+
+pub(crate) fn get_opt_dt(doc: &Document, key: &str) -> Result<Option<DateTime<Utc>>> {
+    get_opt_str(doc, key)?.as_deref().map(parse_dt).transpose()
+}
+
+pub(crate) fn get_opt_date(doc: &Document, key: &str) -> Result<Option<NaiveDate>> {
+    get_opt_str(doc, key)?.as_deref().map(parse_date).transpose()
+}
+
+/// SQLite's `COLLATE NOCASE` folds ASCII case; the same fold keeps list
+/// ordering identical to the SQL era.
+pub(crate) fn nocase(s: &str) -> String {
+    s.chars().map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// Trim to `None` when blank, `Some(trimmed)` otherwise.
@@ -133,9 +270,20 @@ mod tests {
         assert!(matches!(clean_email(Some("a @b.co")), Err(TomError::Validation(_))));
     }
 
+    /// The default schema's four fields, as a draft carries them.
+    fn sample_fields() -> Vec<crate::domain::MeetingField> {
+        use crate::domain::MeetingField;
+        vec![
+            MeetingField { key: "roses".into(), label: "Roses".into(), email: true, value: String::new() },
+            MeetingField { key: "thorns".into(), label: "Thorns".into(), email: true, value: String::new() },
+            MeetingField { key: "help_needed".into(), label: "Help Needed".into(), email: true, value: String::new() },
+            MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: String::new() },
+        ]
+    }
+
     #[test]
-    fn counts_and_clear_all_across_tables() {
-        let conn = crate::db::open_in_memory().unwrap();
+    fn counts_and_clear_all_across_collections() {
+        let store = crate::db::Store::open_in_memory().unwrap();
         let draft = crate::repository::people::PersonDraft {
             name: "Ada".into(),
             email: None,
@@ -145,66 +293,64 @@ mod tests {
             series_time: None,
             notes: String::new(),
         };
-        let ada = people::create(&conn, &draft).unwrap();
+        let ada = people::create(&store, &draft).unwrap();
         meetings::create_with_items(
-            &conn,
+            &store,
             &meetings::MeetingDraft {
                 person_id: ada.id,
                 occurred_at: chrono::Utc::now(),
                 duration_min: None,
                 channel: None,
                 summary: "sync".into(),
-                roses_md: String::new(),
-                thorns_md: String::new(),
-                help_needed_md: String::new(),
-                other_notes_md: String::new(),
+                fields: sample_fields(),
                 new_action_items: vec!["ship it".into()],
             },
         )
         .unwrap();
 
-        let full = counts(&conn).unwrap();
+        let full = counts(&store).unwrap();
         assert_eq!((full.people, full.meetings, full.action_items), (1, 1, 1));
         assert_eq!((full.calendar_feeds, full.calendar_events), (0, 0));
 
-        clear_all(&conn).unwrap();
-        assert_eq!(counts(&conn).unwrap(), TableCounts {
+        clear_all(&store).unwrap();
+        assert_eq!(counts(&store).unwrap(), TableCounts {
             people: 0,
             meetings: 0,
             action_items: 0,
             calendar_feeds: 0,
             calendar_events: 0,
         });
-        // Emptying through DELETE (not DROP) leaves the index empty as well:
-        // search answers "no hits" instead of erroring on a ghost entry.
-        assert!(search::all(&conn, "Ada", 10).unwrap().people.is_empty());
-        assert!(search::all(&conn, "ship", 10).unwrap().items.is_empty());
-        // Rebuilding an already-consistent database is a no-op, not a corruption.
-        rebuild_search_indexes(&conn).unwrap();
-        crate::db::fts_integrity_check(&conn).unwrap();
+        // Emptying a collection empties its search results with it: search
+        // reads the documents themselves, so there is no index to fall out
+        // of step.
+        assert!(search::all(&store, "Ada", 10).unwrap().people.is_empty());
+        assert!(search::all(&store, "ship", 10).unwrap().items.is_empty());
     }
 
     #[test]
-    fn rebuild_search_indexes_makes_restored_rows_searchable() {
-        // A row written while its `*_ai` trigger is absent is the desync a
-        // restore has to survive: the row is there, search cannot see it, and
-        // neither `COUNT(*)` nor `integrity-check` says so (see the function).
-        let conn = crate::db::open_in_memory().unwrap();
-        conn.execute_batch("DROP TRIGGER people_fts_ai").unwrap();
-        conn.execute(
-            "INSERT INTO people (name, created_at, updated_at)
-             VALUES ('Grace', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
-            [],
-        )
-        .unwrap();
-        assert_eq!(counts(&conn).unwrap().people, 1);
-        assert!(search::all(&conn, "Grace", 10).unwrap().people.is_empty());
+    fn documents_written_outside_the_repositories_stay_searchable() {
+        // The scan-era shape of the old restore-desync test: a document
+        // written straight into the collection — past whatever wrote the
+        // others — is found by search, because there is no index between the
+        // two that could miss it.
+        let store = crate::db::Store::open_in_memory().unwrap();
+        let mut doc = Document::new();
+        doc.put("id", 1_i64).unwrap();
+        doc.put("name", "Grace").unwrap();
+        doc.put("email", Value::Null).unwrap();
+        doc.put("team", Value::Null).unwrap();
+        doc.put("cadence", "none").unwrap();
+        doc.put("cadence_anchor", Value::Null).unwrap();
+        doc.put("series_time", Value::Null).unwrap();
+        doc.put("color_seed", 7_i64).unwrap();
+        doc.put("notes", String::new()).unwrap();
+        doc.put("is_archived", false).unwrap();
+        doc.put("created_at", "2026-01-01T00:00:00Z").unwrap();
+        doc.put("updated_at", "2026-01-01T00:00:00Z").unwrap();
+        store.collection(crate::db::PEOPLE).unwrap().insert(doc).unwrap();
 
-        rebuild_search_indexes(&conn).unwrap();
-
-        let hits = search::all(&conn, "Grace", 10).unwrap().people;
+        let hits = search::all(&store, "Grace", 10).unwrap().people;
         assert_eq!(hits.len(), 1);
         assert!(hits[0].snippet.contains("<mark>Grace</mark>"), "{}", hits[0].snippet);
-        crate::db::fts_integrity_check(&conn).unwrap();
     }
 }

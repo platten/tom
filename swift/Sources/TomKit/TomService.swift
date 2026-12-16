@@ -164,6 +164,14 @@ public final class TomService: @unchecked Sendable {
         try callOptional("last_meeting_date", params(("person_id", personId)))
     }
 
+    // MARK: - Schema
+
+    /// The 1:1 note fields' schema — the fields a new meeting is built from —
+    /// plus the warning when a schema file exists but could not be used.
+    public func schema() throws -> SchemaResponse {
+        try call("get_schema")
+    }
+
     // MARK: - Action items
 
     @discardableResult
@@ -286,6 +294,21 @@ public final class TomService: @unchecked Sendable {
     /// the field is a chosen "no CC", never a deleted row.
     public func setUserEmail(_ email: String?) throws {
         try callVoid("set_user_email", params(("email", email)))
+    }
+
+    /// The chosen Obsidian folder's path — where TOM writes its 1:1 markdown
+    /// notes — or nil when nobody has chosen one, which is how the export
+    /// stays off. Like the address, a machine choice kept out of the JSON
+    /// backup: a restore leaves it alone.
+    public func obsidianFolder() throws -> String? {
+        try callOptional("obsidian_folder")
+    }
+
+    /// Records the folder choice. Blank-is-nothing: nil (or a whitespace-only
+    /// string, cleaned core-side) writes the chosen-blank row, so turning the
+    /// export off is a chosen "no folder", never a deleted row.
+    public func setObsidianFolder(_ folder: String?) throws {
+        try callVoid("set_obsidian_folder", params(("folder", folder)))
     }
 
     /// The next not-yet-started event matched to a person, or nil — the

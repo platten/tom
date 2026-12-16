@@ -9,8 +9,9 @@ import TomKit
 /// window — rather than a destination of the shell.
 ///
 /// The sidebar rows are the window's two tabs, in their order: General (the
-/// preferences — the feed check interval and the user's own email address)
-/// and Feeds (the screen). The selection lives on the model
+/// preferences — the feed check interval, the user's own email address, and
+/// the Obsidian folder) and Feeds (the screen). The selection lives on the
+/// model
 /// (`AppModel.settingsTab`) so a window that closes and reopens shows the
 /// tab the user was on, and so the feeds doors — the View menu's
 /// "Calendar Feeds…" and the feed-problem card — can open the window at the
@@ -100,11 +101,22 @@ public struct SettingsView: View {
 /// was. The address is read from the store on appear for the same reason
 /// the interval is — the screen must never show a different answer than
 /// the recap's CC runs on.
+///
+/// The Obsidian section is one switch, off by default: the export runs
+/// only while a folder stands, and the switch reads the store for exactly
+/// that — on is a chosen folder, off is its absence. Turning it on opens
+/// the folder door (`TomRootView.runChooseObsidianFolder`), which owns the
+/// choice, the bookmark, the store write, and the one-time bulk import; a
+/// canceled panel leaves the switch off, because the store still answers
+/// no folder. Turning it off writes the chosen-blank row and takes the
+/// bookmark with it — files already written stay the user's. The folder
+/// row, **Choose Folder…**, and **Sync now** stand only while it is on.
 @MainActor
 private struct GeneralSettingsView: View {
     private let model: AppModel
     @State private var minutes: Int64?
     @State private var email = ""
+    @State private var folder: String?
     @FocusState private var emailFocused: Bool
 
     private static let intervals: [(minutes: Int64?, label: String)] = [
@@ -121,6 +133,13 @@ private struct GeneralSettingsView: View {
 
     public var body: some View {
         Form {
+            Section {
+                LabeledContent("Meeting note schema") {
+                    Text(NSHomeDirectory() + "/.tom/schema.json")
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier(TomIdentifiers.schemaPath)
+                }
+            }
             Section {
                 Picker("Check URL feeds", selection: intervalChoice) {
                     ForEach(intervalOptions, id: \.label) { option in
@@ -142,6 +161,69 @@ private struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            Section {
+                // The export is one switch, off by default — "off" is the
+                // absence of a folder, and nothing is written. Turning it on
+                // opens the folder door, which owns the choice, the
+                // bookmark, the store write, and the bulk import; a canceled
+                // panel leaves the switch off, because the binding reads the
+                // store and the store still answers no folder. Turning it
+                // off takes the folder and the bookmark with it — files
+                // already written are the user's to keep.
+                Toggle("Export 1:1s to Obsidian", isOn: Binding(
+                    get: { folder != nil },
+                    set: { enabled in
+                        if enabled {
+                            TomRootView.runChooseObsidianFolder(model: model)
+                            // The store is read back after the door: it owns
+                            // the choice, the panel, the bookmark, and the
+                            // bulk import, and the switch shows whatever the
+                            // store now answers.
+                            folder = (try? model.service.obsidianFolder()) ?? nil
+                        } else {
+                            do {
+                                try model.service.setObsidianFolder(nil)
+                                // The bookmark goes with the choice: it
+                                // stands for a folder nobody has chosen any
+                                // more.
+                                UserDefaults.standard.removeObject(
+                                    forKey: ObsidianSync.bookmarkDefaultsKey
+                                )
+                                folder = nil
+                            } catch {
+                                model.publishProblem("\(error)")
+                            }
+                        }
+                    }
+                ))
+                .accessibilityIdentifier(TomIdentifiers.obsidianEnabled)
+                if folder != nil {
+                    LabeledContent("Obsidian folder", value: folder ?? "Not chosen")
+                        .accessibilityIdentifier(TomIdentifiers.obsidianFolder)
+                    Button("Choose Folder…") {
+                        TomRootView.runChooseObsidianFolder(model: model)
+                        // The store is read back after the door: it owns the
+                        // choice, the panel, the bookmark, and the bulk
+                        // import, and the row shows whatever the store now
+                        // answers.
+                        folder = (try? model.service.obsidianFolder()) ?? nil
+                    }
+                    .accessibilityIdentifier(TomIdentifiers.obsidianChooseFolder)
+                    Button("Sync now") {
+                        do {
+                            let count = try model.obsidianSync.syncAll()
+                            model.publish("Synced \(count) 1:1s to the Obsidian folder")
+                        } catch {
+                            model.publishProblem("\(error)")
+                        }
+                    }
+                    .accessibilityIdentifier(TomIdentifiers.obsidianSyncNow)
+                }
+            } footer: {
+                Text("While on, each 1:1 is written to 1:1/<Person>/<date>.md in the chosen folder")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         // The window sizes to its two sections and their captions; a
@@ -156,6 +238,9 @@ private struct GeneralSettingsView: View {
             // The same flattening for the address: an unreadable store
             // answers "no address", the only reading the field can show.
             email = (try? model.service.userEmail()) ?? ""
+            // And for the folder: an unreadable store answers "no folder",
+            // which is what the export runs on.
+            folder = (try? model.service.obsidianFolder()) ?? nil
             // The form takes the caret the way a real macOS form does when
             // it opens — the person form's own grant — which is also the
             // grant the suite's typing channel waits for.

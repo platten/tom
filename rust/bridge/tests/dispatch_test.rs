@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tom_bridge::ffi::dispatch::{self, SyncOutcome};
 use tom_core::domain::{
     ActionItem, Cadence, CalendarEvent, CalendarFeed, EventKind, FeedSourceKind, ItemStatus,
-    Meeting, Person,
+    Meeting, MeetingField, Person,
 };
 use tom_core::service::{
     DueEntry, ImportReport, ItemHit, MeetingHit, PersonHit, RestorePreview, RestoreReport,
@@ -97,7 +97,12 @@ fn meeting_draft() -> Value {
         "duration_min": 30,
         "channel": "video",
         "summary": "November review",
-        "other_notes_md": "- ship the ABI",
+        "fields": [
+            {"key": "roses", "label": "Roses", "email": true, "value": ""},
+            {"key": "thorns", "label": "Thorns", "email": true, "value": ""},
+            {"key": "help_needed", "label": "Help Needed", "email": true, "value": ""},
+            {"key": "other_notes", "label": "Other Notes", "email": false, "value": "- ship the ABI"}
+        ],
         "new_action_items": ["Write dispatch tests", "Fix the header"]
     })
 }
@@ -144,6 +149,13 @@ fn methods_without_params_send_an_empty_params_object() {
         ok(
             &service,
             json!({"method": "user_email", "params": {}})
+        ),
+        Value::Null
+    );
+    assert_eq!(
+        ok(
+            &service,
+            json!({"method": "obsidian_folder", "params": {}})
         ),
         Value::Null
     );
@@ -278,12 +290,10 @@ fn people_meetings_and_items_round_trip() {
     );
     assert_eq!(throwaway["duration_min"], Value::Null);
     assert_eq!(throwaway["channel"], Value::Null);
-    // Every note field rides optional: absent from the draft, empty in the
-    // reply — the four fields have one shared contract.
-    assert_eq!(throwaway["other_notes_md"], "");
-    assert_eq!(throwaway["roses_md"], "");
-    assert_eq!(throwaway["thorns_md"], "");
-    assert_eq!(throwaway["help_needed_md"], "");
+    // Note fields ride optional: absent from the draft, the reply's field
+    // list is empty — a meeting is recorded with exactly the fields its
+    // draft carried, and nothing is invented for it.
+    assert_eq!(throwaway["fields"], json!([]));
     ok(
         &service,
         json!({"method": "delete_meeting", "params": {"id": throwaway["id"]}}),
@@ -464,6 +474,29 @@ fn people_meetings_and_items_round_trip() {
 }
 
 #[test]
+fn schema_answers_the_default_fields_for_an_in_memory_store() {
+    let service = Service::open_in_memory().unwrap();
+    // No schema file beside an in-memory store — the built-in default answers,
+    // with no warning. The record form builds a new 1:1 from these fields.
+    let reply = ok(&service, json!({"method": "get_schema", "params": {}}));
+    assert!(
+        reply.get("warning").is_none(),
+        "a healthy schema carries no warning"
+    );
+    let fields = reply["fields"].as_array().expect("fields is an array");
+    let keys: Vec<&str> = fields.iter().map(|f| f["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["roses", "thorns", "help_needed", "other_notes"]);
+    // The recap's three fields are emailable; Other Notes is not — privacy is
+    // opt-in, and the default keeps the recap's current three.
+    assert_eq!(fields[0]["email"], json!(true));
+    assert_eq!(fields[1]["email"], json!(true));
+    assert_eq!(fields[2]["email"], json!(true));
+    assert_eq!(fields[3]["email"], json!(false));
+    // The schema carries no `value` — that belongs to a meeting's snapshot.
+    assert!(fields[0].get("value").is_none(), "the schema carries no value");
+}
+
+#[test]
 fn calendar_feeds_and_schedule_round_trip() {
     let service = Service::open_in_memory().unwrap();
     create_ada(&service);
@@ -612,6 +645,49 @@ fn calendar_feeds_and_schedule_round_trip() {
     );
     assert_eq!(
         ok(&service, json!({"method": "user_email", "params": {}})),
+        Value::Null
+    );
+}
+
+#[test]
+fn obsidian_folder_round_trip() {
+    let service = Service::open_in_memory().unwrap();
+    // Unchosen reads as null — the 1:1 export stays off until a folder is
+    // picked.
+    assert_eq!(
+        ok(&service, json!({"method": "obsidian_folder", "params": {}})),
+        Value::Null
+    );
+    // A written folder round-trips trimmed verbatim; blank-is-nothing writes
+    // the chosen-blank null row, turning the export back off — the address's
+    // discipline, one preference over.
+    ok(
+        &service,
+        json!({"method": "set_obsidian_folder", "params": {"folder": "  /Users/ada/Vault  "}}),
+    );
+    assert_eq!(
+        ok(&service, json!({"method": "obsidian_folder", "params": {}})),
+        json!("/Users/ada/Vault")
+    );
+    ok(
+        &service,
+        json!({"method": "set_obsidian_folder", "params": {"folder": "   "}}),
+    );
+    assert_eq!(
+        ok(&service, json!({"method": "obsidian_folder", "params": {}})),
+        Value::Null
+    );
+    // And a null folder turns it off the same way.
+    ok(
+        &service,
+        json!({"method": "set_obsidian_folder", "params": {"folder": "/Users/ada/Vault"}}),
+    );
+    ok(
+        &service,
+        json!({"method": "set_obsidian_folder", "params": {"folder": null}}),
+    );
+    assert_eq!(
+        ok(&service, json!({"method": "obsidian_folder", "params": {}})),
         Value::Null
     );
 }
@@ -1066,10 +1142,12 @@ fn fixtures_pin_the_wire_shapes() {
         duration_min: Some(30),
         channel: Some("video".into()),
         summary: "November review".into(),
-        roses_md: String::new(),
-        thorns_md: String::new(),
-        help_needed_md: String::new(),
-        other_notes_md: "- ship the ABI".into(),
+        fields: vec![
+            MeetingField { key: "roses".into(), label: "Roses".into(), email: true, value: String::new() },
+            MeetingField { key: "thorns".into(), label: "Thorns".into(), email: true, value: String::new() },
+            MeetingField { key: "help_needed".into(), label: "Help Needed".into(), email: true, value: String::new() },
+            MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: "- ship the ABI".into() },
+        ],
         created_at: ts(2026, 11, 2, 10, 40, 0),
         updated_at: ts(2026, 11, 2, 10, 40, 0),
     };

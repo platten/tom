@@ -1,4 +1,4 @@
-//! The service layer: owns the connection, runs the ICS ingestion pipeline,
+//! The service layer: owns the store, runs the ICS ingestion pipeline,
 //! answers cadence questions ("who is due for a 1:1?"), and takes the whole
 //! database out and back in again as JSON. This is the surface the M3
 //! `tom-bridge` crate wraps; the repository modules stay thin data
@@ -31,18 +31,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use chrono_tz::Tz;
-use rusqlite::Connection;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::db;
+use crate::db::Store;
 use crate::domain::{
     fmt_date, fmt_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, FeedSourceKind, Meeting,
     Person,
 };
 use crate::error::{Result, TomError};
 use crate::repository::{self, calendar, items, meetings, people, search, settings, skips};
+use crate::schema::Schema;
 
 /// What a restore did: the rows it wrote, and where the copy of what it replaced
 /// went. `None` for an in-memory database, which has no directory to keep one in
@@ -65,7 +65,7 @@ pub const RESTORE_SLOT: &str = "before-restore.json";
 
 #[derive(Clone)]
 pub struct Service {
-    conn: Arc<Mutex<Connection>>,
+    store: Arc<Mutex<Store>>,
     /// Where this database lives, when it is a file at all. Only a file database
     /// can keep a pre-restore snapshot: an in-memory one is gone with the process,
     /// so a copy written beside it would be a copy of nothing.
@@ -73,82 +73,88 @@ pub struct Service {
 }
 
 impl Service {
-    /// Open (and migrate) an in-memory database; tests run through this.
+    /// Open an in-memory database; tests run through this.
     pub fn open_in_memory() -> Result<Self> {
         Ok(Self {
-            conn: Arc::new(Mutex::new(db::open_in_memory()?)),
+            store: Arc::new(Mutex::new(Store::open_in_memory()?)),
             path: None,
         })
     }
 
-    /// Open (and migrate) a file-backed database at `path`.
+    /// Open a file-backed database at `path` — a *directory* holding the
+    /// store's files, not a single file. The one-time legacy import runs off
+    /// this path (see `repository::import`), marker-guarded.
     pub fn open_file(path: &Path) -> Result<Self> {
+        let store = Store::open_file(path)?;
+        repository::import::import_legacy_if_present(&store)?;
         Ok(Self {
-            conn: Arc::new(Mutex::new(db::open_file(path)?)),
+            store: Arc::new(Mutex::new(store)),
             path: Some(path.to_path_buf()),
         })
     }
 
-    /// A panic inside one call must not brick the database: SQLite rolls any
-    /// open transaction back when the guard drops, so keep serving.
-    fn conn(&self) -> MutexGuard<'_, Connection> {
-        self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// A panic inside one call must not brick the database: the lock is
+    /// recovered from a poisoned guard and the store keeps serving. A write
+    /// interrupted mid-transaction rolls back with its Nitrite session, so
+    /// the files stay in a state the next open can read.
+    fn store(&self) -> MutexGuard<'_, Store> {
+        self.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     // People ----------------------------------------------------------------
 
     pub fn create_person(&self, draft: &PersonDraft) -> Result<Person> {
-        people::create(&self.conn(), draft)
+        people::create(&self.store(), draft)
     }
 
     pub fn update_person(&self, id: i64, draft: &PersonDraft) -> Result<Person> {
-        people::update(&self.conn(), id, draft)
+        people::update(&self.store(), id, draft)
     }
 
     pub fn get_person(&self, id: i64) -> Result<Person> {
-        people::get(&self.conn(), id)
+        people::get(&self.store(), id)
     }
 
     pub fn list_people(&self, include_archived: bool) -> Result<Vec<Person>> {
-        people::list(&self.conn(), include_archived)
+        people::list(&self.store(), include_archived)
     }
 
     pub fn find_person_by_name(&self, name: &str) -> Result<Option<i64>> {
-        people::find_by_name(&self.conn(), name)
+        people::find_by_name(&self.store(), name)
     }
 
     pub fn set_person_archived(&self, id: i64, archived: bool) -> Result<()> {
-        people::set_archived(&self.conn(), id, archived)
+        people::set_archived(&self.store(), id, archived)
     }
 
     // Meetings ----------------------------------------------------------------
 
     pub fn create_meeting(&self, draft: &MeetingDraft) -> Result<Meeting> {
-        meetings::create_with_items(&self.conn(), draft)
+        meetings::create_with_items(&self.store(), draft)
     }
 
     pub fn get_meeting(&self, id: i64) -> Result<Meeting> {
-        meetings::get(&self.conn(), id)
+        meetings::get(&self.store(), id)
     }
 
     pub fn update_meeting(&self, meeting: &Meeting) -> Result<Meeting> {
-        meetings::update(&self.conn(), meeting)
+        meetings::update(&self.store(), meeting)
     }
 
     pub fn delete_meeting(&self, id: i64) -> Result<()> {
-        meetings::delete(&self.conn(), id)
+        meetings::delete(&self.store(), id)
     }
 
     pub fn list_meetings(&self, person_id: i64, offset: i64, limit: i64) -> Result<Vec<Meeting>> {
-        meetings::list_for_person(&self.conn(), person_id, offset, limit)
+        meetings::list_for_person(&self.store(), person_id, offset, limit)
     }
 
     pub fn list_recent_meetings(&self, limit: i64) -> Result<Vec<Meeting>> {
-        meetings::list_recent(&self.conn(), limit)
+        meetings::list_recent(&self.store(), limit)
     }
 
     pub fn last_meeting_date(&self, person_id: i64) -> Result<Option<NaiveDate>> {
-        meetings::last_meeting_date(&self.conn(), person_id)
+        meetings::last_meeting_date(&self.store(), person_id)
     }
 
     // Action items ------------------------------------------------------------
@@ -159,51 +165,51 @@ impl Service {
         source_meeting_id: Option<i64>,
         text: &str,
     ) -> Result<ActionItem> {
-        items::create(&self.conn(), person_id, source_meeting_id, text)
+        items::create(&self.store(), person_id, source_meeting_id, text)
     }
 
     pub fn get_item(&self, id: i64) -> Result<ActionItem> {
-        items::get(&self.conn(), id)
+        items::get(&self.store(), id)
     }
 
     pub fn list_open_items(&self) -> Result<Vec<ActionItem>> {
-        items::list_open_all(&self.conn())
+        items::list_open_all(&self.store())
     }
 
     pub fn list_open_items_for_person(&self, person_id: i64) -> Result<Vec<ActionItem>> {
-        items::list_open_for_person(&self.conn(), person_id)
+        items::list_open_for_person(&self.store(), person_id)
     }
 
     pub fn list_done_items_for_person(&self, person_id: i64) -> Result<Vec<ActionItem>> {
-        items::list_done_for_person(&self.conn(), person_id)
+        items::list_done_for_person(&self.store(), person_id)
     }
 
     pub fn open_item_count(&self, person_id: i64) -> Result<i64> {
-        items::open_count_for_person(&self.conn(), person_id)
+        items::open_count_for_person(&self.store(), person_id)
     }
 
     pub fn complete_item(&self, id: i64) -> Result<ActionItem> {
-        items::complete(&self.conn(), id)
+        items::complete(&self.store(), id)
     }
 
     pub fn reopen_item(&self, id: i64) -> Result<ActionItem> {
-        items::reopen(&self.conn(), id)
+        items::reopen(&self.store(), id)
     }
 
     pub fn carry_item(&self, id: i64) -> Result<ActionItem> {
-        items::carry(&self.conn(), id)
+        items::carry(&self.store(), id)
     }
 
     pub fn set_item_pinned(&self, id: i64, pinned: bool) -> Result<ActionItem> {
-        items::set_pinned(&self.conn(), id, pinned)
+        items::set_pinned(&self.store(), id, pinned)
     }
 
     pub fn edit_item_text(&self, id: i64, text: &str) -> Result<ActionItem> {
-        items::edit_text(&self.conn(), id, text)
+        items::edit_text(&self.store(), id, text)
     }
 
     pub fn set_item_comment(&self, id: i64, comment: &str) -> Result<ActionItem> {
-        items::set_comment(&self.conn(), id, comment)
+        items::set_comment(&self.store(), id, comment)
     }
 
     // Calendar ----------------------------------------------------------------
@@ -221,19 +227,19 @@ impl Service {
         etag: Option<&str>,
     ) -> Result<(i64, ImportReport)> {
         let events = parse_ics(ics_text)?;
-        let conn = self.conn();
-        let feed_id = calendar::upsert_feed(&conn, label, kind, source)?;
-        let report = calendar::upsert_events(&conn, feed_id, &events)?;
-        calendar::set_feed_etag(&conn, feed_id, etag)?;
+        let store = self.store();
+        let feed_id = calendar::upsert_feed(&store, label, kind, source)?;
+        let report = calendar::upsert_events(&store, feed_id, &events)?;
+        calendar::set_feed_etag(&store, feed_id, etag)?;
         Ok((feed_id, report))
     }
 
     pub fn get_feed(&self, id: i64) -> Result<CalendarFeed> {
-        calendar::get_feed(&self.conn(), id)
+        calendar::get_feed(&self.store(), id)
     }
 
     pub fn list_feeds(&self) -> Result<Vec<CalendarFeed>> {
-        calendar::list_feeds(&self.conn())
+        calendar::list_feeds(&self.store())
     }
 
     /// Records that a feed's source was asked at `at`, whatever it answered:
@@ -244,7 +250,7 @@ impl Service {
     /// `today`, so a test can put a check an hour in the past without waiting
     /// for one.
     pub fn mark_feed_checked(&self, id: i64, at: DateTime<Utc>) -> Result<()> {
-        calendar::mark_feed_checked(&self.conn(), id, at)
+        calendar::mark_feed_checked(&self.store(), id, at)
     }
 
     /// Minutes between the app's own checks of URL feeds, or `None` for "never" —
@@ -258,7 +264,7 @@ impl Service {
     /// Keeping the two apart is what lets the buttons and `⌘R` keep working while
     /// the answer is `None` — off means "not on a timer", never "not fetchable".
     pub fn feed_refresh_minutes(&self) -> Result<Option<i64>> {
-        settings::refresh_minutes(&self.conn())
+        settings::refresh_minutes(&self.store())
     }
 
     /// Writes that choice; `None` is the "never" row rather than a deletion, so
@@ -270,7 +276,7 @@ impl Service {
     /// and a restore that reset it would turn a chosen "never" back into an hour
     /// without saying so (see `0003_settings.sql`).
     pub fn set_feed_refresh_minutes(&self, minutes: Option<i64>) -> Result<()> {
-        settings::set_refresh_minutes(&self.conn(), minutes)
+        settings::set_refresh_minutes(&self.store(), minutes)
     }
 
     /// The user's own email address — the recap's CC — or `None` when nobody
@@ -279,24 +285,60 @@ impl Service {
     /// backup: whose mailbox this machine sends from is not content the file
     /// is a snapshot of.
     pub fn user_email(&self) -> Result<Option<String>> {
-        settings::user_email(&self.conn())
+        settings::user_email(&self.store())
     }
 
     /// Writes the address; blank-is-nothing, so clearing the field writes the
     /// chosen-blank row rather than deleting it — the interval's "never"
     /// discipline, one preference over.
     pub fn set_user_email(&self, email: Option<&str>) -> Result<()> {
-        settings::set_user_email(&self.conn(), email)
+        settings::set_user_email(&self.store(), email)
+    }
+
+    /// The chosen Obsidian folder's path — the folder the 1:1 markdown notes
+    /// ride into — or `None` when nobody has chosen one, which is how the
+    /// export stays off. The Settings window's General tab is the only place
+    /// it is written, and like the other two it is deliberately outside the
+    /// JSON backup: which folder on this machine holds the vault is not
+    /// content the file is a snapshot of.
+    pub fn obsidian_folder(&self) -> Result<Option<String>> {
+        settings::obsidian_folder(&self.store())
+    }
+
+    /// Writes the folder choice; blank-is-nothing, so turning the export off
+    /// writes the chosen-blank row rather than deleting it — the address's
+    /// discipline, one preference over.
+    pub fn set_obsidian_folder(&self, folder: Option<&str>) -> Result<()> {
+        settings::set_obsidian_folder(&self.store(), folder)
+    }
+
+    /// The schema the 1:1 note fields are built from: the `schema.json`
+    /// beside the database when there is one, the built-in default
+    /// otherwise — plus the warning to show when a file exists but could
+    /// not be used. Read fresh on every call, so a hand edit takes effect
+    /// the next time a record form opens, no restart. An in-memory database
+    /// has no directory and always answers the default.
+    pub fn schema(&self) -> (Schema, Option<String>) {
+        match self.path.as_deref() {
+            // A bare relative name has no directory of its own; `.` is where
+            // the store actually sits, so the file is still looked for beside
+            // it.
+            Some(path) => {
+                let dir = path.parent().unwrap_or(Path::new("."));
+                Schema::load(&dir.join("schema.json"))
+            }
+            None => (Schema::default_schema(), None),
+        }
     }
 
     pub fn next_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
-        let conn = self.conn();
+        let store = self.store();
         let now = Utc::now();
-        let row = calendar::next_event_for_person(&conn, person_id, now)?;
+        let row = calendar::next_event_for_person(&store, person_id, now)?;
         // The person's series can meet before any row does: the next 1:1 is
         // the sooner of the two, and an archived or cadence-less person has no
         // side of the comparison at all.
-        let person = people::get(&conn, person_id)?;
+        let person = people::get(&store, person_id)?;
         if person.cadence == Cadence::None || person.is_archived {
             return Ok(row);
         }
@@ -327,8 +369,8 @@ impl Service {
     /// as a booking: the due queue's booked-beats-overdue display stands on
     /// this read, while `next_event_for_person` answers the sooner of the two.
     pub fn next_booked_event_for_person(&self, person_id: i64) -> Result<Option<CalendarEvent>> {
-        let conn = self.conn();
-        calendar::next_event_for_person(&conn, person_id, Utc::now())
+        let store = self.store();
+        calendar::next_event_for_person(&store, person_id, Utc::now())
     }
 
     pub fn upcoming_events(&self, within_days: i64) -> Result<Vec<CalendarEvent>> {
@@ -348,11 +390,11 @@ impl Service {
         start_at: DateTime<Utc>,
         end_at: Option<DateTime<Utc>>,
     ) -> Result<CalendarEvent> {
-        let conn = self.conn();
-        people::get(&conn, person_id)?;
-        let feed_id = calendar::get_or_create_local_feed(&conn)?;
+        let store = self.store();
+        people::get(&store, person_id)?;
+        let feed_id = calendar::get_or_create_local_feed(&store)?;
         let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
-        calendar::create_event(&conn, feed_id, format!("tom-{nanos}"), person_id, summary, start_at, end_at)
+        calendar::create_event(&store, feed_id, format!("tom-{nanos}"), person_id, summary, start_at, end_at)
     }
 
     /// The whole half-open window `[start, end)` of effective times, soonest
@@ -372,15 +414,15 @@ impl Service {
     /// window, which is what keeps an occurrence at the window's first instant
     /// in and one at its last out, whatever the offset says.
     fn composed_events(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<Vec<CalendarEvent>> {
-        let conn = self.conn();
-        let mut events = calendar::list_between(&conn, start, end)?;
+        let store = self.store();
+        let mut events = calendar::list_between(&store, start, end)?;
         let first_day = start.with_timezone(&Local).date_naive();
         let last_day = (end - Duration::microseconds(1)).with_timezone(&Local).date_naive();
-        for p in people::list(&conn, false)? {
+        for p in people::list(&store, false)? {
             if p.cadence == Cadence::None {
                 continue;
             }
-            let skipped = skips::dates_for(&conn, p.id)?;
+            let skipped = skips::dates_for(&store, p.id)?;
             for d in occurrences::dates_in_window(&p, &skipped, first_day, last_day) {
                 let occ = occurrences::event_for(&p, d);
                 if occ.start_at >= start && occ.start_at < end {
@@ -404,13 +446,13 @@ impl Service {
         series_time: String,
     ) -> Result<Person> {
         let time = people::clean_series_time(Some(series_time.as_str()))?;
-        people::set_series(&self.conn(), person_id, cadence, Some(start_date), time)
+        people::set_series(&self.store(), person_id, cadence, Some(start_date), time)
     }
 
     /// Cancel one occurrence: the day is marked, the generation leaves it out,
     /// and nothing stored is touched, because nothing is stored.
     pub fn skip_occurrence(&self, person_id: i64, date: NaiveDate) -> Result<()> {
-        skips::skip(&self.conn(), person_id, date)
+        skips::skip(&self.store(), person_id, date)
     }
 
     /// Reschedule one occurrence: the old day is skipped and a single
@@ -423,9 +465,9 @@ impl Service {
         from_date: NaiveDate,
         to_date: NaiveDate,
     ) -> Result<CalendarEvent> {
-        let conn = self.conn();
-        let p = people::get(&conn, person_id)?;
-        let skipped = skips::dates_for(&conn, person_id)?;
+        let store = self.store();
+        let p = people::get(&store, person_id)?;
+        let skipped = skips::dates_for(&store, person_id)?;
         // The day must be the series' and unmarked: moving a day that was
         // never a meeting would skip nothing and invent an event out of air.
         if !occurrences::dates_in_window(&p, &skipped, from_date, from_date).contains(&from_date) {
@@ -433,22 +475,32 @@ impl Service {
                 "That day is not part of this 1:1's schedule.".into(),
             ));
         }
-        let tx = conn.unchecked_transaction()?;
-        skips::skip(&tx, person_id, from_date)?;
+        // The built-in feed is infrastructure, not the move itself: it is
+        // harmless for it to exist even if the transaction below rolls back,
+        // so it is resolved first, outside — the transaction then carries
+        // only the two writes that *are* the move.
+        let feed_id = calendar::get_or_create_local_feed(&store)?;
+        // One transaction: the mark and the event stand or fall together, so
+        // a refusal or a crash never leaves a series missing both its old day
+        // and its new one. Every refusal happened above — inside the
+        // transaction only writes that cannot be refused remain, and the
+        // skip's own idempotency check is the window check above, the store's
+        // lock held for the whole call.
         let start_at = occurrences::compose(to_date, p.series_time.as_deref());
-        let feed_id = calendar::get_or_create_local_feed(&tx)?;
         let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
-        let event = calendar::create_event(
-            &tx,
-            feed_id,
-            format!("tom-{nanos}"),
-            person_id,
-            format!("1:1 with {}", p.name).as_str(),
-            start_at,
-            None,
-        )?;
-        tx.commit()?;
-        Ok(event)
+        let uid = format!("tom-{nanos}");
+        let summary = format!("1:1 with {}", p.name);
+        let event_id = store.transaction(|tx| {
+            skips::skip_in(tx, person_id, from_date)?;
+            let id = repository::next_id_in(tx, crate::db::CALENDAR_EVENTS)?;
+            let doc =
+                calendar::manual_event_doc(id, feed_id, uid, person_id, &summary, start_at, None)?;
+            tx.collection(crate::db::CALENDAR_EVENTS)?.insert(doc)?;
+            Ok(id)
+        })?;
+        // The row comes back through the ordinary reader, so what the caller
+        // reads is what every read will show.
+        calendar::get_event(&store, event_id)
     }
 
     /// Cancel a hand-scheduled 1:1. A feed's row is refused — deleting it
@@ -461,27 +513,17 @@ impl Service {
                 "This 1:1 repeats — cancel the day from its chip instead.".into(),
             ));
         }
-        let conn = self.conn();
-        let source: String = conn
-            .query_row(
-                "SELECT f.source FROM calendar_events e
-                 JOIN calendar_feeds f ON f.id = e.feed_id WHERE e.id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .map_err(|e| match e {
-                rusqlite::Error::QueryReturnedNoRows => TomError::NotFound {
-                    entity: "calendar event",
-                    id,
-                },
-                other => other.into(),
-            })?;
+        let store = self.store();
+        let source = calendar::event_feed_source(&store, id)?.ok_or(TomError::NotFound {
+            entity: "calendar event",
+            id,
+        })?;
         if source != calendar::LOCAL_FEED_SOURCE {
             return Err(TomError::Validation(
                 "That 1:1 comes from a synced feed — cancel it in that calendar.".into(),
             ));
         }
-        calendar::delete_event(&conn, id)
+        calendar::delete_event(&store, id)
     }
 
     /// Retime or re-assign an event; each `None` leaves its field alone and
@@ -501,7 +543,7 @@ impl Service {
                 "This 1:1 repeats — cancel the day or edit the series instead.".into(),
             ));
         }
-        calendar::edit_event(&self.conn(), id, person_id, start_at, end_at)
+        calendar::edit_event(&self.store(), id, person_id, start_at, end_at)
     }
 
     // Search ------------------------------------------------------------------
@@ -511,7 +553,7 @@ impl Service {
     /// `Validation` error; punctuation in the query is literal text, never
     /// search syntax, and words match as prefixes ("rev" finds "review").
     pub fn search(&self, query: &str, limit: i64) -> Result<SearchResults> {
-        search::all(&self.conn(), query, limit)
+        search::all(&self.store(), query, limit)
     }
 
     // Due report --------------------------------------------------------------
@@ -527,20 +569,20 @@ impl Service {
     /// late for a slot settles that slot — the forgiveness the rolling rule
     /// never had. Skipped days are not slots at all.
     pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>> {
-        let conn = self.conn();
+        let store = self.store();
         let mut entries = Vec::new();
-        for p in people::list(&conn, false)? {
+        for p in people::list(&store, false)? {
             if p.cadence == Cadence::None {
                 continue;
             }
-            let skipped = skips::dates_for(&conn, p.id)?;
+            let skipped = skips::dates_for(&store, p.id)?;
             let start = occurrences::start_of(&p);
             if start > today {
                 continue;
             }
             // The arrived, unskipped slots, newest first; the first that no
             // meeting settled is the one the person is due for.
-            let met: Vec<NaiveDate> = meetings::list_for_person(&conn, p.id, 0, i64::MAX)?
+            let met: Vec<NaiveDate> = meetings::list_for_person(&store, p.id, 0, i64::MAX)?
                 .iter()
                 .map(|m| m.occurred_at.date_naive())
                 .collect();
@@ -563,7 +605,7 @@ impl Service {
                 entries.push(DueEntry {
                     person_id: p.id,
                     name: p.name,
-                    last_met: meetings::last_meeting_date(&conn, p.id)?,
+                    last_met: meetings::last_meeting_date(&store, p.id)?,
                     due_on,
                 });
             }
@@ -586,8 +628,8 @@ impl Service {
     /// archived people are included (an export that quietly drops rows is
     /// worse than no export).
     pub fn export_json(&self) -> Result<String> {
-        let conn = self.conn();
-        let people_rows: Vec<_> = people::list(&conn, true)?
+        let store = self.store();
+        let people_rows: Vec<_> = people::list(&store, true)?
             .into_iter()
             .map(|p| {
                 json!({
@@ -606,7 +648,7 @@ impl Service {
                 })
             })
             .collect();
-        let meeting_rows: Vec<_> = meetings::list_all(&conn)?
+        let meeting_rows: Vec<_> = meetings::list_all(&store)?
             .into_iter()
             .map(|m| {
                 json!({
@@ -616,16 +658,16 @@ impl Service {
                     "duration_min": m.duration_min,
                     "channel": m.channel,
                     "summary": m.summary,
-                    "roses_md": m.roses_md,
-                    "thorns_md": m.thorns_md,
-                    "help_needed_md": m.help_needed_md,
-                    "other_notes_md": m.other_notes_md,
+                    // The frozen field snapshot travels whole — key, label,
+                    // email flag and value per field — so a restore writes
+                    // back exactly the fields the meeting was recorded with.
+                    "fields": m.fields,
                     "created_at": fmt_dt(m.created_at),
                     "updated_at": fmt_dt(m.updated_at),
                 })
             })
             .collect();
-        let item_rows: Vec<_> = items::list_all(&conn)?
+        let item_rows: Vec<_> = items::list_all(&store)?
             .into_iter()
             .map(|i| {
                 json!({
@@ -650,7 +692,7 @@ impl Service {
         // direction — `restore` sees no new field and leaves the column NULL, so
         // a restored database fetches its feeds again soon rather than trusting
         // a stamp from wherever the file came from.
-        let feed_rows: Vec<_> = calendar::list_feeds(&conn)?
+        let feed_rows: Vec<_> = calendar::list_feeds(&store)?
             .into_iter()
             .map(|f| {
                 json!({
@@ -663,7 +705,7 @@ impl Service {
                 })
             })
             .collect();
-        let event_rows: Vec<_> = calendar::list_events_all(&conn)?
+        let event_rows: Vec<_> = calendar::list_events_all(&store)?
             .into_iter()
             .map(|e| {
                 json!({
@@ -681,7 +723,7 @@ impl Service {
         // The days a person chose not to meet, one row per (person, day) — the
         // table's own shape, in its own order, so a restore writes back exactly
         // what was read.
-        let skipped_rows: Vec<_> = skips::all(&conn)?
+        let skipped_rows: Vec<_> = skips::all(&store)?
             .into_iter()
             .map(|(person_id, d)| json!({ "person_id": person_id, "date": fmt_date(d) }))
             .collect();
@@ -711,13 +753,18 @@ impl Service {
         let tz: Tz = timezone
             .parse()
             .map_err(|_| TomError::Export(format!("Unknown timezone: {timezone}")))?;
-        let conn = self.conn();
-        let people_rows = people::list(&conn, true)?;
-        let meeting_rows = meetings::list_all(&conn)?;
+        let store = self.store();
+        let people_rows = people::list(&store, true)?;
+        let meeting_rows = meetings::list_all(&store)?;
         if meeting_rows.is_empty() {
             return Err(TomError::Export("No 1:1s to export yet".into()));
         }
-        xlsx::build_workbook(&people_rows, &meeting_rows, &tz)
+        // The columns are the union of the current schema and every key the
+        // meetings' frozen snapshots carry — a field a document does not have
+        // writes a blank cell. A schema warning does not stop the export: the
+        // file is written from whatever schema is readable, default included.
+        let (schema, _) = self.schema();
+        xlsx::build_workbook(&people_rows, &meeting_rows, &tz, &schema)
     }
 
     /// What a JSON backup would write, without writing a byte: row counts per
@@ -734,7 +781,7 @@ impl Service {
     /// confirmation, since "this replaces every row" lands harder next to the
     /// numbers it would replace.
     pub fn current_counts(&self) -> Result<TableCounts> {
-        repository::counts(&self.conn())
+        repository::counts(&self.store())
     }
 
     /// Where this database keeps its automatic pre-restore snapshot: `Some` only
@@ -765,7 +812,7 @@ impl Service {
         // of the last thing they really did replace).
         let backup = restore::parse(text)?;
         let backup_path = self.snapshot()?;
-        let counts = restore::apply(&self.conn(), &backup)?;
+        let counts = restore::apply(&self.store(), &backup)?;
         Ok(RestoreReport { counts, backup_path })
     }
 
@@ -843,9 +890,8 @@ pub struct DueEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{Cadence, EventKind};
+    use crate::domain::{Cadence, EventKind, MeetingField};
     use chrono::TimeZone;
-    use rusqlite::params;
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -863,6 +909,25 @@ mod tests {
         }
     }
 
+    /// The default schema's four fields with blank values — what a record
+    /// form starts from when the schema file says nothing.
+    fn default_fields() -> Vec<MeetingField> {
+        vec![
+            MeetingField { key: "roses".into(), label: "Roses".into(), email: true, value: String::new() },
+            MeetingField { key: "thorns".into(), label: "Thorns".into(), email: true, value: String::new() },
+            MeetingField { key: "help_needed".into(), label: "Help Needed".into(), email: true, value: String::new() },
+            MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: String::new() },
+        ]
+    }
+
+    /// The default four fields with a value written in Other Notes — the
+    /// shape most tests that say something in a note actually mean.
+    fn fields_with_other_notes(value: &str) -> Vec<MeetingField> {
+        let mut fields = default_fields();
+        fields[3].value = value.into();
+        fields
+    }
+
     /// A meeting draft shaped the way `draft` shapes a person: everything
     /// most tests never look at is blank, so each writes just the fields it
     /// asserts on and lets a `..` arm take the rest from here.
@@ -873,10 +938,7 @@ mod tests {
             duration_min: None,
             channel: None,
             summary: summary.into(),
-            roses_md: String::new(),
-            thorns_md: String::new(),
-            help_needed_md: String::new(),
-            other_notes_md: String::new(),
+            fields: default_fields(),
             new_action_items: vec![],
         }
     }
@@ -934,7 +996,7 @@ mod tests {
         let p = svc.create_person(&d).unwrap();
 
         let p = crate::repository::people::set_series(
-            &svc.conn(),
+            &svc.store(),
             p.id,
             Cadence::Biweekly,
             Some(date(2026, 7, 12)),
@@ -947,7 +1009,7 @@ mod tests {
 
         // No cadence is no series: the day and the time go with it.
         let p = crate::repository::people::set_series(
-            &svc.conn(),
+            &svc.store(),
             p.id,
             Cadence::None,
             Some(date(2026, 7, 12)),
@@ -961,7 +1023,7 @@ mod tests {
         // Unknown person is a refusal that writes nothing.
         assert!(matches!(
             crate::repository::people::set_series(
-                &svc.conn(),
+                &svc.store(),
                 4242,
                 Cadence::Weekly,
                 Some(date(2026, 7, 1)),
@@ -975,20 +1037,14 @@ mod tests {
     fn skips_are_idempotent_and_listable() {
         let svc = Service::open_in_memory().unwrap();
         let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
-        crate::repository::skips::skip(&svc.conn(), p.id, date(2026, 7, 9)).unwrap();
-        crate::repository::skips::skip(&svc.conn(), p.id, date(2026, 7, 9)).unwrap();
-        crate::repository::skips::skip(&svc.conn(), p.id, date(2026, 7, 16)).unwrap();
+        crate::repository::skips::skip(&svc.store(), p.id, date(2026, 7, 9)).unwrap();
+        crate::repository::skips::skip(&svc.store(), p.id, date(2026, 7, 9)).unwrap();
+        crate::repository::skips::skip(&svc.store(), p.id, date(2026, 7, 16)).unwrap();
 
-        let conn = svc.conn();
-        let mut stmt = conn
-            .prepare("SELECT date FROM person_skipped_dates WHERE person_id = ?1 ORDER BY date")
-            .unwrap();
-        let dates: Vec<String> = stmt
-            .query_map(rusqlite::params![p.id], |r| r.get(0))
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect();
-        assert_eq!(dates, vec!["2026-07-09".to_string(), "2026-07-16".to_string()]);
+        // Skipping the same day twice is the same decision made again: the
+        // markers hold one row per day, oldest first.
+        let dates = crate::repository::skips::dates_for(&svc.store(), p.id).unwrap();
+        assert_eq!(dates, vec![date(2026, 7, 9), date(2026, 7, 16)]);
     }
 
     // --- Composed reads: occurrences and real events ------------------------
@@ -1159,7 +1215,7 @@ mod tests {
         let p = svc.create_person(&draft("Ada", Cadence::Weekly)).unwrap();
         svc.skip_occurrence(p.id, date(2026, 7, 9)).unwrap();
         svc.skip_occurrence(p.id, date(2026, 7, 9)).unwrap();
-        let skipped = crate::repository::skips::dates_for(&svc.conn(), p.id).unwrap();
+        let skipped = crate::repository::skips::dates_for(&svc.store(), p.id).unwrap();
         assert_eq!(skipped, vec![date(2026, 7, 9)]);
     }
 
@@ -1209,7 +1265,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, TomError::Validation(_)), "{err:?}");
         // Nothing was written: no skip, no event.
-        assert!(crate::repository::skips::dates_for(&svc.conn(), ada.id).unwrap().is_empty());
+        assert!(crate::repository::skips::dates_for(&svc.store(), ada.id).unwrap().is_empty());
         assert!(svc
             .events_between(
                 Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0).unwrap(),
@@ -1451,14 +1507,15 @@ mod tests {
             .unwrap();
         assert_eq!(again.feed_id, ev.feed_id);
 
-        let local: i64 = svc
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM calendar_feeds WHERE source_kind = 'file' AND source = 'tom-local'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
+        // A second manual event joins the *same* built-in feed row — no
+        // duplicate: exactly one local feed exists, whatever the manual
+        // events.
+        let local = svc
+            .list_feeds()
+            .unwrap()
+            .iter()
+            .filter(|f| f.source == calendar::LOCAL_FEED_SOURCE)
+            .count();
         assert_eq!(local, 1);
         assert_eq!(svc.get_feed(ev.feed_id).unwrap().label, "TOM");
 
@@ -1507,20 +1564,16 @@ mod tests {
         assert_eq!(upcoming[0].start_at, base);
         assert_eq!(upcoming[0].end_at, None);
 
-        // An override (written by direct SQL here; `edit_event` is Task 2's
-        // door) replaces the reported times at every read…
+        // An override (written through `edit_event`, the door the app itself
+        // uses) replaces the reported times at every read…
         let moved = chrono::DateTime::parse_from_rfc3339("2027-05-20T09:00:00+00:00")
             .unwrap()
             .with_timezone(&Utc);
         let moved_end = chrono::DateTime::parse_from_rfc3339("2027-05-20T09:30:00+00:00")
             .unwrap()
             .with_timezone(&Utc);
-        svc.conn()
-            .execute(
-                "UPDATE calendar_events SET start_override_at = ?1, end_override_at = ?2",
-                params![crate::domain::fmt_dt(moved), crate::domain::fmt_dt(moved_end)],
-            )
-            .unwrap();
+        let event_id = svc.upcoming_events(400).unwrap()[0].id;
+        svc.edit_event(event_id, None, Some(moved), Some(moved_end)).unwrap();
         let upcoming = svc.upcoming_events(400).unwrap();
         assert_eq!((upcoming[0].start_at, upcoming[0].end_at), (moved, Some(moved_end)));
         let next = svc.next_event_for_person(ada.id).unwrap().unwrap();
@@ -1529,16 +1582,10 @@ mod tests {
         // …and the window filter speaks the effective time too: an event whose
         // override puts it in the past is out of the upcoming window even
         // though the feed's own value is still inside it.
-        svc.conn()
-            .execute(
-                "UPDATE calendar_events SET start_override_at = ?1",
-                params![crate::domain::fmt_dt(
-                    chrono::DateTime::parse_from_rfc3339("2025-01-01T09:00:00+00:00")
-                        .unwrap()
-                        .with_timezone(&Utc)
-                )],
-            )
-            .unwrap();
+        let past = chrono::DateTime::parse_from_rfc3339("2025-01-01T09:00:00+00:00")
+            .unwrap()
+            .with_timezone(&Utc);
+        svc.edit_event(event_id, None, Some(past), None).unwrap();
         assert!(svc.upcoming_events(400).unwrap().is_empty());
         assert!(svc.next_event_for_person(ada.id).unwrap().is_none());
     }
@@ -1627,14 +1674,13 @@ mod tests {
         svc.sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &feed(), None).unwrap();
         let after = svc.next_event_for_person(ada.id).unwrap().unwrap();
         assert_eq!((after.start_at, after.end_at), (moved, Some(moved_end)));
-        let base: String = svc
-            .conn()
-            .query_row(
-                "SELECT start_at FROM calendar_events WHERE id = ?1",
-                params![ev.id],
-                |r| r.get(0),
-            )
+        // The base column still holds what the feed said — the override is a
+        // separate key, not a rewrite of the feed's value, so the raw document
+        // is the only honest place to look.
+        let doc = crate::repository::find_by_id(&svc.store(), crate::db::CALENDAR_EVENTS, ev.id)
+            .unwrap()
             .unwrap();
+        let base: String = doc.get("start_at").unwrap().as_string().unwrap().to_string();
         assert_eq!(base, crate::domain::fmt_dt(at(2027, 6, 1, 14)));
     }
 
@@ -1672,16 +1718,13 @@ mod tests {
         // The person's own door reads through the assignment too: the next
         // 1:1 for Ada is this event even after the feed spoke again.
         assert_eq!(svc.next_event_for_person(ada.id).unwrap().map(|e| e.id), Some(ev.id));
-        // The feed's own match stands where the feed put it: still nobody.
-        let base: Option<i64> = svc
-            .conn()
-            .query_row(
-                "SELECT person_id FROM calendar_events WHERE id = ?1",
-                params![ev.id],
-                |r| r.get(0),
-            )
+        // The feed's own match stands where the feed put it: still nobody —
+        // read from the raw document, where the assignment cannot hide.
+        let doc = crate::repository::find_by_id(&svc.store(), crate::db::CALENDAR_EVENTS, ev.id)
+            .unwrap()
             .unwrap();
-        assert_eq!(base, None);
+        let base_person = crate::repository::get_opt_i64(&doc, "person_id").unwrap();
+        assert_eq!(base_person, None);
     }
 
     #[test]
@@ -1821,7 +1864,7 @@ mod tests {
         let m = svc
             .create_meeting(&MeetingDraft {
                 channel: Some("meet".into()),
-                other_notes_md: "notes".into(),
+                fields: fields_with_other_notes("notes"),
                 new_action_items: vec!["ship M2".into(), "   ".into()], // blank skipped
                 ..meeting(p.id, "first")
             })
@@ -1924,7 +1967,7 @@ mod tests {
         let m = svc
             .create_meeting(&MeetingDraft {
                 channel: Some("meet".into()),
-                other_notes_md: "notes".into(),
+                fields: fields_with_other_notes("notes"),
                 new_action_items: vec!["ship it".into()],
                 ..meeting(p.id, "kickoff")
             })
@@ -1985,7 +2028,7 @@ mod tests {
         d.notes = "loves coffee chats".into();
         let ada = svc.create_person(&d).unwrap();
         svc.create_meeting(&MeetingDraft {
-            other_notes_md: "ship the deck by friday".into(),
+            fields: fields_with_other_notes("ship the deck by friday"),
             new_action_items: vec!["send deck to bob".into()],
             ..meeting(ada.id, "Quarterly review")
         })
@@ -2011,6 +2054,33 @@ mod tests {
     }
 
     #[test]
+    fn the_snippet_draws_from_the_part_that_matched() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        // The UI suite's seed shape: the summary plus one note field
+        // carrying the word, the other three fields blank.
+        svc.create_meeting(&MeetingDraft {
+            fields: fields_with_other_notes("Talked about the revenue deck"),
+            ..meeting(ada.id, "Coffee chat")
+        })
+        .unwrap();
+
+        let r = svc.search("revenue", 10).unwrap();
+        // FTS5 indexed each column on its own and `snippet(-1)` drew from
+        // the column with the most matches; the scan picks the same part,
+        // so the summary and the blank fields do not leak into the snippet.
+        assert_eq!(r.meetings[0].snippet, "Talked about the <mark>revenue</mark> deck");
+
+        // A person's snippet comes from the matched column too — her name
+        // holds no part of the word.
+        let mut d = draft("Bob", Cadence::None);
+        d.notes = "Follows the revenue pipeline".into();
+        svc.create_person(&d).unwrap();
+        let r = svc.search("revenue", 10).unwrap();
+        assert_eq!(r.people[0].snippet, "Follows the <mark>revenue</mark> pipeline");
+    }
+
+    #[test]
     fn search_excludes_archived_people_but_keeps_history() {
         let svc = Service::open_in_memory().unwrap();
         let zoe = svc.create_person(&draft("Zoe", Cadence::None)).unwrap();
@@ -2027,7 +2097,7 @@ mod tests {
         let svc = Service::open_in_memory().unwrap();
         let p = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
         svc.create_meeting(&MeetingDraft {
-            other_notes_md: "deploy: v2!!".into(),
+            fields: fields_with_other_notes("deploy: v2!!"),
             ..meeting(p.id, "deploy party")
         })
         .unwrap();
@@ -2129,8 +2199,8 @@ mod tests {
         d.cadence_anchor = Some(date(2026, 7, 9));
         d.series_time = Some("10:30".into());
         let ada = svc.create_person(&d).unwrap();
-        crate::repository::skips::skip(&svc.conn(), ada.id, date(2026, 7, 16)).unwrap();
-        crate::repository::skips::skip(&svc.conn(), ada.id, date(2026, 7, 23)).unwrap();
+        crate::repository::skips::skip(&svc.store(), ada.id, date(2026, 7, 16)).unwrap();
+        crate::repository::skips::skip(&svc.store(), ada.id, date(2026, 7, 23)).unwrap();
 
         let exported = svc.export_json().unwrap();
         let v: serde_json::Value = serde_json::from_str(&exported).unwrap();
@@ -2148,15 +2218,7 @@ mod tests {
         assert_eq!(p.cadence, Cadence::Weekly);
         assert_eq!(p.cadence_anchor, Some(date(2026, 7, 9)));
         assert_eq!(p.series_time.as_deref(), Some("10:30"));
-        let conn = fresh.conn();
-        let mut stmt = conn
-            .prepare("SELECT date FROM person_skipped_dates WHERE person_id = ?1 ORDER BY date")
-            .unwrap();
-        let dates: Vec<String> = stmt
-            .query_map(rusqlite::params![ada.id], |r| r.get(0))
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect();
-        assert_eq!(dates, vec!["2026-07-16".to_string(), "2026-07-23".to_string()]);
+        let dates = crate::repository::skips::dates_for(&fresh.store(), ada.id).unwrap();
+        assert_eq!(dates, vec![date(2026, 7, 16), date(2026, 7, 23)]);
     }
 }

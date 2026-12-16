@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 
 use tom_core::domain::{Cadence, FeedSourceKind, Meeting};
 use tom_core::error::Result;
+use tom_core::schema::SchemaField;
 use tom_core::service::{ImportReport, MeetingDraft, PersonDraft, Service};
 
 /// One feed's result from `sync_feed`; owned here rather than in core because
@@ -104,6 +105,9 @@ pub enum Request {
     LastMeetingDate {
         person_id: i64,
     },
+    /// The 1:1 note fields' schema — the fields the record form builds a new
+    /// meeting from, plus the warning when a schema file could not be used.
+    GetSchema {},
 
     // Action items ------------------------------------------------------------
     CreateItem {
@@ -176,6 +180,14 @@ pub enum Request {
     SetUserEmail {
         #[serde(default)]
         email: Option<String>,
+    },
+    /// The chosen Obsidian vault folder, or null when nobody has chosen one —
+    /// TOM's 1:1 markdown export stays off until a folder is picked. A
+    /// settings read — like the address, outside the JSON backup.
+    ObsidianFolder {},
+    SetObsidianFolder {
+        #[serde(default)]
+        folder: Option<String>,
     },
     NextEventForPerson {
         person_id: i64,
@@ -315,6 +327,17 @@ fn wire<T: Serialize>(value: T) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
 }
 
+/// `get_schema`'s answer: the schema's fields — key, label, email, and no
+/// value, which belongs to a meeting's frozen snapshot — plus the warning the
+/// app shows when a schema file exists but could not be used. The warning is
+/// omitted when absent, so a healthy schema answers `{fields: …}` alone.
+#[derive(serde::Serialize)]
+struct SchemaReply {
+    fields: Vec<SchemaField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
+}
+
 /// Every callable method, one match arm each, in the order `Request` declares
 /// them. Results serialize straight into the envelope; `()` becomes JSON `null`.
 fn call(service: &Service, request: Request) -> Result<Value> {
@@ -352,6 +375,13 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         } => wire(service.list_meetings(person_id, offset, limit)?),
         ListRecentMeetings { limit } => wire(service.list_recent_meetings(limit)?),
         LastMeetingDate { person_id } => wire(service.last_meeting_date(person_id)?),
+        GetSchema {} => {
+            let (schema, warning) = service.schema();
+            wire(SchemaReply {
+                fields: schema.fields,
+                warning,
+            })
+        }
 
         CreateItem {
             person_id,
@@ -399,6 +429,11 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         UserEmail {} => wire(service.user_email()?),
         SetUserEmail { email } => {
             service.set_user_email(email.as_deref())?;
+            Ok(Value::Null)
+        }
+        ObsidianFolder {} => wire(service.obsidian_folder()?),
+        SetObsidianFolder { folder } => {
+            service.set_obsidian_folder(folder.as_deref())?;
             Ok(Value::Null)
         }
         NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),

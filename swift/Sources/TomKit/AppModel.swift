@@ -40,6 +40,14 @@ public final class AppModel: @unchecked Sendable {
     /// and the real model is only ever reached behind the protocol.
     public let launchAtLogin: any LaunchAtLogin
 
+    /// The Obsidian export's seam, injected at construction: the record and
+    /// edit saves sync through this one door, so every test hands it a fake
+    /// and the real engine — the folder choice and the bookmark included — is
+    /// only ever reached behind the protocol. Construction arms nothing: with
+    /// no folder chosen the engine answers silence, and a failed sync is a
+    /// published problem, never a failed save.
+    public let obsidianSync: any ObsidianSyncing
+
     /// The section on screen, or nil for nothing in particular — the rail
     /// needs a value to light up, and nil is the honest answer for the first
     /// beat and for any future window that shows no section at all.
@@ -259,7 +267,8 @@ public final class AppModel: @unchecked Sendable {
         now: @escaping @Sendable () -> Date = Date.init,
         notifierArming: any NotificationArming = SystemNotificationArming(),
         notesPolisher: any MeetingNotesPolisher = SystemNotesPolisher(),
-        launchAtLogin: any LaunchAtLogin = SystemLaunchAtLogin()
+        launchAtLogin: any LaunchAtLogin = SystemLaunchAtLogin(),
+        obsidianSync: (any ObsidianSyncing)? = nil
     ) {
         self.bridge = bridge
         self.service = service
@@ -267,6 +276,11 @@ public final class AppModel: @unchecked Sendable {
         self.reports = ReportQueue()
         self.notesPolisher = notesPolisher
         self.launchAtLogin = launchAtLogin
+        // The Obsidian engine is built on the service the same way the
+        // notifier is built on the scheduler: the seam takes a fake in tests,
+        // and the real engine rides the live database — no folder chosen, so
+        // it answers silence until the Settings tab says otherwise.
+        self.obsidianSync = obsidianSync ?? ObsidianSync(service: service)
         // The notifier rides the same scheduler and clock as the refresher:
         // one seam the tests can freeze, and construction arms nothing —
         // like the refresher, the first pass happens in `start()`.
@@ -661,7 +675,7 @@ public final class AppModel: @unchecked Sendable {
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
     /// instant) and the stored `updated_at` ride through from
     /// `getMeeting` — the store stamps that one itself — while the form's
-    /// fields land as sent: summary trimmed by the shared parse, the four
+    /// fields land as sent: summary trimmed by the shared parse, the
     /// note fields *raw* (passed untrimmed), a blanked channel stored as
     /// nil. Success says nothing; the sheet just goes away.
     @discardableResult
@@ -673,28 +687,49 @@ public final class AppModel: @unchecked Sendable {
         notes: MeetingNotes,
         occurredAt: Date
     ) throws -> Bool {
+        try saveMeeting(id: id, summary: summary, durationText: durationText, channel: channel,
+                        fieldValues: notes.fieldValues, occurredAt: occurredAt)
+    }
+
+    @discardableResult
+    public func saveMeeting(
+        id: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        fieldValues: [String: String],
+        occurredAt: Date
+    ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
         let stored = try service.getMeeting(id: id)
-        _ = try service.updateMeeting(
-            Meeting(
-                id: stored.id,
-                personId: stored.personId,
-                occurredAt: occurredAt,
-                durationMin: form.durationMin,
-                channel: form.channel,
-                summary: form.summary,
-                rosesMd: notes.roses,
-                thornsMd: notes.thorns,
-                helpNeededMd: notes.helpNeeded,
-                otherNotesMd: notes.otherNotes,
-                createdAt: stored.createdAt,
-                updatedAt: stored.updatedAt
-            )
-        )
+        var updated = stored
+        updated.occurredAt = occurredAt
+        updated.durationMin = form.durationMin
+        updated.channel = form.channel
+        updated.summary = form.summary
+        for index in updated.fields.indices {
+            let key = updated.fields[index].key
+            if let value = fieldValues[key] { updated.fields[index].value = value }
+        }
+        _ = try service.updateMeeting(updated)
         dataRevision += 1
+        // The Obsidian export's door, with the row as it stood in hand — the
+        // moved-file rule's raw material.
+        syncObsidianMeeting(id: stored.id, previous: stored)
         return true
+    }
+
+    /// Read once when the record form opens. Its warning belongs inside the
+    /// sheet; a later open re-reads the file and clears any previous warning.
+    public private(set) var schemaWarning: String?
+
+    public func recordFields() throws -> [MeetingField] {
+        schemaWarning = nil
+        let schema = try service.schema()
+        schemaWarning = schema.warning
+        return schema.fields.map { MeetingField(key: $0.key, label: $0.label, email: $0.email, value: "") }
     }
 
     /// The record screen's save: the same two guards in the same order —
@@ -702,7 +737,7 @@ public final class AppModel: @unchecked Sendable {
     /// speaking both refusals — and then `createMeeting` with the form's
     /// freshly typed item texts. Item rows trim and blanks drop before
     /// sending (the core also skips blanks, so the words that survive are
-    /// the same either way — the unit test names them). The four note
+    /// the same either way — the unit test names them). The note
     /// fields ride *raw*, as `saveMeeting`'s do; a blanked channel goes
     /// nil inside the shared parse. A refusal writes nothing and bumps
     /// nothing, so the sheet can stay open on the words; success says
@@ -717,27 +752,48 @@ public final class AppModel: @unchecked Sendable {
         occurredAt: Date,
         itemTexts: [String]
     ) throws -> Bool {
+        try recordMeeting(personId: personId, summary: summary, durationText: durationText,
+                          channel: channel, occurredAt: occurredAt, itemTexts: itemTexts,
+                          fieldValues: notes.fieldValues)
+    }
+
+    @discardableResult
+    public func recordMeeting(
+        personId: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        occurredAt: Date,
+        itemTexts: [String],
+        fields: [MeetingField]? = nil,
+        fieldValues: [String: String] = [:]
+    ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
         let items = itemTexts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        _ = try service.createMeeting(
+        var snapshot = try fields ?? recordFields()
+        for index in snapshot.indices {
+            if let value = fieldValues[snapshot[index].key] { snapshot[index].value = value }
+        }
+        let created = try service.createMeeting(
             draft: MeetingDraft(
                 personId: personId,
                 occurredAt: occurredAt,
                 durationMin: form.durationMin,
                 channel: form.channel,
                 summary: form.summary,
-                rosesMd: notes.roses,
-                thornsMd: notes.thorns,
-                helpNeededMd: notes.helpNeeded,
-                otherNotesMd: notes.otherNotes,
+                fields: snapshot,
                 newActionItems: items
             )
         )
         dataRevision += 1
+        // The Obsidian export's door: the recorded 1:1 rides into the vault
+        // right behind the row, nothing carried as previous — a record moves
+        // no file.
+        syncObsidianMeeting(id: created.id, previous: nil)
         return true
     }
 
@@ -747,6 +803,20 @@ public final class AppModel: @unchecked Sendable {
     public func deleteMeeting(id: Int64) throws {
         try service.deleteMeeting(id: id)
         dataRevision += 1
+    }
+
+    /// The Obsidian export's door: a successful save syncs that meeting, and
+    /// a failed sync is a published problem — the save itself already landed
+    /// in the database, and a vault that cannot be reached must never un-land
+    /// it. No folder chosen is silence, not a problem: the engine answers it
+    /// that way itself. A delete syncs nothing — the file is the user's to
+    /// keep, by their own choice.
+    private func syncObsidianMeeting(id: Int64, previous: Meeting?) {
+        do {
+            try obsidianSync.syncMeeting(id: id, previous: previous)
+        } catch {
+            publishProblem("Obsidian sync: \(error)")
+        }
     }
 
     /// The one sentence a batch of attempts tells: their lines with the
@@ -878,6 +948,10 @@ public struct MeetingNotes: Equatable, Sendable {
     public var thorns: String
     public var helpNeeded: String
     public var otherNotes: String
+
+    fileprivate var fieldValues: [String: String] {
+        ["roses": roses, "thorns": thorns, "help_needed": helpNeeded, "other_notes": otherNotes]
+    }
 
     public init(
         roses: String = "",

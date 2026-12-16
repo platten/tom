@@ -259,3 +259,42 @@ final class FakeScheduler: FeedScheduling, @unchecked Sendable {
         func cancel() { scheduler.cancel(index) }
     }
 }
+
+/// One sync a write door asked the Obsidian export for — the meeting's id
+/// and, for an edit, the row as it stood before.
+struct ObsidianSyncCall: Equatable {
+    let id: Int64
+    let previous: Meeting?
+}
+
+/// The Obsidian seam's fake: records what `recordMeeting` and `saveMeeting`
+/// asked it to sync, and scripts the throw the failing-vault path rides.
+/// `@unchecked Sendable` records the lock discipline: every field read or
+/// write happens under `lock`.
+final class FakeObsidianSync: ObsidianSyncing, @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [ObsidianSyncCall] = []
+    let thrown: Error?
+
+    init(thrown: Error? = nil) {
+        self.thrown = thrown
+    }
+
+    var synced: [ObsidianSyncCall] {
+        lock.lock()
+        defer { lock.unlock() }
+        return recorded
+    }
+
+    func syncMeeting(id: Int64, previous: Meeting?) throws {
+        if let thrown { throw thrown }
+        lock.lock()
+        defer { lock.unlock() }
+        recorded.append(ObsidianSyncCall(id: id, previous: previous))
+    }
+
+    func syncAll() throws -> Int {
+        if let thrown { throw thrown }
+        return 0
+    }
+}

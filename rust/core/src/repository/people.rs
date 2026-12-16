@@ -1,11 +1,18 @@
 use std::str::FromStr;
 
 use chrono::{NaiveDate, Utc};
-use rusqlite::{Connection, params};
+use nitrite::collection::Document;
+use nitrite::common::Value;
+use nitrite::errors::NitriteResult;
+use nitrite::filter::field;
 
-use crate::domain::{Cadence, Person, color_seed_for, fmt_date, fmt_dt, parse_date, parse_dt};
+use crate::db::{PEOPLE, Store, all_documents};
+use crate::domain::{Cadence, Person, color_seed_for, fmt_date, fmt_dt};
 use crate::error::{Result, TomError};
-use crate::repository::{clean_email, clean_opt, required_text};
+use crate::repository::{
+    clean_email, clean_opt, find_by_id, get_bool, get_doc, get_dt, get_i64, get_opt_date,
+    get_opt_str, get_str, next_id, nocase, put_opt_str, required_text,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,57 +38,60 @@ pub struct PersonDraft {
     pub notes: String,
 }
 
-pub(crate) const COLS: &str = "id, name, email, team, cadence, cadence_anchor, series_time, \
-                    color_seed, notes, is_archived, created_at, updated_at";
+/// A person as a stored document: every key set, absent optionals `Null` —
+/// the shape rule the whole store keeps.
+pub(crate) fn person_to_doc(p: &Person) -> NitriteResult<Document> {
+    let mut doc = Document::new();
+    doc.put("id", p.id)?;
+    doc.put("name", p.name.clone())?;
+    put_opt_str(&mut doc, "email", p.email.as_deref())?;
+    put_opt_str(&mut doc, "team", p.team.as_deref())?;
+    doc.put("cadence", p.cadence.as_str())?;
+    put_opt_str(&mut doc, "cadence_anchor", p.cadence_anchor.map(fmt_date).as_deref())?;
+    put_opt_str(&mut doc, "series_time", p.series_time.as_deref())?;
+    doc.put("color_seed", p.color_seed)?;
+    doc.put("notes", p.notes.clone())?;
+    doc.put("is_archived", p.is_archived)?;
+    doc.put("created_at", fmt_dt(p.created_at))?;
+    doc.put("updated_at", fmt_dt(p.updated_at))?;
+    Ok(doc)
+}
 
-/// One row of `COLS` read into a `Person`, by column name. Qualified selects
-/// report bare column names, so `search.rs`'s joined query shares this
-/// mapper; the column order now lives only in the SQL, and a transposed
-/// `String` and `Option<String>` can no longer compile into the wrong field.
-pub(crate) fn row_to_person(r: &rusqlite::Row) -> Result<Person> {
+/// A stored document read back into a `Person` — the old row mapper's shape,
+/// key for key.
+pub(crate) fn doc_to_person(doc: &Document) -> Result<Person> {
     Ok(Person {
-        id: r.get("id")?,
-        name: r.get("name")?,
-        email: r.get("email")?,
-        team: r.get("team")?,
-        cadence: Cadence::from_str(&r.get::<_, String>("cadence")?)?,
-        cadence_anchor: r
-            .get::<_, Option<String>>("cadence_anchor")?
-            .as_deref()
-            .map(parse_date)
-            .transpose()?,
-        series_time: r.get("series_time")?,
-        color_seed: r.get("color_seed")?,
-        notes: r.get("notes")?,
-        is_archived: r.get("is_archived")?,
-        created_at: parse_dt(&r.get::<_, String>("created_at")?)?,
-        updated_at: parse_dt(&r.get::<_, String>("updated_at")?)?,
+        id: get_i64(doc, "id")?,
+        name: get_str(doc, "name")?,
+        email: get_opt_str(doc, "email")?,
+        team: get_opt_str(doc, "team")?,
+        cadence: Cadence::from_str(&get_str(doc, "cadence")?)?,
+        cadence_anchor: get_opt_date(doc, "cadence_anchor")?,
+        series_time: get_opt_str(doc, "series_time")?,
+        color_seed: get_i64(doc, "color_seed")?,
+        notes: get_str(doc, "notes")?,
+        is_archived: get_bool(doc, "is_archived")?,
+        created_at: get_dt(doc, "created_at")?,
+        updated_at: get_dt(doc, "updated_at")?,
     })
 }
 
-fn fetch_all(conn: &Connection, sql: &str, limit_params: &[&dyn rusqlite::ToSql]) -> Result<Vec<Person>> {
-    let mut stmt = conn.prepare(sql)?;
-    let rows = stmt.query_and_then(rusqlite::params_from_iter(limit_params.iter()), row_to_person)?;
-    // query_and_then folds stepping errors into the mapper's own through
-    // `TomError`'s From<rusqlite::Error>, so one collect gathers both kinds.
-    rows.collect()
+pub fn list(store: &Store, include_archived: bool) -> Result<Vec<Person>> {
+    let mut people = all_documents(store, PEOPLE)?
+        .iter()
+        .map(doc_to_person)
+        .collect::<Result<Vec<_>>>()?;
+    if !include_archived {
+        people.retain(|p| !p.is_archived);
+    }
+    // `ORDER BY name COLLATE NOCASE` — the same ASCII fold, ties left in
+    // storage order the way the old rowid order left them.
+    people.sort_by(|a, b| nocase(&a.name).cmp(&nocase(&b.name)));
+    Ok(people)
 }
 
-fn select_sql(where_clause: &str) -> String {
-    format!("SELECT {COLS} FROM people {where_clause} ORDER BY name COLLATE NOCASE")
-}
-
-pub fn list(conn: &Connection, include_archived: bool) -> Result<Vec<Person>> {
-    let sql = select_sql(if include_archived { "" } else { "WHERE is_archived = 0" });
-    fetch_all(conn, &sql, &[])
-}
-
-pub fn get(conn: &Connection, id: i64) -> Result<Person> {
-    let sql = select_sql("WHERE id = ?1");
-    fetch_all(conn, &sql, &[&id])?
-        .into_iter()
-        .next()
-        .ok_or(TomError::NotFound { entity: "person", id })
+pub fn get(store: &Store, id: i64) -> Result<Person> {
+    Ok(doc_to_person(&get_doc(store, PEOPLE, id, "person")?)?)
 }
 
 /// Name, email, team, cadence anchor, and series time, ready to store.
@@ -131,68 +141,61 @@ fn normalize(draft: &PersonDraft) -> Result<Normalized> {
     ))
 }
 
-pub fn create(conn: &Connection, draft: &PersonDraft) -> Result<Person> {
-    let (name, email, team, anchor, series_time) = normalize(draft)?;
+pub fn create(store: &Store, draft: &PersonDraft) -> Result<Person> {
+    let (name, email, team, _anchor, series_time) = normalize(draft)?;
     let now = Utc::now();
-    conn.execute(
-        "INSERT INTO people (name, email, team, cadence, cadence_anchor, series_time, color_seed,
-                             notes, is_archived, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?10)",
-        params![name, email, team, draft.cadence.as_str(), anchor, series_time,
-                color_seed_for(&name), draft.notes, fmt_dt(now), fmt_dt(now)],
-    )?;
-    get(conn, conn.last_insert_rowid())
+    let id = next_id(store, PEOPLE)?;
+    // Built as a `Person` first so the document shape lives in one place
+    // (`person_to_doc`); the anchor rides its original date and is formatted
+    // on the way in, exactly as a read formats it on the way out.
+    let person = Person {
+        id,
+        name: name.clone(),
+        email,
+        team,
+        cadence: draft.cadence,
+        cadence_anchor: draft.cadence_anchor,
+        series_time,
+        color_seed: color_seed_for(&name),
+        notes: draft.notes.clone(),
+        is_archived: false,
+        created_at: now,
+        updated_at: now,
+    };
+    store.collection(PEOPLE)?.insert(person_to_doc(&person)?)?;
+    get(store, id)
 }
 
-pub fn update(conn: &Connection, id: i64, draft: &PersonDraft) -> Result<Person> {
+pub fn update(store: &Store, id: i64, draft: &PersonDraft) -> Result<Person> {
     let (name, email, team, anchor, series_time) = normalize(draft)?;
-    let now = Utc::now();
-    let n = conn.execute(
-        "UPDATE people SET name = ?1, email = ?2, team = ?3, cadence = ?4, cadence_anchor = ?5,
-                series_time = ?6, color_seed = ?7, notes = ?8, updated_at = ?9
-         WHERE id = ?10",
-        params![name, email, team, draft.cadence.as_str(), anchor, series_time,
-                color_seed_for(&name), draft.notes, fmt_dt(now), id],
-    )?;
-    if n == 0 {
+    // The old `UPDATE ... SET` list, key for key — merge semantics mean a
+    // partial document updates exactly these keys and leaves the rest
+    // (id, created_at, is_archived) as they stand. The seed is computed
+    // before `name` moves into the document below.
+    let color_seed = color_seed_for(&name);
+    let mut update = Document::new();
+    update.put("name", name)?;
+    put_opt_str(&mut update, "email", email.as_deref())?;
+    put_opt_str(&mut update, "team", team.as_deref())?;
+    update.put("cadence", draft.cadence.as_str())?;
+    put_opt_str(&mut update, "cadence_anchor", anchor.as_deref())?;
+    put_opt_str(&mut update, "series_time", series_time.as_deref())?;
+    update.put("color_seed", color_seed)?;
+    update.put("notes", draft.notes.clone())?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(PEOPLE)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
         return Err(TomError::NotFound { entity: "person", id });
     }
-    get(conn, id)
-}
-
-/// Re-inserting a backed-up row: its own id, its own colour seed, its own
-/// timestamps — everything `create` *derives* (seed from the name, `now` for
-/// both timestamps) is taken as given, because a backup carries history rather
-/// than creating it. Shape checking is `service::restore`'s job.
-pub fn restore(conn: &Connection, p: &Person) -> Result<()> {
-    conn.execute(
-        "INSERT INTO people (id, name, email, team, cadence, cadence_anchor, series_time,
-                             color_seed, notes, is_archived, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![
-            p.id,
-            p.name,
-            p.email,
-            p.team,
-            p.cadence.as_str(),
-            p.cadence_anchor.map(fmt_date),
-            p.series_time,
-            p.color_seed,
-            p.notes,
-            i64::from(p.is_archived),
-            fmt_dt(p.created_at),
-            fmt_dt(p.updated_at)
-        ],
-    )?;
-    Ok(())
+    get(store, id)
 }
 
 /// One fixed point of the series: its cadence, its start day, its hour.
-/// `Cadence::None` writes NULL for both the anchor and the time — no cadence
+/// `Cadence::None` writes Null for both the anchor and the time — no cadence
 /// is no series, and leaving stale values behind would schedule a meeting the
 /// person no longer has.
 pub fn set_series(
-    conn: &Connection,
+    store: &Store,
     person_id: i64,
     cadence: Cadence,
     anchor: Option<NaiveDate>,
@@ -202,50 +205,45 @@ pub fn set_series(
         Cadence::None => (None, None),
         _ => (anchor, series_time),
     };
-    let n = conn.execute(
-        "UPDATE people SET cadence = ?1, cadence_anchor = ?2, series_time = ?3, updated_at = ?4
-         WHERE id = ?5",
-        params![
-            cadence.as_str(),
-            anchor.map(fmt_date),
-            series_time,
-            fmt_dt(Utc::now()),
-            person_id
-        ],
-    )?;
-    if n == 0 {
+    let mut update = Document::new();
+    update.put("cadence", cadence.as_str())?;
+    put_opt_str(&mut update, "cadence_anchor", anchor.map(fmt_date).as_deref())?;
+    put_opt_str(&mut update, "series_time", series_time.as_deref())?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(PEOPLE)?.update(field("id").eq(person_id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
         return Err(TomError::NotFound { entity: "person", id: person_id });
     }
-    get(conn, person_id)
+    get(store, person_id)
 }
 
-pub fn set_archived(conn: &Connection, id: i64, archived: bool) -> Result<()> {
-    let n = conn.execute(
-        "UPDATE people SET is_archived = ?1, updated_at = ?2 WHERE id = ?3",
-        params![i64::from(archived), fmt_dt(Utc::now()), id],
-    )?;
-    if n == 0 {
+pub fn set_archived(store: &Store, id: i64, archived: bool) -> Result<()> {
+    let mut update = Document::new();
+    update.put("is_archived", archived)?;
+    update.put("updated_at", fmt_dt(Utc::now()))?;
+    let result = store.collection(PEOPLE)?.update(field("id").eq(id), &update)?;
+    if result.affected_nitrite_ids().is_empty() {
         return Err(TomError::NotFound { entity: "person", id });
     }
     Ok(())
 }
 
-/// Convenience for the UI/tests: `id` of a person by exact (case-insensitive) name.
-pub fn find_by_name(conn: &Connection, name: &str) -> Result<Option<i64>> {
-    match conn.query_row(
-        "SELECT id FROM people WHERE lower(name) = lower(?1)",
-        params![name.trim()],
-        |r| r.get::<_, i64>(0),
-    ) {
-        Ok(id) => Ok(Some(id)),
-        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-        Err(e) => Err(e.into()),
+/// Convenience for the UI/tests: `id` of a person by exact (case-insensitive)
+/// name — the same ASCII fold `COLLATE NOCASE` used.
+pub fn find_by_name(store: &Store, name: &str) -> Result<Option<i64>> {
+    let wanted = nocase(name.trim());
+    for doc in all_documents(store, PEOPLE)? {
+        if let Ok(Value::String(n)) = doc.get("name") {
+            if nocase(&n) == wanted {
+                if let Ok(Value::I64(id)) = doc.get("id") {
+                    return Ok(Some(id));
+                }
+            }
+        }
     }
+    Ok(None)
 }
 
-pub fn person_exists(conn: &Connection, id: i64) -> Result<bool> {
-    Ok(conn
-        .query_row("SELECT 1 FROM people WHERE id = ?1", params![id], |r| r.get::<_, i64>(0))
-        .is_ok())
+pub fn person_exists(store: &Store, id: i64) -> Result<bool> {
+    Ok(find_by_id(store, PEOPLE, id)?.is_some())
 }
-

@@ -19,6 +19,19 @@ final class RecapDraftTests: XCTestCase {
         return Calendar.current.date(from: components)!
     }
 
+    func testCustomRecapUsesOnlyNonblankOptedInFieldsInSnapshotOrder() {
+        let fields = [
+            MeetingField(key: "decisions", label: "Decisions & Plans", email: true, value: "**Ship**"),
+            MeetingField(key: "roses", label: "Private Wins", email: false, value: "private"),
+            MeetingField(key: "blank", label: "Blank", email: true, value: " \n"),
+            MeetingField(key: "other_notes", label: "Follow-up", email: true, value: "Call Ada"),
+        ]
+        let draft = makeRecapDraft(fields: fields, personName: "Ada", occurredAt: Date())
+        XCTAssertEqual(draft?.body, "<h2>Decisions &amp; Plans</h2>\n<p><strong>Ship</strong></p>\n<h2>Follow-up</h2>\n<p>Call Ada</p>")
+        XCTAssertEqual(recapBody(fields: fields), "Decisions & Plans\nShip\n\nFollow-up\nCall Ada")
+        XCTAssertNil(makeRecapDraft(fields: Array(fields[1...2]), personName: "Ada", occurredAt: Date()))
+    }
+
     // MARK: The draft
 
     func testTheDraftOrdersHeadingsAsTomOwnsThem() {

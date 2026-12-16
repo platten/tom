@@ -11,18 +11,43 @@ use rust_xlsxwriter::{Format, Workbook};
 
 use crate::domain::{Meeting, Person};
 use crate::error::Result;
+use crate::schema::Schema;
 
-const HEADERS: [&str; 9] = [
+/// The columns every sheet has before the note fields: the 1:1's own facts.
+const FIXED_HEADERS: [&str; 5] = [
     "Date",
     "Time",
     "Summary",
     "Duration (min)",
     "Channel",
-    "Roses",
-    "Thorns",
-    "Help Needed",
-    "Other Notes",
 ];
+
+/// The note columns, as `(header, field key)` pairs: one per schema field,
+/// in schema order, then one per key the meetings' frozen snapshots carry
+/// that the schema does not know — the union, so no recorded value is ever
+/// dropped from the sheet. A schema key is headed by the schema's label; an
+/// extra key by the frozen label of the first meeting (oldest first) that
+/// carries it, because that is the only label that key ever had.
+fn field_columns(schema: &Schema, meetings: &[Meeting]) -> Vec<(String, String)> {
+    let mut cols: Vec<(String, String)> = schema
+        .fields
+        .iter()
+        .map(|f| (f.label.clone(), f.key.clone()))
+        .collect();
+    let mut seen: std::collections::HashSet<String> =
+        schema.fields.iter().map(|f| f.key.clone()).collect();
+    // First-seen order follows the rows' own order: oldest meeting first.
+    let mut ordered: Vec<&Meeting> = meetings.iter().collect();
+    ordered.sort_by(|a, b| a.occurred_at.cmp(&b.occurred_at).then(a.id.cmp(&b.id)));
+    for m in ordered {
+        for f in &m.fields {
+            if seen.insert(f.key.clone()) {
+                cols.push((f.label.clone(), f.key.clone()));
+            }
+        }
+    }
+    cols
+}
 
 /// A person's name as a sheet name: Excel allows no `[]:*?/\`, caps the name
 /// at 31 characters, and will not take a name that reads empty.
@@ -70,10 +95,12 @@ pub(crate) fn build_workbook(
     people: &[Person],
     meetings: &[Meeting],
     tz: &Tz,
+    schema: &Schema,
 ) -> Result<Vec<u8>> {
     let mut workbook = Workbook::new();
     let bold = Format::new().set_bold();
     let blank = Format::new();
+    let cols = field_columns(schema, meetings);
 
     // Sheet order is the sanitized name's — what the user sees — with the
     // person's id breaking a tie the names cannot.
@@ -91,8 +118,11 @@ pub(crate) fn build_workbook(
     let mut used = std::collections::HashSet::new();
     for (person, name) in sheets {
         let worksheet = workbook.add_worksheet().set_name(unique_name(&name, &mut used))?;
-        for (col, header) in HEADERS.iter().enumerate() {
+        for (col, header) in FIXED_HEADERS.iter().enumerate() {
             worksheet.write_with_format(0, col as u16, *header, &bold)?;
+        }
+        for (i, (header, _)) in cols.iter().enumerate() {
+            worksheet.write_with_format(0, (FIXED_HEADERS.len() + i) as u16, header, &bold)?;
         }
         let mut rows: Vec<&Meeting> = meetings
             .iter()
@@ -116,10 +146,18 @@ pub(crate) fn build_workbook(
                 Some(c) => worksheet.write_string(row, 4, c)?,
                 None => worksheet.write_blank(row, 4, &blank)?,
             };
-            worksheet.write_string(row, 5, &m.roses_md)?;
-            worksheet.write_string(row, 6, &m.thorns_md)?;
-            worksheet.write_string(row, 7, &m.help_needed_md)?;
-            worksheet.write_string(row, 8, &m.other_notes_md)?;
+            for (i, (_, key)) in cols.iter().enumerate() {
+                let col = (FIXED_HEADERS.len() + i) as u16;
+                // The column is the union's, the row is the meeting's: a
+                // field the meeting never recorded writes a blank cell.
+                let value = m
+                    .fields
+                    .iter()
+                    .find(|f| f.key == *key)
+                    .map(|f| f.value.as_str())
+                    .unwrap_or("");
+                worksheet.write_string(row, col, value)?;
+            }
         }
     }
     Ok(workbook.save_to_buffer()?)
@@ -127,7 +165,7 @@ pub(crate) fn build_workbook(
 
 #[cfg(test)]
 mod tests {
-    use crate::domain::{Cadence, parse_dt};
+    use crate::domain::{Cadence, MeetingField, parse_dt};
     use crate::repository::meetings::MeetingDraft;
     use crate::repository::people::PersonDraft;
     use crate::service::Service;
@@ -162,10 +200,12 @@ mod tests {
             duration_min: duration,
             channel: channel.map(str::to_string),
             summary: summary.into(),
-            roses_md: String::new(),
-            thorns_md: String::new(),
-            help_needed_md: String::new(),
-            other_notes_md: notes.into(),
+            fields: vec![
+                MeetingField { key: "roses".into(), label: "Roses".into(), email: true, value: String::new() },
+                MeetingField { key: "thorns".into(), label: "Thorns".into(), email: true, value: String::new() },
+                MeetingField { key: "help_needed".into(), label: "Help Needed".into(), email: true, value: String::new() },
+                MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: notes.into() },
+            ],
             new_action_items: vec![],
         })
         .unwrap();
@@ -319,6 +359,57 @@ mod tests {
         let row = &rows(&bytes, "Ada")[1];
         assert_eq!(row[8], notes);
         assert_eq!(&row[5..8], ["", "", ""]);
+    }
+
+    #[test]
+    fn a_key_the_schema_does_not_know_gets_its_own_blank_filled_column() {
+        // The union: a key the current schema does not know, but the
+        // meetings' frozen snapshots do, still reaches the sheet — headed by
+        // the frozen label the recording carried — and a meeting that does
+        // not carry the key writes a blank cell in it.
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        let bob = person(&svc, "Bob");
+
+        // Ada's meeting was recorded under a hand-edited schema: a "wins"
+        // field the default schema has never heard of, with its own label.
+        svc.create_meeting(&MeetingDraft {
+            person_id: ada,
+            occurred_at: parse_dt("2026-11-10T10:30:00Z").unwrap(),
+            duration_min: None,
+            channel: None,
+            summary: "Ada sync".into(),
+            fields: vec![
+                MeetingField { key: "wins".into(), label: "Wins".into(), email: true, value: "shipped".into() },
+                MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: "all good".into() },
+            ],
+            new_action_items: vec![],
+        })
+        .unwrap();
+        // Bob's meeting carries the default fields, none of them "wins".
+        meeting(&svc, bob, "2026-11-12T15:00:00Z", None, None, "B sync", "hi");
+
+        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        // Schema order first, then the unknown key's own column.
+        assert_eq!(
+            rows(&bytes, "Ada")[0],
+            vec![
+                "Date", "Time", "Summary", "Duration (min)", "Channel", "Roses", "Thorns",
+                "Help Needed", "Other Notes", "Wins"
+            ]
+        );
+        // Ada's values land under their own columns — and under the default
+        // four her meeting never recorded, the cells are blank.
+        assert_eq!(
+            rows(&bytes, "Ada")[1],
+            vec!["2026-11-10", "10:30", "Ada sync", "", "", "", "", "", "all good", "shipped"]
+        );
+        // Bob's meeting has no "wins" field: its cell in that column is
+        // blank, and no value spills into a neighbouring column.
+        assert_eq!(
+            rows(&bytes, "Bob")[1],
+            vec!["2026-11-12", "15:00", "B sync", "", "", "", "", "", "hi", ""]
+        );
     }
 
     #[test]

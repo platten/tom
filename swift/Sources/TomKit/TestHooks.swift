@@ -8,7 +8,7 @@ import Foundation
 // builds — release TOM never reads them (`#if DEBUG` around the enum is what
 // makes an accidental dependency a compile error there, not a silent hook).
 public enum TestHooks {
-    /// Directory to hold `tom.db` instead of `<home>/.tom`; created when the
+    /// Directory to hold the Nitrite store instead of `<home>/.tom`; created when the
     /// database opens if it is not there yet.
     public static var dbDirectory: String? {
         ProcessInfo.processInfo.environment["TOM_TEST_DB_DIR"]

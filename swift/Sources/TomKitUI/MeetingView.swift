@@ -100,28 +100,23 @@ struct MeetingView: View {
         self.onEdit = onEdit
     }
 
-    /// The door's gate: at least one of the three note fields must carry a
-    /// non-blank value — a meeting whose only words are Other Notes gets no
-    /// recap, because the recap is built from these three fields and nothing
-    /// else. Blank means whitespace-only too.
     static func recapEnabled(roses: String, thorns: String, helpNeeded: String) -> Bool {
-        ![roses, thorns, helpNeeded].allSatisfy {
-            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded).hasContent
     }
 
-    /// The gate over the loaded meeting — the email row's branch and the
-    /// debug walk's activation share this one predicate. The walk dispatches
-    /// a stop without checking availability (`FocusWalkModifier` fires
-    /// `activate` on its tick), so a closed door must be guarded there too:
-    /// otherwise the walk would open the email for an Other Notes-only
-    /// meeting, or one still loading.
+    /// The email row and the debug walk share the same eligibility rule.
     private var recapDoorOpen: Bool {
-        Self.recapEnabled(
-            roses: meeting?.rosesMd ?? "",
-            thorns: meeting?.thornsMd ?? "",
-            helpNeeded: meeting?.helpNeededMd ?? ""
-        )
+        RecapSections(fields: meeting?.fields ?? []).hasContent
+    }
+
+    private func recapClosedReason(fields: [MeetingField]) -> String {
+        let sections = RecapSections(fields: fields)
+        if sections.fields.map(\.label) == ["Roses", "Thorns", "Help Needed"] {
+            return Self.recapClosedReason
+        }
+        return sections.fields.isEmpty
+            ? "Nothing to recap — no note fields are marked for email."
+            : "Nothing to recap — the note fields marked for email are all blank."
     }
 
     // MARK: - The pinned statics (RecapExposureRulesTests)
@@ -192,32 +187,14 @@ struct MeetingView: View {
                 // `Section(…)` form headers: a heading-traited form header
                 // vends no accessibility value on macOS (TomStyle's recorded
                 // finding), and the flow test reads these titles by value.
-                if !meeting.rosesMd.isEmpty {
+                let visible = meeting.fields.filter(\.hasNote)
+                ForEach(visible, id: \.key) { field in
                     Section {
-                        SectionHeader("Roses (wins, things going well)")
-                        MarkdownText(meeting.rosesMd)
+                        SectionHeader(field.noteHeading)
+                        MarkdownText(field.value)
                     }
                 }
-                if !meeting.thornsMd.isEmpty {
-                    Section {
-                        SectionHeader("Thorns (challenges, frustrations, blockers)")
-                        MarkdownText(meeting.thornsMd)
-                    }
-                }
-                if !meeting.helpNeededMd.isEmpty {
-                    Section {
-                        SectionHeader("Help Needed (support requested)")
-                        MarkdownText(meeting.helpNeededMd)
-                    }
-                }
-                if !meeting.otherNotesMd.isEmpty {
-                    Section {
-                        SectionHeader("Other Notes")
-                        MarkdownText(meeting.otherNotesMd)
-                    }
-                }
-                if meeting.rosesMd.isEmpty && meeting.thornsMd.isEmpty
-                    && meeting.helpNeededMd.isEmpty && meeting.otherNotesMd.isEmpty {
+                if visible.isEmpty {
                     Section {
                         Text("No notes recorded.")
                             .font(.callout)
@@ -252,7 +229,7 @@ struct MeetingView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text(Self.recapClosedReason)
+                        Text(recapClosedReason(fields: meeting.fields))
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -361,7 +338,7 @@ struct MeetingView: View {
         dismiss()
     }
 
-    /// The compose hand-off: `makeRecapDraft` over the three stored fields,
+    /// The compose hand-off: `makeRecapDraft` over the opted-in stored fields,
     /// the person's email prefilled (blank or missing is no recipient —
     /// compose still opens and Mail is the editor), the user's own address
     /// from Settings on the CC line (read fresh here, and blank or unreadable
@@ -390,9 +367,7 @@ struct MeetingView: View {
         guard composeHandoff == nil else { return }
         guard recapDoorOpen, let meeting else { return }
         guard let draft = makeRecapDraft(
-            roses: meeting.rosesMd,
-            thorns: meeting.thornsMd,
-            helpNeeded: meeting.helpNeededMd,
+            fields: meeting.fields,
             personName: target.personName,
             occurredAt: meeting.occurredAt
         ) else { return }
@@ -410,11 +385,7 @@ struct MeetingView: View {
         // web compose URL instead — To, Cc, Subject and the body as plain
         // text, the same trade Copy Recap makes.
         if ComposeHandoff.isWebMailClient(ComposeHandoff.mailClientBundleID()) {
-            let body = recapBody(
-                roses: meeting.rosesMd,
-                thorns: meeting.thornsMd,
-                helpNeeded: meeting.helpNeededMd
-            )
+            let body = recapBody(fields: meeting.fields)
             if let url = ComposeHandoff.webComposeURL(
                 to: Self.emailRecipients(target.personEmail).first,
                 cc: cc,
@@ -454,11 +425,7 @@ struct MeetingView: View {
     /// and the app's report banners ride beneath it.
     private func copyRecap() {
         guard recapDoorOpen, let meeting else { return }
-        let body = recapBody(
-            roses: meeting.rosesMd,
-            thorns: meeting.thornsMd,
-            helpNeeded: meeting.helpNeededMd
-        )
+        let body = recapBody(fields: meeting.fields)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(body, forType: .string)
