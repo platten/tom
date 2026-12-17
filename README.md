@@ -164,8 +164,10 @@ From **File** you can export the whole database as a JSON backup (`⌘E`) and
 restore from one (`⌘O`) — a restore previews the counts before it writes and
 leaves an *Undo the last restore* card behind, so it's reversible. **Export
 1:1s…** (`⌘⇧E`) writes your saved meetings to an Excel workbook, one sheet per
-person. Each sheet includes columns for the current schema and fields from
-older meetings; a meeting without a field has an empty cell.
+person. The export can be restricted to a date range — the range is optional,
+and unless you choose a span everything is exported. Each sheet includes
+columns for the current schema and fields from older meetings; a meeting
+without a field has an empty cell.
 
 ## Building from source
 
