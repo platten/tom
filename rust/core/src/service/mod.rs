@@ -834,16 +834,58 @@ impl Service {
     /// caller's, sent as an IANA identifier: the core stores UTC and has no
     /// local zone of its own, so "the user's time" cannot be known here. The
     /// bytes cross the bridge base64-encoded; the refusals are one-sentence
-    /// user text — no meetings at all, or a zone the core does not know.
-    pub fn export_meetings_xlsx(&self, timezone: &str) -> Result<Vec<u8>> {
+    /// user text — no meetings at all, a zone the core does not know, or a
+    /// range the caller asked for that matched nothing.
+    ///
+    /// `from`/`to` are the optional local-day range: a meeting is in when the
+    /// day the sheet prints for it — its stored instant rendered in
+    /// `timezone` — falls inside `[from, to]`, both ends inclusive; a
+    /// one-sided range is open at the missing end. The range refusals run
+    /// before any data is read: a reversed or future range is refused
+    /// whatever the database holds.
+    pub fn export_meetings_xlsx(
+        &self,
+        timezone: &str,
+        from: Option<NaiveDate>,
+        to: Option<NaiveDate>,
+    ) -> Result<Vec<u8>> {
         let tz: Tz = timezone
             .parse()
             .map_err(|_| TomError::Export(format!("Unknown timezone: {timezone}")))?;
+        // The range refusals run before the data reads: a bad range is bad
+        // whatever the database holds.
+        if let (Some(f), Some(t)) = (from, to) {
+            if f > t {
+                return Err(TomError::Export("The start date is after the end date".into()));
+            }
+        }
+        let today = Utc::now().with_timezone(&tz).date_naive();
+        if from.is_some_and(|f| f > today) || to.is_some_and(|t| t > today) {
+            return Err(TomError::Export("Dates cannot be in the future".into()));
+        }
         let store = self.store();
         let people_rows = people::list(&store, true)?;
         let meeting_rows = meetings::list_all(&store)?;
         if meeting_rows.is_empty() {
             return Err(TomError::Export("No 1:1s to export yet".into()));
+        }
+        let range_given = from.is_some() || to.is_some();
+        let meeting_rows: Vec<_> = if range_given {
+            // Open at the missing end: an unbounded end is the whole table.
+            let lo = from.unwrap_or(NaiveDate::MIN);
+            let hi = to.unwrap_or(NaiveDate::MAX);
+            meeting_rows
+                .into_iter()
+                .filter(|m| {
+                    let day = m.occurred_at.with_timezone(&tz).date_naive();
+                    day >= lo && day <= hi
+                })
+                .collect()
+        } else {
+            meeting_rows
+        };
+        if range_given && meeting_rows.is_empty() {
+            return Err(TomError::Export("No 1:1s in the selected date range".into()));
         }
         // The columns are the union of the current schema and every key the
         // meetings' frozen snapshots carry — a field a document does not have
