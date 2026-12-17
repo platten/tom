@@ -207,6 +207,17 @@ internal enum TomIdentifiers {
     static let search = "search"
     static let export = "export"
     static let exportMeetings = "export-meetings"
+    // The export sheet: the range switch, the two pickers, and Export —
+    // plus the walk's two value stops, the `addToday` precedent (no visible
+    // control carries them: a `DatePicker` has no editable leaf for the
+    // walk to stand on, and the walk needs stops that say "the range was
+    // set" without a mouse).
+    static let exportRange = "export-range"
+    static let exportFrom = "export-from"
+    static let exportTo = "export-to"
+    static let exportGo = "export-go"
+    static let rangeRecentWeek = "range-recent-week"
+    static let rangeAncient = "range-ancient"
     static let restoreBackup = "restore-backup"
     static let restoreConfirm = "restore-confirm"
     static let restoreDialog = "restore-dialog"

@@ -141,6 +141,12 @@ public struct TomRootView: View {
         .sheet(isPresented: $model.personFormPresented) {
             PersonFormView(model: model)
         }
+        // The export sheet — the Excel export's optional date range, the one
+        // flag both doors agree on. Its Export button runs the flow below;
+        // Cancel dismisses without attempting anything.
+        .sheet(isPresented: $model.exportSheetPresented) {
+            ExportMeetingsSheet(model: model)
+        }
         // The restore/undo confirmation — the shell hosts it exactly like the
         // person form (one sheet, two doors: the floor claim behind ⌘O and
         // the due screen's undo card), and it is `item:` rather than
@@ -199,20 +205,34 @@ public struct TomRootView: View {
         }
     }
 
-    /// The Excel export flow, the mirror of `runExportBackup` for the
-    /// workbook door: called from both doors (the toolbar button here and the
-    /// floor claim behind the menu and ⌘⇧E in the app entry point). Three
-    /// differences from the backup's flow, the rest the same sentences and
-    /// the same panel rules — the call hands back the file's *bytes* (the
-    /// core built the workbook; the timezone is the machine's own, because
-    /// the core stores UTC and has no local zone of its own), the panel
-    /// proposes the workbook's stamped name, and the write is a `Data`
-    /// write. No 1:1s saved: the core's refusal is a published problem, and
-    /// the panel never opens.
+    /// The Excel export's door: the toolbar button here and the floor claim
+    /// behind the menu and ⌘⇧E in the app entry point both call this, and
+    /// it sets the one flag both doors and the sheet agree on — the sheet
+    /// owns the range choice, and its Export button runs the flow below
+    /// (one flow, two doors, the way the backup's is).
     public static func runExportMeetingsXlsx(model: AppModel) {
+        model.exportSheetPresented = true
+    }
+
+    /// The Excel export flow, the mirror of `runExportBackup` for the
+    /// workbook door: called by the sheet's Export button once the sheet is
+    /// gone. `from`/`to` are the sheet's optional range — nil while the
+    /// switch is off, which is everything, as before. Three differences from
+    /// the backup's flow, the rest the same sentences and the same panel
+    /// rules — the call hands back the file's *bytes* (the core built the
+    /// workbook; the timezone is the machine's own, because the core stores
+    /// UTC and has no local zone of its own), the panel proposes the
+    /// workbook's stamped name, and the write is a `Data` write. No 1:1s
+    /// saved, or a range that matches nothing: the core's refusal is a
+    /// published problem, and the panel never opens.
+    public static func runExportMeetingsXlsx(
+        model: AppModel, from: CalendarDay?, to: CalendarDay?
+    ) {
         let data: Data
         do {
-            data = try model.service.exportMeetingsXlsx(timezone: TimeZone.current.identifier)
+            data = try model.service.exportMeetingsXlsx(
+                timezone: TimeZone.current.identifier, from: from, to: to
+            )
         } catch {
             model.publishProblem("\(error)")
             return
