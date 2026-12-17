@@ -170,6 +170,11 @@ mod tests {
     use crate::repository::people::PersonDraft;
     use crate::service::Service;
     use calamine::{Data, Reader};
+    use chrono::{NaiveDate, Utc};
+
+    fn day(y: i32, m: u32, d: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(y, m, d).unwrap()
+    }
 
     fn person(svc: &Service, name: &str) -> i64 {
         svc.create_person(&PersonDraft {
@@ -258,7 +263,7 @@ mod tests {
             "",
         );
 
-        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        let bytes = svc.export_meetings_xlsx("UTC", None, None).unwrap();
         assert_eq!(sheet_names(&bytes), vec!["Ada", "Bob"]);
 
         let ada_rows = rows(&bytes, "Ada");
@@ -296,7 +301,7 @@ mod tests {
             meeting(&svc, id, "2026-11-10T10:30:00Z", None, None, "s", "");
         }
 
-        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        let bytes = svc.export_meetings_xlsx("UTC", None, None).unwrap();
         let names = sheet_names(&bytes);
         let truncated: String = long.chars().take(31).collect();
         // Sorted case-insensitively by the sanitized name; "A" and "a" keep
@@ -326,7 +331,7 @@ mod tests {
             let id = person(&svc, &name);
             meeting(&svc, id, "2026-11-10T10:30:00Z", None, None, "s", "");
         }
-        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        let bytes = svc.export_meetings_xlsx("UTC", None, None).unwrap();
         assert_eq!(
             sheet_names(&bytes),
             vec![name.clone(), format!("{} 2", "B".repeat(29))]
@@ -340,7 +345,7 @@ mod tests {
         meeting(&svc, id, "2026-06-30T23:30:00Z", None, None, "s", "");
 
         // +14: the stored instant is the next local day, 13:30.
-        let bytes = svc.export_meetings_xlsx("Pacific/Kiritimati").unwrap();
+        let bytes = svc.export_meetings_xlsx("Pacific/Kiritimati", None, None).unwrap();
         let row = &rows(&bytes, "Ada")[1];
         assert_eq!(row[0], "2026-07-01");
         assert_eq!(row[1], "13:30");
@@ -353,7 +358,7 @@ mod tests {
         let notes = "Line 1, with \"quotes\"\nline 2";
         meeting(&svc, id, "2026-11-10T10:30:00Z", None, None, "s", notes);
 
-        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        let bytes = svc.export_meetings_xlsx("UTC", None, None).unwrap();
         // Other Notes is the ninth column; the three new note columns stay
         // empty for a meeting that only ever wrote other notes.
         let row = &rows(&bytes, "Ada")[1];
@@ -389,7 +394,7 @@ mod tests {
         // Bob's meeting carries the default fields, none of them "wins".
         meeting(&svc, bob, "2026-11-12T15:00:00Z", None, None, "B sync", "hi");
 
-        let bytes = svc.export_meetings_xlsx("UTC").unwrap();
+        let bytes = svc.export_meetings_xlsx("UTC", None, None).unwrap();
         // Schema order first, then the unknown key's own column.
         assert_eq!(
             rows(&bytes, "Ada")[0],
@@ -415,18 +420,170 @@ mod tests {
     #[test]
     fn empty_database_refuses_with_the_users_sentence() {
         let svc = Service::open_in_memory().unwrap();
-        let err = svc.export_meetings_xlsx("UTC").unwrap_err();
+        let err = svc.export_meetings_xlsx("UTC", None, None).unwrap_err();
         assert_eq!(err.to_string(), "No 1:1s to export yet");
     }
 
     #[test]
     fn unknown_timezone_is_refused() {
         let svc = Service::open_in_memory().unwrap();
-        let err = svc.export_meetings_xlsx("Not/AZone").unwrap_err();
+        let err = svc.export_meetings_xlsx("Not/AZone", None, None).unwrap_err();
         assert!(
             err.to_string().starts_with("Unknown timezone:"),
             "got {:?}",
             err.to_string()
         );
+    }
+
+    #[test]
+    fn range_keeps_meetings_whose_local_date_falls_inside() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        meeting(&svc, ada, "2026-11-10T10:30:00Z", None, None, "first", "");
+        meeting(&svc, ada, "2026-11-24T10:30:00Z", None, None, "second", "");
+
+        // An inside range keeps only the row it covers.
+        let bytes = svc
+            .export_meetings_xlsx("UTC", Some(day(2026, 11, 12)), Some(day(2026, 11, 30)))
+            .unwrap();
+        let ada_rows = rows(&bytes, "Ada");
+        assert_eq!(ada_rows.len(), 2); // the header plus one row
+        assert_eq!(ada_rows[1][0], "2026-11-24");
+
+        // Both ends inclusive: the boundary days are the meetings' own days.
+        let bytes = svc
+            .export_meetings_xlsx("UTC", Some(day(2026, 11, 10)), Some(day(2026, 11, 24)))
+            .unwrap();
+        let ada_rows = rows(&bytes, "Ada");
+        assert_eq!(ada_rows.len(), 3);
+        assert_eq!(ada_rows[1][0], "2026-11-10");
+        assert_eq!(ada_rows[2][0], "2026-11-24");
+    }
+
+    #[test]
+    fn range_compares_local_days_not_stored_utc() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        // 23:30 UTC is 13:30 the next local day at +14 — the sheet prints
+        // 2026-07-01, and that is the day the range compares against.
+        meeting(&svc, ada, "2026-06-30T23:30:00Z", None, None, "s", "");
+
+        let bytes = svc
+            .export_meetings_xlsx(
+                "Pacific/Kiritimati",
+                Some(day(2026, 7, 1)),
+                Some(day(2026, 7, 1)),
+            )
+            .unwrap();
+        assert_eq!(rows(&bytes, "Ada")[1][0], "2026-07-01");
+
+        // The stored UTC day is not what the range compares against.
+        let err = svc
+            .export_meetings_xlsx(
+                "Pacific/Kiritimati",
+                Some(day(2026, 6, 30)),
+                Some(day(2026, 6, 30)),
+            )
+            .unwrap_err();
+        assert_eq!(err.to_string(), "No 1:1s in the selected date range");
+    }
+
+    #[test]
+    fn start_after_end_is_refused() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        meeting(&svc, ada, "2026-11-10T10:30:00Z", None, None, "s", "");
+        let err = svc
+            .export_meetings_xlsx("UTC", Some(day(2026, 6, 2)), Some(day(2026, 6, 1)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "The start date is after the end date");
+    }
+
+    #[test]
+    fn future_dates_are_refused() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        meeting(&svc, ada, "2026-11-10T10:30:00Z", None, None, "s", "");
+
+        let err = svc
+            .export_meetings_xlsx("UTC", Some(day(2035, 1, 1)), None)
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Dates cannot be in the future");
+        let err = svc
+            .export_meetings_xlsx("UTC", None, Some(day(2035, 1, 1)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "Dates cannot be in the future");
+
+        // Today is allowed — a meeting today is not the future. (A midnight
+        // crossing between test and core can only make the core's today
+        // newer, which keeps today allowed — the test cannot flake.)
+        let today = Utc::now().date_naive();
+        meeting(
+            &svc,
+            ada,
+            &format!("{}T10:30:00Z", today),
+            None,
+            None,
+            "today",
+            "",
+        );
+        svc.export_meetings_xlsx("UTC", Some(today), Some(today))
+            .unwrap();
+    }
+
+    #[test]
+    fn one_sided_range_is_open_at_the_missing_end() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        meeting(&svc, ada, "2026-11-10T10:30:00Z", None, None, "first", "");
+        meeting(&svc, ada, "2026-11-24T10:30:00Z", None, None, "second", "");
+
+        // From only: everything from 11-10 on — both rows.
+        let bytes = svc
+            .export_meetings_xlsx("UTC", Some(day(2026, 11, 10)), None)
+            .unwrap();
+        assert_eq!(rows(&bytes, "Ada").len(), 3);
+
+        // To only: everything up to 11-10 — the first row only.
+        let bytes = svc
+            .export_meetings_xlsx("UTC", None, Some(day(2026, 11, 10)))
+            .unwrap();
+        let ada_rows = rows(&bytes, "Ada");
+        assert_eq!(ada_rows.len(), 2);
+        assert_eq!(ada_rows[1][0], "2026-11-10");
+    }
+
+    #[test]
+    fn empty_window_says_its_own_sentence() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        meeting(&svc, ada, "2026-11-10T10:30:00Z", None, None, "s", "");
+
+        let err = svc
+            .export_meetings_xlsx("UTC", Some(day(2020, 1, 1)), Some(day(2020, 12, 31)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "No 1:1s in the selected date range");
+
+        // The empty table's sentence wins over the range's: no meetings at
+        // all is a different fact from a range that matched nothing.
+        let empty = Service::open_in_memory().unwrap();
+        let err = empty
+            .export_meetings_xlsx("UTC", Some(day(2020, 1, 1)), Some(day(2020, 12, 31)))
+            .unwrap_err();
+        assert_eq!(err.to_string(), "No 1:1s to export yet");
+    }
+
+    #[test]
+    fn person_with_no_meeting_in_range_gets_no_sheet() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = person(&svc, "Ada");
+        let bob = person(&svc, "Bob");
+        meeting(&svc, ada, "2026-11-10T10:30:00Z", None, None, "out", "");
+        meeting(&svc, bob, "2026-11-24T10:30:00Z", None, None, "in", "");
+
+        let bytes = svc
+            .export_meetings_xlsx("UTC", Some(day(2026, 11, 12)), Some(day(2026, 11, 30)))
+            .unwrap();
+        assert_eq!(sheet_names(&bytes), vec!["Bob"]);
     }
 }

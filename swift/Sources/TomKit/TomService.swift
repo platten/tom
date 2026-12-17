@@ -462,11 +462,16 @@ public final class TomService: @unchecked Sendable {
     /// 1:1 — as the file's bytes, so the UI can hand them to a save panel the
     /// way it hands the backup its text. `timezone` is the caller's IANA zone
     /// identifier (the core stores UTC and has no local zone of its own); the
-    /// app sends `TimeZone.current.identifier`. The wire carries the bytes
-    /// base64-encoded in a plain string, and a reply that is not valid
-    /// base64 is the contract broken, not a state the UI can show.
-    public func exportMeetingsXlsx(timezone: String) throws -> Data {
-        let base64Text: String = try call("export_meetings_xlsx", params(("timezone", timezone)))
+    /// app sends `TimeZone.current.identifier`. `from`/`to` are the optional
+    /// local-day range — absent or nil means everything, as before. The wire
+    /// carries the bytes base64-encoded in a plain string, and a reply that is
+    /// not valid base64 is the contract broken, not a state the UI can show.
+    public func exportMeetingsXlsx(
+        timezone: String, from: CalendarDay? = nil, to: CalendarDay? = nil
+    ) throws -> Data {
+        let base64Text: String = try call(
+            "export_meetings_xlsx", params(("timezone", timezone), ("from", from), ("to", to))
+        )
         guard let data = Data(base64Encoded: base64Text) else {
             throw TomError(message: "The export could not be read")
         }

@@ -80,6 +80,12 @@ public final class AppModel: @unchecked Sendable {
     /// button set this instead of each holding their own presentation.
     public var personFormPresented = false
 
+    /// Whether the export sheet is showing. The two export doors — the
+    /// toolbar button and the menu leaf — set this instead of each opening
+    /// the save panel themselves; the sheet's Export button runs the bytes →
+    /// panel → write flow, and Cancel dismisses without attempting anything.
+    public var exportSheetPresented = false
+
     /// Which person the form is editing, nil meaning "a new person". The
     /// whole difference between the form's two lives — the home screen's
     /// add button made an add and the people screen's edit button made an

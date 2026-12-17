@@ -430,4 +430,48 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertGreaterThan(data.count, 0)
         XCTAssertEqual(data.prefix(2), Data([0x50, 0x4B]))
     }
+
+    func testExportMeetingsXlsxHonorsTheOptionalDateRange() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        try service.createMeeting(
+            draft: MeetingDraft(
+                personId: 1,
+                occurredAt: utcDate(year: 2026, month: 11, day: 1, hour: 10),
+                summary: "Sync"
+            )
+        )
+        // A range covering the seeded meeting returns the workbook; the
+        // no-range call still returns bytes — the defaults ride.
+        let ranged = try service.exportMeetingsXlsx(
+            timezone: "UTC",
+            from: CalendarDay(year: 2026, month: 10, day: 1),
+            to: CalendarDay(year: 2026, month: 11, day: 30)
+        )
+        XCTAssertEqual(ranged.prefix(2), Data([0x50, 0x4B]))
+        XCTAssertGreaterThan(try service.exportMeetingsXlsx(timezone: "UTC").count, 0)
+
+        // A range that matches nothing throws the core's sentence.
+        do {
+            _ = try service.exportMeetingsXlsx(
+                timezone: "UTC",
+                from: CalendarDay(year: 2020, month: 1, day: 1),
+                to: CalendarDay(year: 2020, month: 12, day: 31)
+            )
+            XCTFail("a range that matches nothing must refuse")
+        } catch let error as TomError {
+            XCTAssertEqual(error.message, "No 1:1s in the selected date range")
+        }
+
+        // A future range is refused — a year ahead, so no midnight race.
+        do {
+            _ = try service.exportMeetingsXlsx(
+                timezone: "UTC", from: CalendarDay(year: 2035, month: 1, day: 1)
+            )
+            XCTFail("a future range must refuse")
+        } catch let error as TomError {
+            XCTAssertEqual(error.message, "Dates cannot be in the future")
+        }
+    }
 }

@@ -100,21 +100,34 @@ public struct CalendarDay: Equatable, Hashable, Comparable, Sendable, CustomStri
         String(format: "%04d-%02d-%02d", year, month, day)
     }
 
+    /// The machine's calendar with the era pinned to Gregorian. The wire's
+    /// `YYYY-MM-DD` is proleptic Gregorian — chrono's `NaiveDate` knows no
+    /// other era — but the machine may run another: a Buddhist-calendar
+    /// user's "today" would otherwise arrive as year 2569 and be refused as
+    /// the future. Only the era is pinned; the zone stays the machine's,
+    /// because a local day is local.
+    static func localCalendar(from base: Calendar = .current) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = base.timeZone
+        return calendar
+    }
+
     /// The local midnight of this day — the display-side bridge from a wire
-    /// day onto a `Date` picker. Deliberately the *machine's* calendar: the
+    /// day onto a `Date` picker. Deliberately the *machine's* zone: the
     /// series composes in local time, so the pickers that edit it must read
-    /// and write the same local days.
+    /// and write the same local days — with the era pinned, so a wire day
+    /// never means another calendar's year.
     public var localDate: Date {
         var components = DateComponents()
         components.year = year
         components.month = month
         components.day = day
-        return Calendar.current.date(from: components)!
+        return Self.localCalendar().date(from: components)!
     }
 
     /// The local calendar day that contains this instant.
     public init(localDate date: Date) {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let parts = Self.localCalendar().dateComponents([.year, .month, .day], from: date)
         self = CalendarDay(year: parts.year!, month: parts.month!, day: parts.day!)!
     }
 

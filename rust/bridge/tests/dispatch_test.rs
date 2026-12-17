@@ -1291,6 +1291,78 @@ fn export_meetings_xlsx_requires_its_timezone_param() {
 }
 
 #[test]
+fn export_meetings_xlsx_accepts_a_date_range() {
+    let service = exported_meetings_service();
+    // The seeded meeting is 2026-11-10: a range covering it returns the
+    // workbook, a range that misses it says its own sentence.
+    let payload = ok(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2026-11-01", "to": "2026-11-30"},
+        }),
+    );
+    let b64 = payload.as_str().expect("the payload is the base64 string");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .expect("the payload is valid base64");
+    assert_eq!(&bytes[..2], b"PK", "the workbook is a zip");
+
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2026-01-01", "to": "2026-01-31"},
+        }),
+    );
+    assert_eq!(message, "No 1:1s in the selected date range");
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_a_future_range() {
+    let service = exported_meetings_service();
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2035-01-01"},
+        }),
+    );
+    assert!(
+        message.starts_with("Dates cannot be in the future"),
+        "got {message:?}"
+    );
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_start_after_end() {
+    let service = exported_meetings_service();
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2026-06-02", "to": "2026-06-01"},
+        }),
+    );
+    assert_eq!(message, "The start date is after the end date");
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_a_malformed_date() {
+    let service = exported_meetings_service();
+    // A date that is not a date is a malformed request — the envelope, not
+    // a crash and not a silent pass-through.
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "not-a-date"},
+        }),
+    );
+    assert!(message.contains("malformed request"), "got {message:?}");
+}
+
+#[test]
 fn oversized_requests_and_enormous_windows_are_refused() {
     let service = Service::open_in_memory().unwrap();
 

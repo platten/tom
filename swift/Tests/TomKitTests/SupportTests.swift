@@ -190,6 +190,30 @@ final class SupportTests: XCTestCase {
         )
     }
 
+    /// The era fix, pinned at the root: a machine running another calendar —
+    /// a Buddhist-calendar user's "today" is year 2569 — still crosses the
+    /// wire as a Gregorian day, in the machine's zone, because a local day
+    /// is local.
+    func testLocalCalendarPinsTheEraAndKeepsTheZone() {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = TimeZone(identifier: "Pacific/Kiritimati")!
+        let local = CalendarDay.localCalendar(from: buddhist)
+        XCTAssertEqual(local.identifier, .gregorian)
+        XCTAssertEqual(local.timeZone, buddhist.timeZone)
+
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = buddhist.timeZone
+        let comps = DateComponents(year: 2026, month: 12, day: 17)
+        // A wire day means the Gregorian day — 2026-12-17, not the Buddhist
+        // year 2026 (= 1483 CE).
+        XCTAssertEqual(local.date(from: comps), gregorian.date(from: comps))
+        let noon = gregorian.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 12))!
+        let parts = local.dateComponents([.year, .month, .day], from: noon)
+        XCTAssertEqual(parts.year, 2026)
+        XCTAssertEqual(parts.month, 12)
+        XCTAssertEqual(parts.day, 17)
+    }
+
     func testTomTimestampParsesExactlyWhatChronoWrites() {
         XCTAssertEqual(
             TomTimestamp.parse("2026-11-02T10:00:00Z"),

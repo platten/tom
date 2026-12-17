@@ -306,8 +306,15 @@ pub enum Request {
     /// The saved 1:1s as an Excel workbook, one sheet per person. The bytes
     /// ride base64-encoded so the wire stays JSON-with-text-only; the
     /// timezone names the local zone the caller's clock runs on (the core
-    /// stores UTC and has none of its own).
-    ExportMeetingsXlsx { timezone: String },
+    /// stores UTC and has none of its own). `from`/`to` are the optional
+    /// local-day range (`"YYYY-MM-DD"`); absent or null means everything.
+    ExportMeetingsXlsx {
+        timezone: String,
+        #[serde(default)]
+        from: Option<NaiveDate>,
+        #[serde(default)]
+        to: Option<NaiveDate>,
+    },
     CheckRestoreJson {
         text: String,
     },
@@ -542,8 +549,13 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         DueReport { today } => wire(service.due_report(today)?),
 
         ExportJson {} => wire(service.export_json()?),
-        ExportMeetingsXlsx { timezone } => wire(
-            base64::engine::general_purpose::STANDARD.encode(service.export_meetings_xlsx(&timezone)?),
+        ExportMeetingsXlsx {
+            timezone,
+            from,
+            to,
+        } => wire(
+            base64::engine::general_purpose::STANDARD
+                .encode(service.export_meetings_xlsx(&timezone, from, to)?),
         ),
         CheckRestoreJson { text } => wire(service.check_restore_json(&text)?),
         CurrentCounts {} => wire(service.current_counts()?),

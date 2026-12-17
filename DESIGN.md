@@ -656,6 +656,19 @@ function behind the toolbar button beside Export Backup and the File menu's
 it. A database with no 1:1s at all refuses with "No 1:1s to export yet" before
 any panel opens.
 
+The door opens a sheet first, and the range on it is optional: the switch
+off is everything, as before. Switched on, it opens From at thirty days back
+and To at today — fresh every open — and the pickers cap at today, so a
+future day is unreachable through the picker; the core re-checks anyway,
+because a future day is refused whatever reaches it, and a reversed range is
+refused before any data is read. The filter compares the *local* day the
+sheet prints, inclusive both ends — the same day a near-midnight meeting
+reads as on the sheet, not the stored instant — and a one-sided range is open
+at the missing end. A person with no meeting inside the range gets no sheet,
+and a window that matches nothing says "No 1:1s in the selected date range" —
+a different fact from the empty database's sentence, said where the user can
+still see the range they chose.
+
 ## The Obsidian export
 
 The third export destination is a folder the user picks in Settings
