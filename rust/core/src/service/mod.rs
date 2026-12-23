@@ -82,180 +82,59 @@ impl Service {
     }
 
     /// Open a file-backed database at `path` — a *directory* holding the
-    /// store's files, not a single file. On primary open failure, restore
-    /// from the latest auto backup via a staging store and swap. After a
-    /// successful open, a legacy SQLite `tom.db` beside the store is
-    /// migrated in and deleted.
+    /// store's files, not a single file. The one-time legacy import runs off
+    /// this path (see `repository::import`), marker-guarded, and the first
+    /// launch writes the schema file beside the store (see
+    /// `Schema::ensure_default_file`) so there is always a file to edit.
+    ///
+    /// A refused legacy import does not block the open: the app comes up
+    /// without the import, and the refusal's reason is recorded in `meta`
+    /// (`repository::import::legacy_refusal` reads it). Bricking the open
+    /// over an unreadable old file would strand the user's *current*
+    /// database behind the dead one.
     pub fn open_file(path: &Path) -> Result<Self> {
-        match Store::open_file(path) {
-            Ok(store) => {
-                // Migration runs after loading; a failure keeps `tom.db` and
-                // proceeds with the Nitrite store that already opened.
-                let _ = crate::repository::sqlite_import::import_sqlite_if_present(&store, path);
-                Ok(Self {
-                    store: Arc::new(Mutex::new(store)),
-                    path: Some(path.to_path_buf()),
-                })
-            }
-            Err(original) => Self::recover_from_backup(path).map_err(|_| original),
+        let store = Store::open_file(path)?;
+        if let Err(e) = repository::import::import_legacy_if_present(&store) {
+            // Best-effort: a failure to record the refusal must not become a
+            // failure to open, so both halves are swallowed.
+            let _ = repository::import::record_legacy_refusal(&store, &e.to_string());
         }
-    }
-
-    /// Restore `path` from its latest auto backup (falling back to
-    /// `before-restore.json`) through a staging store, verify counts, then
-    /// swap the staging directory into place. Used by `open_file` when the
-    /// primary store fails to initialize.
-    pub fn recover_from_backup(path: &Path) -> Result<Self> {
-        let parent = path.parent().unwrap_or(Path::new("."));
-        let dir = restore_dir(path);
-        let mut candidates: Vec<PathBuf> = fs::read_dir(&dir).ok()
-            .map(|entries| {
-                entries
-                    .filter_map(|e| e.ok())
-                    .map(|e| e.path())
-                    .filter(|p| {
-                        p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".json"))
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        candidates.sort();
-        let backup_path = candidates.pop().or_else(|| {
-            let slot = dir.join(RESTORE_SLOT);
-            slot.exists().then(|| slot)
-        });
-        let Some(backup_path) = backup_path else {
-            return Err(TomError::Io("no auto backup found to restore from".into()));
-        };
-        let text = fs::read_to_string(&backup_path).map_err(|e| {
-            TomError::Io(format!("could not read backup {} ({e})", backup_path.display()))
-        })?;
-        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3f").to_string();
-        let staging_parent = dir.join(format!("recovery-{stamp}"));
-        fs::create_dir_all(&staging_parent).map_err(|e| TomError::Io(format!("could not create recovery staging ({e})")))?;
-        let staging = staging_parent.join("nitrite");
-        let staging_service = Self::open_fresh(&staging)?;
-        let preview = staging_service.check_restore_json(&text)?;
-        staging_service.restore_json(&text)?;
-        let after = staging_service.current_counts()?;
-        if after != preview.counts {
-            staging_service.close();
-            let _ = fs::remove_dir_all(&staging_parent);
-            return Err(TomError::Io(format!(
-                "recovery verification failed: expected {preview:?}, got {after:?}"
-            )));
+        // Heal the dangling `source_meeting_id` links stores written before
+        // the meeting deletion learned to clear them still carry — an import
+        // can bring them in too. One scan each way at open; once healed
+        // there is nothing to find, and the write only runs when something
+        // dangles. A failure here is real (the store cannot be made
+        // consistent), so it propagates.
+        repository::items::repair_dangling_source_links(&store)?;
+        // First-launch layout: `schema.json` beside the store, holding the
+        // built-in default. An existing file — edited or unusable — is never
+        // rewritten, and a refusal to write here does not brick the open:
+        // with no file the default schema applies, exactly as before.
+        if let Some(dir) = path.parent() {
+            let _ = Schema::ensure_default_file(&dir.join("schema.json"));
         }
-        staging_service.close();
-        let corrupt = parent.join(format!("nitrite.corrupt-{stamp}"));
-        if path.exists() {
-            fs::rename(path, &corrupt).map_err(|e| TomError::Io(format!("could not move corrupt database aside ({e})")))?;
-        }
-        if let Err(e) = fs::rename(&staging, path) {
-            // Roll back the corrupt move so the next attempt can retry.
-            let _ = fs::rename(&corrupt, path);
-            return Err(TomError::Io(format!("could not install recovered database ({e})")));
-        }
-        let _ = fs::remove_dir_all(&corrupt);
-        let _ = fs::remove_dir_all(&staging_parent);
-        Self::open_file(path)
-    }
-
-    /// Open a store without migration or recovery — staging only.
-    fn open_fresh(path: &Path) -> Result<Self> {
         Ok(Self {
-            store: Arc::new(Mutex::new(Store::open_file(path)?)),
+            store: Arc::new(Mutex::new(store)),
             path: Some(path.to_path_buf()),
         })
-    }
-
-    /// Delete the store at `path` and open a fresh empty one.
-    pub fn initialize_new(path: &Path) -> Result<Self> {
-        if path.exists() {
-            fs::remove_dir_all(path).map_err(|e| TomError::Io(format!("could not remove old database ({e})")))?;
-        }
-        Self::open_fresh(path)
-    }
-
-    /// Close the underlying store (used by recovery staging).
-    pub fn close(&self) {
-        let _ = self.store.lock().map(|s| s.close());
-    }
-
-    /// Writes a JSON backup after a successful mutation and keeps the latest
-    /// two. A backup failure never fails the mutation — the data is already
-    /// saved — so errors are swallowed here by design.
-    fn backup_after_write(&self) {
-        let Some(path) = self.path.as_deref() else { return };
-        let Ok(text) = self.export_json() else { return };
-        let dir = restore_dir(path);
-        if fs::create_dir_all(&dir).is_err() { return; }
-        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3f").to_string();
-        let name = format!("auto-{stamp}.json");
-        let tmp = dir.join(format!("{name}.tmp"));
-        if fs::write(&tmp, &text).is_err() { return; }
-        if fs::rename(&tmp, dir.join(&name)).is_err() {
-            let _ = fs::remove_file(&tmp);
-            return;
-        }
-        // Keep latest two auto-*.json, never touch before-restore.json.
-        if let Ok(entries) = fs::read_dir(&dir) {
-            let mut autos: Vec<PathBuf> = entries
-                .filter_map(|e| e.ok())
-                .map(|e| e.path())
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".json"))
-                })
-                .collect();
-            autos.sort();
-            if autos.len() > 2 {
-                for old in &autos[..autos.len() - 2] {
-                    let _ = fs::remove_file(old);
-                }
-            }
-        }
-    }
-
-    /// Latest auto backup path, if any.
-    pub(crate) fn latest_auto_backup(&self) -> Option<PathBuf> {
-        let path = self.path.as_deref()?;
-        let dir = restore_dir(path);
-        let mut autos: Vec<PathBuf> = fs::read_dir(&dir).ok()?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".json"))
-            })
-            .collect();
-        autos.sort();
-        autos.pop()
     }
 
     /// A panic inside one call must not brick the database: the lock is
     /// recovered from a poisoned guard and the store keeps serving. A write
     /// interrupted mid-transaction rolls back with its Nitrite session, so
     /// the files stay in a state the next open can read.
-    fn store(&self) -> MutexGuard<'_, Store> {
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     // People ----------------------------------------------------------------
 
     pub fn create_person(&self, draft: &PersonDraft) -> Result<Person> {
-        let r = people::create(&self.store(), draft);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        people::create(&self.store(), draft)
     }
 
     pub fn update_person(&self, id: i64, draft: &PersonDraft) -> Result<Person> {
-        let r = people::update(&self.store(), id, draft);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        people::update(&self.store(), id, draft)
     }
 
     pub fn get_person(&self, id: i64) -> Result<Person> {
@@ -271,17 +150,13 @@ impl Service {
     }
 
     pub fn set_person_archived(&self, id: i64, archived: bool) -> Result<()> {
-        let r = people::set_archived(&self.store(), id, archived);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        people::set_archived(&self.store(), id, archived)
     }
 
     // Meetings ----------------------------------------------------------------
 
     pub fn create_meeting(&self, draft: &MeetingDraft) -> Result<Meeting> {
-        let r = meetings::create_with_items(&self.store(), draft);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        meetings::create_with_items(&self.store(), draft)
     }
 
     pub fn get_meeting(&self, id: i64) -> Result<Meeting> {
@@ -289,15 +164,11 @@ impl Service {
     }
 
     pub fn update_meeting(&self, meeting: &Meeting) -> Result<Meeting> {
-        let r = meetings::update(&self.store(), meeting);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        meetings::update(&self.store(), meeting)
     }
 
     pub fn delete_meeting(&self, id: i64) -> Result<()> {
-        let r = meetings::delete(&self.store(), id);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        meetings::delete(&self.store(), id)
     }
 
     pub fn list_meetings(&self, person_id: i64, offset: i64, limit: i64) -> Result<Vec<Meeting>> {
@@ -320,9 +191,7 @@ impl Service {
         source_meeting_id: Option<i64>,
         text: &str,
     ) -> Result<ActionItem> {
-        let r = items::create(&self.store(), person_id, source_meeting_id, text);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::create(&self.store(), person_id, source_meeting_id, text)
     }
 
     pub fn get_item(&self, id: i64) -> Result<ActionItem> {
@@ -346,39 +215,27 @@ impl Service {
     }
 
     pub fn complete_item(&self, id: i64) -> Result<ActionItem> {
-        let r = items::complete(&self.store(), id);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::complete(&self.store(), id)
     }
 
     pub fn reopen_item(&self, id: i64) -> Result<ActionItem> {
-        let r = items::reopen(&self.store(), id);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::reopen(&self.store(), id)
     }
 
     pub fn carry_item(&self, id: i64) -> Result<ActionItem> {
-        let r = items::carry(&self.store(), id);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::carry(&self.store(), id)
     }
 
     pub fn set_item_pinned(&self, id: i64, pinned: bool) -> Result<ActionItem> {
-        let r = items::set_pinned(&self.store(), id, pinned);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::set_pinned(&self.store(), id, pinned)
     }
 
     pub fn edit_item_text(&self, id: i64, text: &str) -> Result<ActionItem> {
-        let r = items::edit_text(&self.store(), id, text);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::edit_text(&self.store(), id, text)
     }
 
     pub fn set_item_comment(&self, id: i64, comment: &str) -> Result<ActionItem> {
-        let r = items::set_comment(&self.store(), id, comment);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        items::set_comment(&self.store(), id, comment)
     }
 
     // Calendar ----------------------------------------------------------------
@@ -397,12 +254,46 @@ impl Service {
     ) -> Result<(i64, ImportReport)> {
         let events = parse_ics(ics_text)?;
         let store = self.store();
+        // The quota is checked before the feed row is touched: the documented
+        // refusal is whole-sync, and a gate that ran after `upsert_feed`
+        // would leave a new feed or a changed label behind on refusal.
+        calendar::check_sync_quota(&store, kind, source, &events)?;
         let feed_id = calendar::upsert_feed(&store, label, kind, source)?;
         let report = calendar::upsert_events(&store, feed_id, &events)?;
         calendar::set_feed_etag(&store, feed_id, etag)?;
-        drop(store);
-        self.backup_after_write();
+        if kind == FeedSourceKind::Url {
+            // A sync of the feed succeeded: its destination was asked and
+            // answered — the user approving it, by a manual fetch or by
+            // pasting it in. A URL feed a restore installed paused is now
+            // free to fetch on its own (see `settings::resume_feed_source`).
+            settings::resume_feed_source(&store, source)?;
+        }
         Ok((feed_id, report))
+    }
+
+    /// Sync fetched ICS into an *existing* feed, by id — the refresh path's
+    /// door. The feed is read first and answered `NotFound` when it is gone:
+    /// a feed deleted between the fetch and the sync (a restore landing
+    /// mid-fetch, say) refuses the stale bytes instead of being recreated by
+    /// an upsert — which is what [`sync_feed`](Self::sync_feed)'s
+    /// by-source upsert would do, resurrecting a feed the user (or a
+    /// restore) removed. Parsing still happens before any write. A successful
+    /// sync lifts a URL feed's restore pause, as `sync_feed` does.
+    pub fn sync_feed_into(
+        &self,
+        feed_id: i64,
+        ics_text: &str,
+        etag: Option<&str>,
+    ) -> Result<ImportReport> {
+        let events = parse_ics(ics_text)?;
+        let store = self.store();
+        let feed = calendar::get_feed(&store, feed_id)?;
+        let report = calendar::upsert_events(&store, feed_id, &events)?;
+        calendar::set_feed_etag(&store, feed_id, etag)?;
+        if feed.source_kind == FeedSourceKind::Url {
+            settings::resume_feed_source(&store, &feed.source)?;
+        }
+        Ok(report)
     }
 
     pub fn get_feed(&self, id: i64) -> Result<CalendarFeed> {
@@ -421,9 +312,17 @@ impl Service {
     /// `today`, so a test can put a check an hour in the past without waiting
     /// for one.
     pub fn mark_feed_checked(&self, id: i64, at: DateTime<Utc>) -> Result<()> {
-        let r = calendar::mark_feed_checked(&self.store(), id, at);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        calendar::mark_feed_checked(&self.store(), id, at)
+    }
+
+    /// The feed sources a restore installed paused: URL feeds that arrived
+    /// with a backup's contents, not with this machine's user. The app's
+    /// fetch gate asks this before asking a URL on its own; a successful
+    /// sync of the feed lifts its pause (see [`sync_feed`] and
+    /// [`sync_feed_into`]). File feeds have no source to fetch and are
+    /// never paused.
+    pub fn paused_feed_sources(&self) -> Result<Vec<String>> {
+        settings::paused_feed_sources(&self.store())
     }
 
     /// Minutes between the app's own checks of URL feeds, or `None` for "never" —
@@ -447,11 +346,9 @@ impl Service {
     /// Deliberately not part of a JSON backup, and a restore leaves it alone: how
     /// often this machine asks a server is not content the file is a snapshot of,
     /// and a restore that reset it would turn a chosen "never" back into an hour
-    /// without saying so (see `0003_settings.sql`).
+    /// without saying so.
     pub fn set_feed_refresh_minutes(&self, minutes: Option<i64>) -> Result<()> {
-        let r = settings::set_refresh_minutes(&self.store(), minutes);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        settings::set_refresh_minutes(&self.store(), minutes)
     }
 
     /// The user's own email address — the recap's CC — or `None` when nobody
@@ -467,9 +364,7 @@ impl Service {
     /// chosen-blank row rather than deleting it — the interval's "never"
     /// discipline, one preference over.
     pub fn set_user_email(&self, email: Option<&str>) -> Result<()> {
-        let r = settings::set_user_email(&self.store(), email);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        settings::set_user_email(&self.store(), email)
     }
 
     /// The chosen Obsidian folder's path — the folder the 1:1 markdown notes
@@ -486,9 +381,7 @@ impl Service {
     /// writes the chosen-blank row rather than deleting it — the address's
     /// discipline, one preference over.
     pub fn set_obsidian_folder(&self, folder: Option<&str>) -> Result<()> {
-        let r = settings::set_obsidian_folder(&self.store(), folder);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        settings::set_obsidian_folder(&self.store(), folder)
     }
 
     /// The schema the 1:1 note fields are built from: the `schema.json`
@@ -573,10 +466,7 @@ impl Service {
         people::get(&store, person_id)?;
         let feed_id = calendar::get_or_create_local_feed(&store)?;
         let nanos = Utc::now().timestamp_nanos_opt().unwrap_or_default();
-        let r = calendar::create_event(&store, feed_id, format!("tom-{nanos}"), person_id, summary, start_at, end_at);
-        drop(store);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        calendar::create_event(&store, feed_id, format!("tom-{nanos}"), person_id, summary, start_at, end_at)
     }
 
     /// The whole half-open window `[start, end)` of effective times, soonest
@@ -600,12 +490,16 @@ impl Service {
         let mut events = calendar::list_between(&store, start, end)?;
         let first_day = start.with_timezone(&Local).date_naive();
         let last_day = (end - Duration::microseconds(1)).with_timezone(&Local).date_naive();
+        // One grouped read of the skips for the whole loop, not one rescan
+        // per person.
+        let skipped_all = skips::dates_by_person(&store)?;
         for p in people::list(&store, false)? {
             if p.cadence == Cadence::None {
                 continue;
             }
-            let skipped = skips::dates_for(&store, p.id)?;
-            for d in occurrences::dates_in_window(&p, &skipped, first_day, last_day) {
+            let skipped: &[NaiveDate] =
+                skipped_all.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+            for d in occurrences::dates_in_window(&p, skipped, first_day, last_day) {
                 let occ = occurrences::event_for(&p, d);
                 if occ.start_at >= start && occ.start_at < end {
                     events.push(occ);
@@ -628,17 +522,13 @@ impl Service {
         series_time: String,
     ) -> Result<Person> {
         let time = people::clean_series_time(Some(series_time.as_str()))?;
-        let r = people::set_series(&self.store(), person_id, cadence, Some(start_date), time);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        people::set_series(&self.store(), person_id, cadence, Some(start_date), time)
     }
 
     /// Cancel one occurrence: the day is marked, the generation leaves it out,
     /// and nothing stored is touched, because nothing is stored.
     pub fn skip_occurrence(&self, person_id: i64, date: NaiveDate) -> Result<()> {
-        let r = skips::skip(&self.store(), person_id, date);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        skips::skip(&self.store(), person_id, date)
     }
 
     /// Reschedule one occurrence: the old day is skipped and a single
@@ -686,10 +576,7 @@ impl Service {
         })?;
         // The row comes back through the ordinary reader, so what the caller
         // reads is what every read will show.
-        let r = calendar::get_event(&store, event_id);
-        drop(store);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        calendar::get_event(&store, event_id)
     }
 
     /// Cancel a hand-scheduled 1:1. A feed's row is refused — deleting it
@@ -712,10 +599,7 @@ impl Service {
                 "That 1:1 comes from a synced feed — cancel it in that calendar.".into(),
             ));
         }
-        let r = calendar::delete_event(&store, id);
-        drop(store);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        calendar::delete_event(&store, id)
     }
 
     /// Retime or re-assign an event; each `None` leaves its field alone and
@@ -735,9 +619,7 @@ impl Service {
                 "This 1:1 repeats — cancel the day or edit the series instead.".into(),
             ));
         }
-        let r = calendar::edit_event(&self.store(), id, person_id, start_at, end_at);
-        if r.is_ok() { self.backup_after_write(); }
-        r
+        calendar::edit_event(&self.store(), id, person_id, start_at, end_at)
     }
 
     // Search ------------------------------------------------------------------
@@ -764,23 +646,26 @@ impl Service {
     /// never had. Skipped days are not slots at all.
     pub fn due_report(&self, today: NaiveDate) -> Result<Vec<DueEntry>> {
         let store = self.store();
+        // One read each of the skips and the meeting dates, grouped by person:
+        // the per-person rescans this replaces were O(P×M) on the home
+        // screen's every refresh.
+        let skipped_all = skips::dates_by_person(&store)?;
+        let met_all = meetings::occurred_dates_by_person(&store)?;
         let mut entries = Vec::new();
         for p in people::list(&store, false)? {
             if p.cadence == Cadence::None {
                 continue;
             }
-            let skipped = skips::dates_for(&store, p.id)?;
             let start = occurrences::start_of(&p);
             if start > today {
                 continue;
             }
+            let skipped: &[NaiveDate] =
+                skipped_all.get(&p.id).map(Vec::as_slice).unwrap_or_default();
+            let met: &[NaiveDate] = met_all.get(&p.id).map(Vec::as_slice).unwrap_or_default();
             // The arrived, unskipped slots, newest first; the first that no
             // meeting settled is the one the person is due for.
-            let met: Vec<NaiveDate> = meetings::list_for_person(&store, p.id, 0, i64::MAX)?
-                .iter()
-                .map(|m| m.occurred_at.date_naive())
-                .collect();
-            let slots = occurrences::dates_in_window(&p, &skipped, start, today);
+            let slots = occurrences::dates_in_window(&p, skipped, start, today);
             let mut due_on = None;
             for d in slots.iter().rev() {
                 let Some(next) = occurrences::next_after(&p, *d) else {
@@ -799,7 +684,7 @@ impl Service {
                 entries.push(DueEntry {
                     person_id: p.id,
                     name: p.name,
-                    last_met: meetings::last_meeting_date(&store, p.id)?,
+                    last_met: met.iter().max().copied(),
                     due_on,
                 });
             }
@@ -822,7 +707,14 @@ impl Service {
     /// archived people are included (an export that quietly drops rows is
     /// worse than no export).
     pub fn export_json(&self) -> Result<String> {
-        let store = self.store();
+        Self::export_json_from(&self.store())
+    }
+
+    /// The document itself, from an already-locked store — so
+    /// [`restore_json`](Self::restore_json) can hold one lock across its
+    /// snapshot and its apply, and the copy it writes is exactly the state
+    /// the apply destroys.
+    fn export_json_from(store: &Store) -> Result<String> {
         let people_rows: Vec<_> = people::list(&store, true)?
             .into_iter()
             .map(|p| {
@@ -942,16 +834,58 @@ impl Service {
     /// caller's, sent as an IANA identifier: the core stores UTC and has no
     /// local zone of its own, so "the user's time" cannot be known here. The
     /// bytes cross the bridge base64-encoded; the refusals are one-sentence
-    /// user text — no meetings at all, or a zone the core does not know.
-    pub fn export_meetings_xlsx(&self, timezone: &str) -> Result<Vec<u8>> {
+    /// user text — no meetings at all, a zone the core does not know, or a
+    /// range the caller asked for that matched nothing.
+    ///
+    /// `from`/`to` are the optional local-day range: a meeting is in when the
+    /// day the sheet prints for it — its stored instant rendered in
+    /// `timezone` — falls inside `[from, to]`, both ends inclusive; a
+    /// one-sided range is open at the missing end. The range refusals run
+    /// before any data is read: a reversed or future range is refused
+    /// whatever the database holds.
+    pub fn export_meetings_xlsx(
+        &self,
+        timezone: &str,
+        from: Option<NaiveDate>,
+        to: Option<NaiveDate>,
+    ) -> Result<Vec<u8>> {
         let tz: Tz = timezone
             .parse()
             .map_err(|_| TomError::Export(format!("Unknown timezone: {timezone}")))?;
+        // The range refusals run before the data reads: a bad range is bad
+        // whatever the database holds.
+        if let (Some(f), Some(t)) = (from, to) {
+            if f > t {
+                return Err(TomError::Export("The start date is after the end date".into()));
+            }
+        }
+        let today = Utc::now().with_timezone(&tz).date_naive();
+        if from.is_some_and(|f| f > today) || to.is_some_and(|t| t > today) {
+            return Err(TomError::Export("Dates cannot be in the future".into()));
+        }
         let store = self.store();
         let people_rows = people::list(&store, true)?;
         let meeting_rows = meetings::list_all(&store)?;
         if meeting_rows.is_empty() {
             return Err(TomError::Export("No 1:1s to export yet".into()));
+        }
+        let range_given = from.is_some() || to.is_some();
+        let meeting_rows: Vec<_> = if range_given {
+            // Open at the missing end: an unbounded end is the whole table.
+            let lo = from.unwrap_or(NaiveDate::MIN);
+            let hi = to.unwrap_or(NaiveDate::MAX);
+            meeting_rows
+                .into_iter()
+                .filter(|m| {
+                    let day = m.occurred_at.with_timezone(&tz).date_naive();
+                    day >= lo && day <= hi
+                })
+                .collect()
+        } else {
+            meeting_rows
+        };
+        if range_given && meeting_rows.is_empty() {
+            return Err(TomError::Export("No 1:1s in the selected date range".into()));
         }
         // The columns are the union of the current schema and every key the
         // meetings' frozen snapshots carry — a field a document does not have
@@ -1005,9 +939,14 @@ impl Service {
         // cost the user a rewritten slot (which would also throw away the record
         // of the last thing they really did replace).
         let backup = restore::parse(text)?;
-        let backup_path = self.snapshot()?;
-        let counts = restore::apply(&self.store(), &backup)?;
-        self.backup_after_write();
+        // One lock held across the snapshot and the apply: a write landing
+        // between them — a feed sync, an edit — would be destroyed by the
+        // restore without ever being copied, and the undo slot would hold a
+        // database that never existed in this order. The lock is taken once,
+        // here, so nothing nested can reach for it twice.
+        let store = self.store();
+        let backup_path = self.snapshot(&store)?;
+        let counts = restore::apply(&store, &backup)?;
         Ok(RestoreReport { counts, backup_path })
     }
 
@@ -1026,7 +965,10 @@ impl Service {
     /// - It exports through [`export_json`], one document format for both the
     ///   manual export and this one. So the snapshot carries no `last_checked_at`
     ///   either, and undoing a restore lets the feeds fetch again by themselves.
-    fn snapshot(&self) -> Result<Option<String>> {
+    ///
+    /// The store arrives locked by the caller ([`restore_json`]), so the copy
+    /// and the apply that follows it see one state of the database.
+    fn snapshot(&self, store: &Store) -> Result<Option<String>> {
         let Some(path) = self.path.as_deref() else {
             return Ok(None);
         };
@@ -1037,7 +979,7 @@ impl Service {
                 dir.display()
             ))
         })?;
-        let text = self.export_json()?;
+        let text = Self::export_json_from(store)?;
         let tmp = dir.join(format!("{RESTORE_SLOT}.tmp"));
         let slot = dir.join(RESTORE_SLOT);
         fs::write(&tmp, &text).map_err(|e| {
@@ -1063,10 +1005,8 @@ impl Service {
 /// not something inside it: a backup has to survive the thing it is a backup of,
 /// and it has to be reachable without a file panel to name it.
 fn restore_dir(db: &Path) -> PathBuf {
-    // `db` is the store directory (`~/.tom/nitrite`); snapshots sit beside it,
-    // in `~/.tom/backups`, not inside the Fjall tree. A bare relative name
-    // has no directory of its own; `.` is where it sits, so the folder is
-    // still beside it.
+    // A bare relative name ("tom.db") has no directory of its own; `.` is where
+    // that database actually sits, so the folder is still beside it.
     db.parent().unwrap_or(Path::new(".")).join("backups")
 }
 
@@ -1104,64 +1044,6 @@ mod tests {
             series_time: None,
             notes: String::new(),
         }
-    }
-
-    #[test]
-    fn auto_backup_writes_and_keeps_latest_two() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nitrite");
-        let svc = Service::open_file(&path).unwrap();
-        svc.create_person(&draft("Ada", Cadence::None)).unwrap();
-        let backups = dir.path().join("backups");
-        let count = |d: &std::path::Path| -> usize {
-            std::fs::read_dir(d).unwrap().filter(|e| {
-                e.as_ref().ok().is_some_and(|e| {
-                    e.file_name().to_string_lossy().starts_with("auto-")
-                        && e.file_name().to_string_lossy().ends_with(".json")
-                })
-            }).count()
-        };
-        assert!(count(&backups) >= 1, "first write must back up");
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        svc.create_person(&draft("Bob", Cadence::None)).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        svc.create_person(&draft("Cid", Cadence::None)).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        svc.create_person(&draft("Dee", Cadence::None)).unwrap();
-        assert_eq!(count(&backups), 2, "keeps latest two auto backups");
-        // Latest backup contains all four people.
-        let latest = svc.latest_auto_backup().unwrap();
-        let text = std::fs::read_to_string(&latest).unwrap();
-        assert!(text.contains("Dee"), "latest backup has newest write");
-    }
-
-    #[test]
-    fn open_file_restores_from_latest_auto_backup_when_primary_fails() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nitrite");
-        {
-            let svc = Service::open_file(&path).unwrap();
-            svc.create_person(&draft("Ada", Cadence::None)).unwrap();
-            svc.close();
-        }
-        // Corrupt the store: replace the version file so open fails.
-        std::fs::write(path.join("version"), b"corrupt").unwrap();
-        let recovered = Service::open_file(&path).unwrap();
-        assert_eq!(recovered.list_people(false).unwrap().len(), 1);
-        assert_eq!(recovered.list_people(false).unwrap()[0].name, "Ada");
-    }
-
-    #[test]
-    fn initialize_new_deletes_and_opens_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nitrite");
-        {
-            let svc = Service::open_file(&path).unwrap();
-            svc.create_person(&draft("Ada", Cadence::None)).unwrap();
-            svc.close();
-        }
-        let svc = Service::initialize_new(&path).unwrap();
-        assert!(svc.list_people(false).unwrap().is_empty());
     }
 
     /// The default schema's four fields with blank values — what a record
@@ -1361,6 +1243,35 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].kind, EventKind::Recurring);
         assert_eq!(events[1].kind, EventKind::Local);
+    }
+
+    #[test]
+    fn a_malformed_stored_series_time_composes_at_the_default_without_panicking() {
+        use chrono::Timelike;
+        let svc = Service::open_in_memory().unwrap();
+        let mut d = draft("Ada", Cadence::Weekly);
+        d.cadence_anchor = Some(date(2027, 6, 2));
+        d.series_time = Some("12:00".into());
+        let ada = svc.create_person(&d).unwrap();
+
+        // Hand-edit the store past the writers' validation: the composed read
+        // must treat the malformed hour as absent, not panic.
+        let mut update = nitrite::collection::Document::new();
+        update.put("series_time", "9:00").unwrap();
+        svc.store()
+            .collection(crate::db::PEOPLE)
+            .unwrap()
+            .update(nitrite::filter::field("id").eq(ada.id), &update)
+            .unwrap();
+
+        let start = Utc.with_ymd_and_hms(2027, 6, 1, 0, 0, 0).unwrap();
+        let end = Utc.with_ymd_and_hms(2027, 7, 1, 0, 0, 0).unwrap();
+        let events = svc.events_between(start, end).unwrap();
+        assert!(!events.is_empty());
+        for e in &events {
+            let local = e.start_at.with_timezone(&Local);
+            assert_eq!(local.hour(), 9, "{}", e.start_at);
+        }
     }
 
     #[test]
@@ -2309,6 +2220,33 @@ mod tests {
     }
 
     #[test]
+    fn the_snippet_draws_from_the_part_that_matched() {
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        // The UI suite's seed shape: the summary plus one note field
+        // carrying the word, the other three fields blank.
+        svc.create_meeting(&MeetingDraft {
+            fields: fields_with_other_notes("Talked about the revenue deck"),
+            ..meeting(ada.id, "Coffee chat")
+        })
+        .unwrap();
+
+        let r = svc.search("revenue", 10).unwrap();
+        // FTS5 indexed each column on its own and `snippet(-1)` drew from
+        // the column with the most matches; the scan picks the same part,
+        // so the summary and the blank fields do not leak into the snippet.
+        assert_eq!(r.meetings[0].snippet, "Talked about the <mark>revenue</mark> deck");
+
+        // A person's snippet comes from the matched column too — her name
+        // holds no part of the word.
+        let mut d = draft("Bob", Cadence::None);
+        d.notes = "Follows the revenue pipeline".into();
+        svc.create_person(&d).unwrap();
+        let r = svc.search("revenue", 10).unwrap();
+        assert_eq!(r.people[0].snippet, "Follows the <mark>revenue</mark> pipeline");
+    }
+
+    #[test]
     fn search_excludes_archived_people_but_keeps_history() {
         let svc = Service::open_in_memory().unwrap();
         let zoe = svc.create_person(&draft("Zoe", Cadence::None)).unwrap();
@@ -2448,5 +2386,294 @@ mod tests {
         assert_eq!(p.series_time.as_deref(), Some("10:30"));
         let dates = crate::repository::skips::dates_for(&fresh.store(), ada.id).unwrap();
         assert_eq!(dates, vec![date(2026, 7, 16), date(2026, 7, 23)]);
+    }
+
+    #[test]
+    fn the_first_launch_writes_the_schema_file_beside_the_store() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let store = dir.path().join("nitrite");
+        let svc = Service::open_file(&store).unwrap();
+
+        // First launch: schema.json appears beside the store, holding the
+        // built-in schema — and the reader answers it without a warning.
+        let path = dir.path().join("schema.json");
+        assert!(path.is_file(), "first launch must write schema.json");
+        let (schema, warning) = svc.schema();
+        assert_eq!(schema, Schema::default_schema());
+        assert_eq!(warning, None);
+
+        // A hand edit is what the next open answers — the file is never
+        // rewritten over the user's words. Fjall holds an exclusive lock, so
+        // the first service must go before the reopen (the pattern
+        // `the_snapshot_undoes_a_restore_through_the_ordinary_restore_path`
+        // uses).
+        std::fs::write(
+            &path,
+            r#"{"fields": [{"key": "wins", "label": "Wins", "email": false}]}"#,
+        )
+        .unwrap();
+        drop(svc);
+        let reopened = Service::open_file(&store).unwrap();
+        let (schema, warning) = reopened.schema();
+        assert_eq!(warning, None);
+        assert_eq!(schema.fields.len(), 1);
+        assert_eq!(schema.fields[0].key, "wins");
+    }
+
+    #[test]
+    fn a_refused_legacy_import_does_not_block_the_open() {
+        // Junk where tom.db should be: the app opens without the import,
+        // and the refusal's reason is recorded in `meta` — bricking the
+        // open over a dead legacy file would strand the current database.
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("tom.db"), b"not a database").unwrap();
+        let svc = Service::open_file(&dir.path().join("nitrite")).unwrap();
+        let refusal = repository::import::legacy_refusal(&svc.store()).unwrap();
+        assert!(refusal.is_some(), "the refusal must be recorded");
+        // The store is usable: the open succeeded, and nothing was imported.
+        assert!(svc.list_people(false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_meeting_clears_its_items_links() {
+        // An item outliving its meeting's link is a dangling reference —
+        // the app's own export would then fail restore validation on its
+        // own backup — so the delete clears the links with the meeting.
+        let svc = Service::open_in_memory().unwrap();
+        let ada = svc.create_person(&draft("Ada", Cadence::None)).unwrap();
+        let meeting = svc
+            .create_meeting(&MeetingDraft {
+                occurred_at: Utc.with_ymd_and_hms(2026, 10, 20, 10, 0, 0).unwrap(),
+                new_action_items: vec!["ship it".into()],
+                ..meeting(ada.id, "sync")
+            })
+            .unwrap();
+        let item = svc
+            .list_open_items_for_person(ada.id)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.text == "ship it")
+            .unwrap();
+        assert_eq!(item.source_meeting_id, Some(meeting.id));
+
+        svc.delete_meeting(meeting.id).unwrap();
+        let item = svc
+            .list_open_items_for_person(ada.id)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.text == "ship it")
+            .unwrap();
+        assert_eq!(item.source_meeting_id, None, "the link goes with the meeting");
+    }
+
+    #[test]
+    fn a_sync_that_would_overflow_the_storage_quotas_is_refused() {
+        // A feed that keeps minting uids must not grow the store without
+        // bound: a batch past the per-feed cap refuses whole, before the
+        // transaction, and the store keeps what it had.
+        let svc = Service::open_in_memory().unwrap();
+        let ics = vcalendar(&[
+            "BEGIN:VEVENT",
+            "UID:seed@quota",
+            "SUMMARY:1:1",
+            "DTSTART:20270101T090000Z",
+            "END:VEVENT",
+        ]);
+        let (feed_id, _) = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/quota.ics", &ics, None)
+            .unwrap();
+
+        let base = NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_utc();
+        let events: Vec<crate::domain::ParsedEvent> = (0..=calendar::FEED_EVENT_QUOTA)
+            .map(|i| crate::domain::ParsedEvent {
+                uid: format!("u{i}"),
+                summary: "1:1".into(),
+                attendees: Vec::new(),
+                start_at: base + chrono::Duration::hours(i as i64),
+                end_at: None,
+            })
+            .collect();
+        let err = calendar::upsert_events(&svc.store(), feed_id, &events)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refused"), "{err}");
+        // The refusal is whole: the one seeded event stands, nothing new landed.
+        assert_eq!(calendar::list_events_all(&svc.store()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_non_growing_sync_still_works_on_an_over_quota_store() {
+        // The quota governs the events a sync would *add*: a store an older
+        // version grew past the cap keeps updating its own events — refusing
+        // a sync that adds nothing would freeze the user out of their own
+        // calendar.
+        let svc = Service::open_in_memory().unwrap();
+        let feed_id =
+            calendar::upsert_feed(&svc.store(), "Work", FeedSourceKind::Url, "https://x/over.ics")
+                .unwrap();
+
+        // Grow the feed past the per-feed cap the ordinary door allows, the
+        // way an older version could: whole documents, inserted directly.
+        let base = NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_utc();
+        svc.store().transaction(|tx| {
+            let events = tx.collection(crate::db::CALENDAR_EVENTS)?;
+            for i in 0..=calendar::FEED_EVENT_QUOTA {
+                let ev = crate::domain::CalendarEvent {
+                    id: i,
+                    feed_id,
+                    uid: format!("u{i}"),
+                    person_id: None,
+                    summary: "1:1".into(),
+                    attendees: Vec::new(),
+                    start_at: base + chrono::Duration::hours(i as i64),
+                    end_at: None,
+                    kind: EventKind::Feed,
+                };
+                events.insert(calendar::event_to_doc(&ev)?)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // Re-sync three of the feed's own events: every uid already stored,
+        // nothing added. The sync updates and succeeds.
+        let batch: Vec<crate::domain::ParsedEvent> = (0..3)
+            .map(|i| crate::domain::ParsedEvent {
+                uid: format!("u{i}"),
+                summary: "1:1".into(),
+                attendees: Vec::new(),
+                start_at: base + chrono::Duration::hours(i as i64),
+                end_at: None,
+            })
+            .collect();
+        let report = calendar::upsert_events(&svc.store(), feed_id, &batch).unwrap();
+        assert_eq!(report.inserted, 0);
+        assert_eq!(report.updated, 3);
+
+        // A *growing* sync still refuses on the over-quota store: the quota
+        // governs growth, not existence.
+        let mut growing = batch;
+        growing.push(crate::domain::ParsedEvent {
+            uid: "brand-new".into(),
+            summary: "1:1".into(),
+            attendees: Vec::new(),
+            start_at: base,
+            end_at: None,
+        });
+        let err = calendar::upsert_events(&svc.store(), feed_id, &growing)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refused"), "{err}");
+    }
+
+    #[test]
+    fn a_whitespace_padded_source_is_the_same_feed_for_the_quota_preflight() {
+        // The upsert stores the trimmed source, so the preflight must match
+        // the same normalized string: a source differing only in surrounding
+        // whitespace resolves to the stored feed, and a re-sync that adds
+        // nothing is not counted as growth — even on a store over the quota.
+        let svc = Service::open_in_memory().unwrap();
+        let feed_id =
+            calendar::upsert_feed(&svc.store(), "Work", FeedSourceKind::Url, "https://x/over.ics")
+                .unwrap();
+        let base = NaiveDate::from_ymd_opt(2027, 1, 1)
+            .unwrap()
+            .and_hms_opt(9, 0, 0)
+            .unwrap()
+            .and_utc();
+        svc.store().transaction(|tx| {
+            let events = tx.collection(crate::db::CALENDAR_EVENTS)?;
+            for i in 0..=calendar::FEED_EVENT_QUOTA {
+                let ev = crate::domain::CalendarEvent {
+                    id: i,
+                    feed_id,
+                    uid: format!("u{i}"),
+                    person_id: None,
+                    summary: "1:1".into(),
+                    attendees: Vec::new(),
+                    start_at: base + chrono::Duration::hours(i as i64),
+                    end_at: None,
+                    kind: EventKind::Feed,
+                };
+                events.insert(calendar::event_to_doc(&ev)?)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        // The batch is every stored uid — growth only if the preflight fails
+        // to see the feed: on the untrimmed source the row is gone from its
+        // eyes and all 10_001 count as new, past the per-feed cap.
+        let events: Vec<crate::domain::ParsedEvent> = (0..=calendar::FEED_EVENT_QUOTA)
+            .map(|i| crate::domain::ParsedEvent {
+                uid: format!("u{i}"),
+                summary: "1:1".into(),
+                attendees: Vec::new(),
+                start_at: base + chrono::Duration::hours(i as i64),
+                end_at: None,
+            })
+            .collect();
+        calendar::check_sync_quota(&svc.store(), FeedSourceKind::Url, " https://x/over.ics ", &events)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_refused_sync_leaves_the_store_untouched() {
+        // The quota gate runs before the feed row is touched: the by-source
+        // door's refusal is whole. A batch past the cap leaves no new feed
+        // behind — and no relabelled existing one either, the gate preceding
+        // both the insert and the update.
+        let svc = Service::open_in_memory().unwrap();
+        let events: Vec<String> = (0..=calendar::FEED_EVENT_QUOTA)
+            .map(|i| {
+                format!(
+                    "BEGIN:VEVENT\r\nUID:u{i}@big\r\nSUMMARY:1:1\r\nDTSTART:20270101T090000Z\r\nEND:VEVENT"
+                )
+            })
+            .collect();
+        let ics = format!("BEGIN:VCALENDAR\r\n{}\r\nEND:VCALENDAR", events.join("\r\n"));
+        let err = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/big.ics", &ics, None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("refused"), "{err}");
+        assert!(svc.list_feeds().unwrap().is_empty(), "no feed was left behind");
+        assert!(calendar::list_events_all(&svc.store()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn sync_feed_into_syncs_an_existing_feed_and_refuses_a_gone_one() {
+        // The refresh path's door: sync by id, never by upsert-by-source.
+        let svc = Service::open_in_memory().unwrap();
+        let first = vcalendar(&[
+            "BEGIN:VEVENT",
+            "UID:a@into",
+            "SUMMARY:1:1",
+            "DTSTART:20270101T090000Z",
+            "END:VEVENT",
+        ]);
+        let (feed_id, report) = svc
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/into.ics", &first, None)
+            .unwrap();
+        assert_eq!(report.inserted, 1);
+
+        let second = first.replace("a@into", "b@into");
+        let report = svc.sync_feed_into(feed_id, &second, Some("etag-2")).unwrap();
+        assert_eq!(report.inserted, 1);
+        assert_eq!(svc.get_feed(feed_id).unwrap().etag.as_deref(), Some("etag-2"));
+
+        // A feed that is gone refuses: stale bytes never resurrect it —
+        // the by-source upsert would, and that is exactly what a restore
+        // landing mid-fetch must not run into.
+        let err = svc.sync_feed_into(999, &first, None).unwrap_err().to_string();
+        assert!(err.contains("not found"), "{err}");
     }
 }

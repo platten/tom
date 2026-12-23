@@ -164,6 +164,14 @@ public final class TomService: @unchecked Sendable {
         try callOptional("last_meeting_date", params(("person_id", personId)))
     }
 
+    // MARK: - Schema
+
+    /// The 1:1 note fields' schema — the fields a new meeting is built from —
+    /// plus the warning when a schema file exists but could not be used.
+    public func schema() throws -> SchemaResponse {
+        try call("get_schema")
+    }
+
     // MARK: - Action items
 
     @discardableResult
@@ -245,8 +253,36 @@ public final class TomService: @unchecked Sendable {
         )
     }
 
+    /// Syncs fetched ICS into an *existing* feed, by id — the refresh
+    /// path's door. A feed that is gone refuses instead of being
+    /// resurrected: `syncFeed`'s by-source upsert would bring back a
+    /// feed a restore (or the user) deleted mid-fetch, and stale bytes
+    /// must not do that. A successful sync lifts a URL feed's restore
+    /// pause, as `syncFeed` does.
+    public func syncFeedInto(
+        feedId: Int64,
+        icsText: String,
+        etag: String?
+    ) throws -> ImportReport {
+        try call(
+            "sync_feed_into",
+            params(("feed_id", feedId), ("ics_text", icsText), ("etag", etag))
+        )
+    }
+
     public func listFeeds() throws -> [CalendarFeed] {
         try call("list_feeds")
+    }
+
+    /// The *sources* of the paused feeds: URL feeds a restore installed
+    /// with the backup's contents, not with this machine's user —
+    /// nothing has asked to fetch them yet. Only a successful sync
+    /// lifts a pause, and a sync is the user approving the destination;
+    /// scheduled and automatic callers skip every feed whose source
+    /// appears here before fetching. File feeds have nothing to fetch
+    /// and are never paused.
+    public func listPausedFeeds() throws -> [String] {
+        try call("list_paused_feeds")
     }
 
     /// Says "this feed's source was asked at `at`, whichever answer came back".
@@ -426,11 +462,16 @@ public final class TomService: @unchecked Sendable {
     /// 1:1 — as the file's bytes, so the UI can hand them to a save panel the
     /// way it hands the backup its text. `timezone` is the caller's IANA zone
     /// identifier (the core stores UTC and has no local zone of its own); the
-    /// app sends `TimeZone.current.identifier`. The wire carries the bytes
-    /// base64-encoded in a plain string, and a reply that is not valid
-    /// base64 is the contract broken, not a state the UI can show.
-    public func exportMeetingsXlsx(timezone: String) throws -> Data {
-        let base64Text: String = try call("export_meetings_xlsx", params(("timezone", timezone)))
+    /// app sends `TimeZone.current.identifier`. `from`/`to` are the optional
+    /// local-day range — absent or nil means everything, as before. The wire
+    /// carries the bytes base64-encoded in a plain string, and a reply that is
+    /// not valid base64 is the contract broken, not a state the UI can show.
+    public func exportMeetingsXlsx(
+        timezone: String, from: CalendarDay? = nil, to: CalendarDay? = nil
+    ) throws -> Data {
+        let base64Text: String = try call(
+            "export_meetings_xlsx", params(("timezone", timezone), ("from", from), ("to", to))
+        )
         guard let data = Data(base64Encoded: base64Text) else {
             throw TomError(message: "The export could not be read")
         }

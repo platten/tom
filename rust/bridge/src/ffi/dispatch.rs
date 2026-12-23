@@ -33,7 +33,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use tom_core::domain::{Cadence, FeedSourceKind, Meeting};
-use tom_core::error::Result;
+use tom_core::error::{Result, TomError};
+use tom_core::schema::SchemaField;
 use tom_core::service::{ImportReport, MeetingDraft, PersonDraft, Service};
 
 /// One feed's result from `sync_feed`; owned here rather than in core because
@@ -43,6 +44,27 @@ pub struct SyncOutcome {
     pub feed_id: i64,
     pub report: ImportReport,
 }
+
+/// The request byte cap: the wire is the app's own JSON over C, but the
+/// boundary still bounds — a request bigger than the largest legitimate one
+/// is refused before parsing, so a stray or hostile buffer cannot spend
+/// unbounded memory and CPU on `from_str`. The largest legitimate request
+/// is a restore-sized payload: the 32 MiB decoded backup cap
+/// (`restore::MAX_BACKUP_BYTES`) escaping into JSON at the control-character
+/// worst case — each byte becomes `\u00XX`, six characters — is ~192 MiB,
+/// and the undo snapshot rides this same door. 256 MiB is that arithmetic
+/// (32 MiB × 6 + envelope margin) rounded up. The per-payload decoded caps
+/// (backup bytes, ICS bytes, row counts) stay the real guards; this
+/// pre-parse cap only stops trivially unbounded input.
+const MAX_REQUEST_BYTES: usize = 256 * 1024 * 1024;
+
+/// The occurrence-window bound: the reads that compose series occurrences
+/// walk the window day by day, so an unbounded `within_days` — or an
+/// enormous `[start, end)` span — turns one read into unbounded work, and
+/// `now + Duration::days(huge)` is an overflow, not an empty list. The
+/// app's own reads are small (two weeks on the feeds screen, one month on
+/// the grid); a year is past anything legitimate by an order of magnitude.
+const MAX_WINDOW_DAYS: i64 = 366;
 
 /// Every callable method, tagged by its snake_case wire name. Struct fields
 /// are the parameters; `#[serde(default)]` marks the optional ones.
@@ -104,6 +126,9 @@ pub enum Request {
     LastMeetingDate {
         person_id: i64,
     },
+    /// The 1:1 note fields' schema — the fields the record form builds a new
+    /// meeting from, plus the warning when a schema file could not be used.
+    GetSchema {},
 
     // Action items ------------------------------------------------------------
     CreateItem {
@@ -156,7 +181,26 @@ pub enum Request {
         #[serde(default)]
         etag: Option<String>,
     },
+    /// Sync fetched ICS into an *existing* feed, by id — the refresh path's
+    /// door. A feed that is gone answers not-found: stale bytes never
+    /// resurrect it, which the by-source upsert above would.
+    SyncFeedInto {
+        feed_id: i64,
+        ics_text: String,
+        #[serde(default)]
+        etag: Option<String>,
+    },
     ListFeeds {},
+    /// The *sources* of the paused feeds: URL feeds a restore installed with
+    /// the backup's contents, not with this machine's user — nothing has
+    /// asked to fetch them yet. Only a successful sync of a feed lifts its
+    /// pause, and a sync is the user approving the destination (the manual
+    /// fetch or the pasted ICS; `sync_feed` by source and `sync_feed_into`
+    /// by id both lift). Scheduled and automatic callers must skip every
+    /// feed whose source appears here before fetching — the sync that lifts
+    /// the pause is the approval path that lets a feed fetch on its own
+    /// again. File feeds have nothing to fetch and are never paused.
+    ListPausedFeeds {},
     MarkFeedChecked {
         id: i64,
         at: DateTime<Utc>,
@@ -262,8 +306,15 @@ pub enum Request {
     /// The saved 1:1s as an Excel workbook, one sheet per person. The bytes
     /// ride base64-encoded so the wire stays JSON-with-text-only; the
     /// timezone names the local zone the caller's clock runs on (the core
-    /// stores UTC and has none of its own).
-    ExportMeetingsXlsx { timezone: String },
+    /// stores UTC and has none of its own). `from`/`to` are the optional
+    /// local-day range (`"YYYY-MM-DD"`); absent or null means everything.
+    ExportMeetingsXlsx {
+        timezone: String,
+        #[serde(default)]
+        from: Option<NaiveDate>,
+        #[serde(default)]
+        to: Option<NaiveDate>,
+    },
     CheckRestoreJson {
         text: String,
     },
@@ -305,6 +356,13 @@ impl Outcome {
 /// malformed request, an unknown method, or a service error all come back as
 /// an `err` envelope carrying the one-sentence message.
 pub fn dispatch(service: &Service, request_json: &str) -> Outcome {
+    // The cap runs before the parse: an oversized request is refused without
+    // spending work on it.
+    if request_json.len() > MAX_REQUEST_BYTES {
+        return Outcome::err(&format!(
+            "request is too large to process (over {MAX_REQUEST_BYTES} bytes)"
+        ));
+    }
     let result = serde_json::from_str::<Request>(request_json)
         .map_err(|e| format!("malformed request: {e}"))
         .and_then(|request| call(service, request).map_err(|e| e.to_string()));
@@ -330,6 +388,17 @@ fn err_json(message: &str) -> String {
 /// honest without a `panic` on serialization error.
 fn wire<T: Serialize>(value: T) -> Result<Value> {
     Ok(serde_json::to_value(value)?)
+}
+
+/// `get_schema`'s answer: the schema's fields — key, label, email, and no
+/// value, which belongs to a meeting's frozen snapshot — plus the warning the
+/// app shows when a schema file exists but could not be used. The warning is
+/// omitted when absent, so a healthy schema answers `{fields: …}` alone.
+#[derive(serde::Serialize)]
+struct SchemaReply {
+    fields: Vec<SchemaField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    warning: Option<String>,
 }
 
 /// Every callable method, one match arm each, in the order `Request` declares
@@ -384,6 +453,13 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         } => wire(service.list_meetings(person_id, offset, limit)?),
         ListRecentMeetings { limit } => wire(service.list_recent_meetings(limit)?),
         LastMeetingDate { person_id } => wire(service.last_meeting_date(person_id)?),
+        GetSchema {} => {
+            let (schema, warning) = service.schema();
+            wire(SchemaReply {
+                fields: schema.fields,
+                warning,
+            })
+        }
 
         CreateItem {
             person_id,
@@ -417,7 +493,13 @@ fn call(service: &Service, request: Request) -> Result<Value> {
                 service.sync_feed(&label, kind, &source, &ics_text, etag.as_deref())?;
             wire(SyncOutcome { feed_id, report })
         }
+        SyncFeedInto {
+            feed_id,
+            ics_text,
+            etag,
+        } => wire(service.sync_feed_into(feed_id, &ics_text, etag.as_deref())?),
         ListFeeds {} => wire(service.list_feeds()?),
+        ListPausedFeeds {} => wire(service.paused_feed_sources()?),
         MarkFeedChecked { id, at } => {
             service.mark_feed_checked(id, at)?;
             Ok(Value::Null)
@@ -442,7 +524,14 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         NextBookedEventForPerson { person_id } => {
             wire(service.next_booked_event_for_person(person_id)?)
         }
-        UpcomingEvents { within_days } => wire(service.upcoming_events(within_days)?),
+        UpcomingEvents { within_days } => {
+            if !(0..=MAX_WINDOW_DAYS).contains(&within_days) {
+                return Err(TomError::Validation(format!(
+                    "within_days must be between 0 and {MAX_WINDOW_DAYS}"
+                )));
+            }
+            wire(service.upcoming_events(within_days)?)
+        }
         CreateEvent {
             person_id,
             summary,
@@ -455,7 +544,16 @@ fn call(service: &Service, request: Request) -> Result<Value> {
             start_at,
             end_at,
         } => wire(service.edit_event(id, person_id, start_at, end_at)?),
-        EventsBetween { start, end } => wire(service.events_between(start, end)?),
+        EventsBetween { start, end } => {
+            // The bound runs before the service: an enormous span would
+            // otherwise walk every day of it composing occurrences.
+            if end - start > chrono::Duration::days(MAX_WINDOW_DAYS) {
+                return Err(TomError::Validation(format!(
+                    "the window is longer than {MAX_WINDOW_DAYS} days"
+                )));
+            }
+            wire(service.events_between(start, end)?)
+        }
         SkipOccurrence { person_id, date } => {
             service.skip_occurrence(person_id, date)?;
             Ok(Value::Null)
@@ -475,8 +573,13 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         DueReport { today } => wire(service.due_report(today)?),
 
         ExportJson {} => wire(service.export_json()?),
-        ExportMeetingsXlsx { timezone } => wire(
-            base64::engine::general_purpose::STANDARD.encode(service.export_meetings_xlsx(&timezone)?),
+        ExportMeetingsXlsx {
+            timezone,
+            from,
+            to,
+        } => wire(
+            base64::engine::general_purpose::STANDARD
+                .encode(service.export_meetings_xlsx(&timezone, from, to)?),
         ),
         CheckRestoreJson { text } => wire(service.check_restore_json(&text)?),
         CurrentCounts {} => wire(service.current_counts()?),
@@ -487,5 +590,23 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         RecoverFromBackup { .. } | InitializeNewDatabase { .. } => {
             unreachable!("recovery variants handled before the match")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MAX_REQUEST_BYTES;
+
+    #[test]
+    fn the_pre_parse_cap_leaves_room_for_an_escaped_backup() {
+        // Pin the arithmetic the cap exists for: a 32 MiB decoded backup
+        // (the restore cap) escaping into JSON at the control-character
+        // worst case — six characters per byte — still fits inside the
+        // request, with envelope margin. Pinned as a constant, not
+        // allocated: the cap bounds allocation, it is not one to allocate
+        // against.
+        const DECODED_BACKUP_CAP: usize = 32 * 1024 * 1024;
+        assert_eq!(MAX_REQUEST_BYTES, 256 * 1024 * 1024);
+        assert!(MAX_REQUEST_BYTES >= DECODED_BACKUP_CAP * 6 + 1024 * 1024);
     }
 }

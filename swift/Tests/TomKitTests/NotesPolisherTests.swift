@@ -52,6 +52,19 @@ final class NotesPolisherTests: XCTestCase {
         XCTAssertTrue(known.contains(availability), "unexpected availability: \(availability)")
     }
 
+    func testPolishPromptContainsOnlyOptedInFieldsAndTheirSavedLabels() throws {
+        let sections = RecapSections(fields: [
+            MeetingField(key: "decisions", label: "Decisions", email: true, value: "ship"),
+            MeetingField(key: "roses", label: "Private Wins", email: false, value: "secret"),
+            MeetingField(key: "follow_up", label: "Follow-up", email: true, value: "call"),
+        ])
+        let prompt = try SystemNotesPolisher.makePrompt(sections)
+        XCTAssertTrue(prompt.contains("Decisions"))
+        XCTAssertTrue(prompt.contains("Follow-up"))
+        XCTAssertFalse(prompt.contains("Private Wins"))
+        XCTAssertFalse(prompt.contains("secret"))
+    }
+
     // MARK: The omission rule (the final review's finding 1)
 
     func testACleanedAnswerThatDropsAFilledSectionIsRejected() {

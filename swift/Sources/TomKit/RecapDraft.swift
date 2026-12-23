@@ -1,7 +1,6 @@
 import Foundation
 
-// The recap email's assembly (spec §1). TOM owns the headings ("Roses",
-// "Thorns", "Help Needed") and their order, and the fields project through
+// The recap email uses the meeting’s saved headings and order. Fields project through
 // the same block parser the viewer renders with, so the raw and polished
 // paths cannot drift. The email's body renders to HTML (`recapHTML`) — the
 // mail client receives the writer's formatting, not its markers — while the
@@ -12,22 +11,48 @@ import Foundation
 // every `_` stays literal, links become `text (url)`), the HTML projection
 // builds styled runs from the same tokens. The one deliberate asymmetry:
 // underscores style in the HTML and stay literal in the plain projection.
-// Other Notes is structurally out: the recap is about the meeting's
-// outcomes, not its transcript.
+// Only fields that opted in on the saved meeting reach either projection.
 
-/// The three note fields as values — the polisher seam's currency. `Codable`
-/// because the hook decodes it; the explicit public init because a Codable
-/// struct's memberwise init is internal otherwise.
+/// The ordered, email-eligible fields used by recap and wording cleanup.
 public struct RecapSections: Codable, Equatable, Sendable {
-    public var roses: String
-    public var thorns: String
-    public var helpNeeded: String
+    public let fields: [MeetingField]
+
+    public init(fields: [MeetingField]) {
+        self.fields = fields.filter(\.email)
+    }
 
     public init(roses: String, thorns: String, helpNeeded: String) {
-        self.roses = roses
-        self.thorns = thorns
-        self.helpNeeded = helpNeeded
+        self.init(fields: [
+            MeetingField(key: "roses", label: "Roses", email: true, value: roses),
+            MeetingField(key: "thorns", label: "Thorns", email: true, value: thorns),
+            MeetingField(key: "help_needed", label: "Help Needed", email: true, value: helpNeeded),
+        ])
     }
+
+    private enum CodingKeys: String, CodingKey { case fields }
+    private enum LegacyKeys: String, CodingKey { case roses, thorns, helpNeeded }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.fields) {
+            self.init(fields: try container.decode([MeetingField].self, forKey: .fields))
+        } else {
+            // The debug hook still accepts the UI suite's original payload.
+            let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+            self.init(roses: try legacy.decode(String.self, forKey: .roses),
+                      thorns: try legacy.decode(String.self, forKey: .thorns),
+                      helpNeeded: try legacy.decode(String.self, forKey: .helpNeeded))
+        }
+    }
+
+    var nonblank: [(label: String, value: String)] {
+        fields.compactMap { field in
+            let value = field.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : (field.label, value)
+        }
+    }
+
+    public var hasContent: Bool { !nonblank.isEmpty }
 }
 
 /// The email draft: subject and body, both pinned sentences the compose hand-off pre-fills.
@@ -38,37 +63,32 @@ public struct RecapDraft: Equatable, Sendable {
     public var body: String
 }
 
-/// The plain projection of the three fields: TOM's headings over the
-/// projected fields, empty sections omitted, sections separated by a blank
-/// line. Copy Recap's pasteboard content — the email's body is `recapHTML`.
-public func recapBody(roses: String, thorns: String, helpNeeded: String) -> String {
-    let sections: [(heading: String, field: String)] = [
-        ("Roses", roses), ("Thorns", thorns), ("Help Needed", helpNeeded),
-    ]
-    var blocks: [String] = []
-    for section in sections {
-        let trimmed = section.field.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { continue }
-        blocks.append(section.heading + "\n" + projectMarkdown(trimmed))
-    }
-    return blocks.joined(separator: "\n\n")
+/// Copy Recap's plain projection; the email body is `recapHTML`.
+public func recapBody(fields: [MeetingField]) -> String {
+    RecapSections(fields: fields).nonblank.map { $0.label + "\n" + projectMarkdown($0.value) }
+        .joined(separator: "\n\n")
 }
 
-/// The draft (subject + body), or nil when all three fields are blank
-/// (trimmed-empty counts as blank — the viewer's email row answers with
-/// its in-body reason on it instead of painting the two buttons).
+public func recapBody(roses: String, thorns: String, helpNeeded: String) -> String {
+    recapBody(fields: RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded).fields)
+}
+
+/// A draft exists only when an opted-in field carries words.
+public func makeRecapDraft(fields: [MeetingField], personName: String, occurredAt: Date) -> RecapDraft? {
+    let sections = RecapSections(fields: fields)
+    guard sections.hasContent else { return nil }
+    return RecapDraft(
+        subject: "Recap: 1:1 with \(personName) — \(ymd(occurredAt))",
+        body: recapHTML(sections: sections)
+    )
+}
+
 public func makeRecapDraft(
     roses: String, thorns: String, helpNeeded: String,
     personName: String, occurredAt: Date
 ) -> RecapDraft? {
-    let blank = [roses, thorns, helpNeeded].allSatisfy {
-        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-    guard !blank else { return nil }
-    return RecapDraft(
-        subject: "Recap: 1:1 with \(personName) — \(ymd(occurredAt))",
-        body: recapHTML(roses: roses, thorns: thorns, helpNeeded: helpNeeded)
-    )
+    makeRecapDraft(fields: RecapSections(roses: roses, thorns: thorns, helpNeeded: helpNeeded).fields,
+                   personName: personName, occurredAt: occurredAt)
 }
 
 // MARK: - The projection

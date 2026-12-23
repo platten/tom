@@ -39,7 +39,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write # creating the GitHub Release
+  contents: read # each job widens only what it needs, below
 
 env:
   TOM_SIGN_IDENTITY: ${{ vars.TOM_SIGN_IDENTITY }}
@@ -53,18 +53,23 @@ jobs:
     name: build, sign, notarize, package
     runs-on: macos-26
     timeout-minutes: 60
+    permissions:
+      contents: write # creating the GitHub Release
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           # --generate-notes reads the history of the tagged commit.
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
       - name: Cache Cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
       - name: Verify release credentials are configured
         env:
@@ -93,19 +98,31 @@ jobs:
             exit 1
           fi
 
-      - name: Import the Developer ID certificate
+      - name: Import the Developer ID certificate and register the notary profile
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
         run: |
           set -euo pipefail
+          # The credential files land owner-only from the first byte and die
+          # at the end of this step — success or failure (the profile
+          # registration rides here so one trap owns both files' lives).
+          # Residual: `security import` takes the .p12 passphrase only via
+          # -P, which lands in the process argv — the man page itself calls
+          # -P insecure, and there is no stdin/file channel (without -P it
+          # prompts via GUI, impossible headless). The runner is ephemeral
+          # and single-tenant, so the exposure is this one call on this one
+          # throwaway machine; the secret itself is never logged.
+          umask 077
+          p12="$RUNNER_TEMP/tom.p12"
+          p8="$RUNNER_TEMP/tom-notary.p8"
+          trap 'rm -f "$p12" "$p8"' EXIT
           keychain="$RUNNER_TEMP/tom-build.keychain-db"
           keychain_password="$(head -c 24 /dev/urandom | base64)"
 
           # The base64 is the only thing the workflow knows about the cert;
           # nothing else is stored, printed or committed.
-          p12="$RUNNER_TEMP/tom.p12"
           echo "$MACOS_CERT_P12" | base64 --decode > "$p12"
 
           # A throwaway keychain for this run: the runner is ephemeral, and
@@ -120,7 +137,6 @@ jobs:
           # Notary credential file, chmod 600 and never logged.
           # (echo -- the .p8 contents — anything in the secret — is never
           # echoed to stdout in any step: the secret is read with `$`.)
-          p8="$RUNNER_TEMP/tom-notary.p8"
           echo "$MACOS_NOTARY_KEY" > "$p8"
           chmod 600 "$p8"
 
@@ -134,10 +150,8 @@ jobs:
               exit 1
             }
 
-      - name: Register the notarytool keychain profile
-        run: |
-          set -euo pipefail
-          p8="$RUNNER_TEMP/tom-notary.p8"
+          # The notarytool keychain profile, registered here while the .p8
+          # is still on disk (the step's trap removes it afterwards).
           xcrun notarytool store-credentials "$TOM_NOTARY_PROFILE" \
             --key "$p8" --key-id "$TOM_NOTARY_KEY_ID" --issuer "$TOM_NOTARY_ISSUER"
 
@@ -148,7 +162,7 @@ jobs:
           ./tool/distribute-macos.sh
 
       - name: Upload the DMG as the run artifact
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: tom-${{ github.ref_name }}
           path: dist/*.dmg
@@ -158,9 +172,44 @@ jobs:
           set -euo pipefail
           dmg="$(find dist -maxdepth 1 -name '*.dmg' | sort | head -1)"
           [ -n "$dmg" ] || { echo "::error::no DMG in dist/" >&2; exit 1; }
+          name="$(basename "$dmg")"
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            # Existing release for the tag: replace its DMG artifact only.
-            gh release upload "$GITHUB_REF_NAME" "$dmg" --clobber
+            # Replace the live asset only once the replacement is proven
+            # uploaded. gh has no atomic replace and no rename, and its
+            # --clobber deletes the existing asset BEFORE the new upload
+            # (cli/cli uploadWithDelete) — a failed upload would leave the
+            # release asset-less. Best effort: upload the new DMG under a
+            # staging name first, confirm it landed, then delete the old
+            # asset, upload under the real name, confirm, and drop the
+            # staging copy. Residual gap: between deleting the old asset and
+            # the real-name upload landing, the release briefly carries no
+            # tom-<version>.dmg (the bytes sit under the staging name); a
+            # run that dies in that window leaves the staging asset behind,
+            # which the next run's staging upload replaces. Re-running this
+            # workflow always restores the release.
+            staged="${dmg%.dmg}.staging.dmg"
+            cp "$dmg" "$staged"
+            gh release upload "$GITHUB_REF_NAME" "$staged" --clobber
+            # Captured, not piped into grep -q: grep exits at the first
+            # match and pipefail would then read the closed pipe as gh
+            # failing (the trap sign-macos.sh's team-id check documents).
+            assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+            printf '%s\n' "$assets" | grep -qxF "$(basename "$staged")" \
+              || { echo "::error::staging asset upload did not land" >&2; exit 1; }
+            # The old-asset delete is tolerant on purpose: a previous run that
+            # died in this window already deleted it, and re-running must
+            # heal, not fail on "asset not found". A delete that fails for a
+            # real reason resurfaces at the next upload (the name still
+            # collides) and at the verification below — which is the gate.
+            gh release delete-asset "$GITHUB_REF_NAME" "$name" -y || true
+            gh release upload "$GITHUB_REF_NAME" "$dmg"
+            assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+            printf '%s\n' "$assets" | grep -qxF "$name" \
+              || { echo "::error::replacement asset upload did not land" >&2; exit 1; }
+            # The real asset is verified in place; dropping the staging copy
+            # is cleanup, so it cannot fail the step.
+            gh release delete-asset "$GITHUB_REF_NAME" "$(basename "$staged")" -y || true
+            rm -f "$staged"
           else
             gh release create "$GITHUB_REF_NAME" "$dmg" \
               --title "$GITHUB_REF_NAME" --generate-notes
@@ -169,6 +218,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   update-tap:
+    # The tap job dispatches with its own PAT (TAP_DISPATCH_TOKEN), never the
+    # run token — it gets no permissions at all.
+    permissions: {}
     # The homebrew tap's cask is a mirror of whatever the release just
     # published. Without this the cask goes stale and
     # `brew install --cask platten/cask/tom` keeps handing out the last

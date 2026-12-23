@@ -87,9 +87,12 @@ public struct TomRootView: View {
         }
         // The feeds doors' one request: the floor claim behind ⌘⇧F and the
         // feed-problem card both set the Feeds tab on the model and bump
-        // this tick; this onChange is the only door that opens the Settings
-        // window from in-process code (the tab is already set, so the window
-        // opens at the Feeds tab).
+        // this tick. Two observers answer it — this one (the main window's
+        // body, when mounted) and the shell's status-item label (always
+        // mounted, so the door answers from menu-bar residency too); the
+        // double openSettings is idempotent — the second call fronts the
+        // already-open window. The tab is already set, so the window opens
+        // at the Feeds tab.
         .onChange(of: model.settingsOpenTick) { _, _ in
             openSettings()
         }
@@ -137,6 +140,12 @@ public struct TomRootView: View {
         // sheet is PeopleView's own.
         .sheet(isPresented: $model.personFormPresented) {
             PersonFormView(model: model)
+        }
+        // The export sheet — the Excel export's optional date range, the one
+        // flag both doors agree on. Its Export button runs the flow below;
+        // Cancel dismisses without attempting anything.
+        .sheet(isPresented: $model.exportSheetPresented) {
+            ExportMeetingsSheet(model: model)
         }
         // The restore/undo confirmation — the shell hosts it exactly like the
         // person form (one sheet, two doors: the floor claim behind ⌘O and
@@ -196,20 +205,34 @@ public struct TomRootView: View {
         }
     }
 
-    /// The Excel export flow, the mirror of `runExportBackup` for the
-    /// workbook door: called from both doors (the toolbar button here and the
-    /// floor claim behind the menu and ⌘⇧E in the app entry point). Three
-    /// differences from the backup's flow, the rest the same sentences and
-    /// the same panel rules — the call hands back the file's *bytes* (the
-    /// core built the workbook; the timezone is the machine's own, because
-    /// the core stores UTC and has no local zone of its own), the panel
-    /// proposes the workbook's stamped name, and the write is a `Data`
-    /// write. No 1:1s saved: the core's refusal is a published problem, and
-    /// the panel never opens.
+    /// The Excel export's door: the toolbar button here and the floor claim
+    /// behind the menu and ⌘⇧E in the app entry point both call this, and
+    /// it sets the one flag both doors and the sheet agree on — the sheet
+    /// owns the range choice, and its Export button runs the flow below
+    /// (one flow, two doors, the way the backup's is).
     public static func runExportMeetingsXlsx(model: AppModel) {
+        model.exportSheetPresented = true
+    }
+
+    /// The Excel export flow, the mirror of `runExportBackup` for the
+    /// workbook door: called by the sheet's Export button once the sheet is
+    /// gone. `from`/`to` are the sheet's optional range — nil while the
+    /// switch is off, which is everything, as before. Three differences from
+    /// the backup's flow, the rest the same sentences and the same panel
+    /// rules — the call hands back the file's *bytes* (the core built the
+    /// workbook; the timezone is the machine's own, because the core stores
+    /// UTC and has no local zone of its own), the panel proposes the
+    /// workbook's stamped name, and the write is a `Data` write. No 1:1s
+    /// saved, or a range that matches nothing: the core's refusal is a
+    /// published problem, and the panel never opens.
+    public static func runExportMeetingsXlsx(
+        model: AppModel, from: CalendarDay?, to: CalendarDay?
+    ) {
         let data: Data
         do {
-            data = try model.service.exportMeetingsXlsx(timezone: TimeZone.current.identifier)
+            data = try model.service.exportMeetingsXlsx(
+                timezone: TimeZone.current.identifier, from: from, to: to
+            )
         } catch {
             model.publishProblem("\(error)")
             return
@@ -261,16 +284,11 @@ public struct TomRootView: View {
             return
         }
         // The bookmark first, while the panel's grant is live — a bookmark
-        // made outside a user-selected-access grant carries no grant.
-        if let data = try? url.bookmarkData(
-            options: [],
-            includingResourceValuesForKeys: nil,
-            relativeTo: nil
-        ) {
-            UserDefaults.standard.set(data, forKey: ObsidianSync.bookmarkDefaultsKey)
-        }
+        // made outside a user-selected-access grant carries no grant. The
+        // two halves of the choice ride together or the switch does not
+        // happen at all.
         do {
-            try model.service.setObsidianFolder(url.path)
+            try Self.storeObsidianChoice(model: model, url: url)
         } catch {
             model.publishProblem("\(error)")
             return
@@ -280,6 +298,32 @@ public struct TomRootView: View {
             model.publish("Imported \(count) 1:1s to \(url.path)")
         } catch {
             model.publishProblem("Obsidian sync: \(error)")
+        }
+    }
+
+    /// Storing the folder choice: the security-scoped bookmark and the path
+    /// ride together, or the switch is aborted whole. A bookmark that will
+    /// not be made aborts here with the path untouched — the old choice
+    /// stands as one pair. A path store that fails after the bookmark is
+    /// put back, so the two never stand mismatched: the new path with the
+    /// old bookmark would resolve the export at a folder nobody chose.
+    static func storeObsidianChoice(model: AppModel, url: URL) throws {
+        let data = try url.bookmarkData(
+            options: [],
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        )
+        let previousBookmark = UserDefaults.standard.data(forKey: ObsidianSync.bookmarkDefaultsKey)
+        UserDefaults.standard.set(data, forKey: ObsidianSync.bookmarkDefaultsKey)
+        do {
+            try model.service.setObsidianFolder(url.path)
+        } catch {
+            if let previousBookmark {
+                UserDefaults.standard.set(previousBookmark, forKey: ObsidianSync.bookmarkDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ObsidianSync.bookmarkDefaultsKey)
+            }
+            throw error
         }
     }
 
@@ -359,10 +403,10 @@ public struct TomRootView: View {
     /// read what is live to set beside it. A throw at any step is a published
     /// refusal and no prompt — the two-call rule leaves the dialog's own
     /// confirm as the only writer in the whole flow.
-    private static func promptRestore(_ model: AppModel, undo: Bool, source: URL) {
+    static func promptRestore(_ model: AppModel, undo: Bool, source: URL) {
         let text: String
         do {
-            text = try String(contentsOf: source, encoding: .utf8)
+            text = try Self.readBackup(source)
         } catch {
             model.publishProblem("\(error)")
             return
@@ -382,5 +426,34 @@ public struct TomRootView: View {
             return
         }
         model.restorePrompt = RestorePrompt(preview: preview, live: live, undo: undo, text: text)
+    }
+
+    /// A backup is at most this many bytes: a JSON dump of one small
+    /// 1:1 database, not a file-system tour. The cap stands ahead of the
+    /// read so an oversized file never reaches the main-actor validation as
+    /// an unbounded load — and the size is re-checked after the read, since
+    /// the file can grow between the two.
+    static let restoreMaxBytes = 64 * 1024 * 1024
+
+    /// The backup read, guarded: a regular file only (a symlink resolves to
+    /// what it points at, and the target's kind is what counts — a directory,
+    /// a FIFO, or a device is refused before a byte is read), and the byte
+    /// cap above. The text is decoded UTF-8 exactly as the flow always did.
+    static func readBackup(_ url: URL, maxBytes: Int = restoreMaxBytes) throws -> String {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else {
+            throw TomError(message: "The backup is not a regular file — pick the backup file itself")
+        }
+        if let size = values.fileSize, size > maxBytes {
+            throw TomError(message: "The backup is too large to be a TOM backup — nothing was read")
+        }
+        let data = try Data(contentsOf: url)
+        guard data.count <= maxBytes else {
+            throw TomError(message: "The backup is too large to be a TOM backup — nothing was read")
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw TomError(message: "The backup's bytes are not valid UTF-8")
+        }
+        return text
     }
 }

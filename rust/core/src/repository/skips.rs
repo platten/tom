@@ -11,6 +11,7 @@ use chrono::NaiveDate;
 use nitrite::collection::Document;
 use nitrite::errors::NitriteResult;
 use nitrite::transaction::NitriteTransaction;
+use std::collections::HashMap;
 
 use crate::db::{SKIPPED_DATES, Store, all_documents};
 use crate::domain::{fmt_date, parse_date};
@@ -77,6 +78,20 @@ pub fn dates_for(store: &Store, person_id: i64) -> Result<Vec<NaiveDate>> {
         .collect::<Result<_>>()?;
     dates.sort();
     Ok(dates)
+}
+
+/// The skipped days grouped by person, each person's oldest first — one read
+/// of the collection for callers that loop over people (the due queue and the
+/// composed-event reads), where a per-person `dates_for` would rescan the
+/// whole collection each time.
+pub fn dates_by_person(store: &Store) -> Result<HashMap<i64, Vec<NaiveDate>>> {
+    // `all` sorts by (person, date), so each person's dates arrive oldest
+    // first, the same order `dates_for` gives.
+    let mut map: HashMap<i64, Vec<NaiveDate>> = HashMap::new();
+    for (person_id, date) in all(store)? {
+        map.entry(person_id).or_default().push(date);
+    }
+    Ok(map)
 }
 
 /// Every skip in the database, as (person, date) pairs: the backup's

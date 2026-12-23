@@ -2,13 +2,16 @@ import Foundation
 import XCTest
 
 // The Excel export door's beats, driven through the same proven channels the
-// backup export's suite rides: the menu leaf for the command, the save panel's
+// backup export's suite rides: the menu leaf (or the ⌘⇧E chord) for the
+// command — both now open the export sheet, and the sheet's Export is fired
+// through the debug walk's activation (the button's own code); the save panel's
 // focused name field as its gate (its Save/Cancel buttons never bridge into
 // the app's query tree, its keys always reach it), ⌘⇧G plus a typed path plus
-// a Return for the save, an Escape for the cancel, and the ⌘⇧E chord for the
-// door the menu leaf opens. The written file is checked the way a workbook
+// a Return for the save. The written file is checked the way a workbook
 // can be checked from the runner side: its first two bytes are the zip magic
-// — the content itself is the core's business, pinned by its own tests.
+// — the content itself is the core's business, pinned by its own tests. The
+// range's two witnesses ride the walk's value stops: a recent week that
+// covers recent 1:1s, and an ancient window that covers none.
 
 @MainActor
 final class MeetingsExportTests: XCTestCase {
@@ -41,6 +44,14 @@ final class MeetingsExportTests: XCTestCase {
         ).firstMatch
     }
 
+    /// Whether the export sheet still stands — its range switch is the
+    /// element only the sheet draws.
+    private func sheetStanding(_ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@", "export-range")
+        ).firstMatch.exists
+    }
+
     func testExportWritesAWorkbookAndNamesThePath() throws {
         let directory = TomAppSession.scratch(prefix: "meetings-save")
         let app = TomAppSession.launch(
@@ -50,10 +61,14 @@ final class MeetingsExportTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "due")
 
         try TomAppSession.menu(app, "File", "Export 1:1s…")
+        // The menu leaf opens the sheet, not the panel: the walk's Export
+        // activation is the button's own code, and the flow behind it runs.
+        try TomAppSession.focus(app, identifier: "export-go")
+        try TomAppSession.activate(app)
         let nameField = focusedField(app)
         XCTAssertTrue(
             nameField.waitForExistence(timeout: 10),
-            "the export command never opened its panel (no focused name field)"
+            "the export sheet's Export never opened the panel (no focused name field)"
         )
 
         // The panel proposes the workbook's stamped name.
@@ -116,22 +131,19 @@ final class MeetingsExportTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "due")
 
         try TomAppSession.chord(app, "⇧e")
-        let nameField = focusedField(app)
-        XCTAssertTrue(
-            nameField.waitForExistence(timeout: 10),
-            "⌘⇧E never opened its panel (no focused name field)"
+        // The chord opens what the menu opens — the sheet, witnessed by its
+        // own Cancel: the walk's cancel stop is the sheet's.
+        try TomAppSession.focus(app, identifier: "cancel")
+        try TomAppSession.activate(app)
+        // The sheet is gone: nothing focused, no range switch standing.
+        usleep(300_000)
+        XCTAssertFalse(
+            focusedField(app).exists,
+            "the sheet's cancel left something focused"
         )
-        let suggested = nameField.value as? String ?? ""
-        XCTAssertTrue(
-            suggested.hasPrefix("tom-one-on-ones-"),
-            "the panel proposed \(suggested.isEmpty ? "nothing" : "\"\(suggested)\"") instead of a tom-one-on-ones stamp name"
-        )
-        // Escape is Cancel — the backup door's sentence, the same flow.
-        nameField.typeText("\u{1b}")
-        XCTAssertTrue(
-            TomAppSession.textElementContaining(app, "Export cancelled")
-                .waitForExistence(timeout: 10),
-            "the cancel never said the export's sentence"
+        XCTAssertFalse(
+            sheetStanding(app),
+            "the sheet is still standing after its cancel"
         )
     }
 
@@ -144,6 +156,8 @@ final class MeetingsExportTests: XCTestCase {
         try TomAppSession.wait(app, identifier: "due")
 
         try TomAppSession.menu(app, "File", "Export 1:1s…")
+        try TomAppSession.focus(app, identifier: "export-go")
+        try TomAppSession.activate(app)
 
         // The core's refusal is a banner, and no panel ever stands: a save
         // panel would leave a focused name field, and none may appear.
@@ -159,6 +173,96 @@ final class MeetingsExportTests: XCTestCase {
         XCTAssertFalse(
             focusedField(app).exists,
             "a panel stood for an empty export"
+        )
+    }
+
+    func testAncientRangeRefusesWithoutAPanel() throws {
+        let directory = TomAppSession.scratch(prefix: "meetings-ancient")
+        let app = TomAppSession.launch(
+            dbDirectory: directory, seed: try meetingsSeed(), section: "due"
+        )
+        defer { app.terminate() }
+        try TomAppSession.wait(app, identifier: "due")
+
+        try TomAppSession.menu(app, "File", "Export 1:1s…")
+        // The walk's ancient stop turns the range on at a window four hundred
+        // days back — a window the seed's 1:1s cannot fall inside.
+        try TomAppSession.focus(app, identifier: "range-ancient")
+        try TomAppSession.activate(app)
+        try TomAppSession.focus(app, identifier: "export-go")
+        try TomAppSession.activate(app)
+
+        // The range's own sentence — a different fact from the empty
+        // database's — and no panel ever stands.
+        XCTAssertTrue(
+            TomAppSession.textElementContaining(app, "No 1:1s in the selected date range")
+                .waitForExistence(timeout: 10),
+            "the ancient range never said its sentence"
+        )
+        usleep(300_000)
+        XCTAssertFalse(
+            focusedField(app).exists,
+            "a panel stood for a range that matched nothing"
+        )
+    }
+
+    func testRecentWeekRangeExportsTheWorkbook() throws {
+        let directory = TomAppSession.scratch(prefix: "meetings-recent-week")
+        let app = TomAppSession.launch(
+            dbDirectory: directory, seed: try meetingsSeed(), section: "due"
+        )
+        defer { app.terminate() }
+        try TomAppSession.wait(app, identifier: "due")
+
+        try TomAppSession.menu(app, "File", "Export 1:1s…")
+        // The walk's recent-week stop turns the range on at the last seven
+        // days — the seed's 2- and 4-day 1:1s fall inside, the 9-day one
+        // does not. Row-level pinning is the core's business; the
+        // runner-side honest check stays the zip.
+        try TomAppSession.focus(app, identifier: "range-recent-week")
+        try TomAppSession.activate(app)
+        try TomAppSession.focus(app, identifier: "export-go")
+        try TomAppSession.activate(app)
+
+        let nameField = focusedField(app)
+        XCTAssertTrue(
+            nameField.waitForExistence(timeout: 10),
+            "the ranged export never opened the panel (no focused name field)"
+        )
+        let chosen = directory.appendingPathComponent("ranged.xlsx")
+        try TomAppSession.chord(app, "⇧g")
+        let goTo = focusedField(app)
+        XCTAssertTrue(
+            goTo.waitForExistence(timeout: 10),
+            "the go-to sheet never focused its field"
+        )
+        goTo.typeText(chosen.path + "\r")
+        let named = focusedField(app)
+        XCTAssertTrue(
+            named.waitForExistence(timeout: 10),
+            "no field held focus after the go-to sheet closed"
+        )
+        named.typeText("\r") // the panel's default Save button
+
+        let deadline = Date().addingTimeInterval(10)
+        while !FileManager.default.fileExists(atPath: chosen.path), Date() < deadline {
+            usleep(100_000)
+        }
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: chosen.path),
+            "the panel never wrote \(chosen.lastPathComponent)"
+        )
+        let data = try Data(contentsOf: chosen)
+        XCTAssertEqual(
+            data.prefix(2), Data([0x50, 0x4B]),
+            "the written file is not a zip (no PK magic)"
+        )
+        let banner = app.descendants(matching: .any).matching(
+            NSPredicate(format: "value CONTAINS %@ AND value CONTAINS %@", "Exported to", "ranged.xlsx")
+        ).firstMatch
+        XCTAssertTrue(
+            banner.waitForExistence(timeout: 10),
+            "no banner named the file the ranged export wrote"
         )
     }
 }

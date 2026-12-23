@@ -39,7 +39,13 @@ const TOM_ERR: c_int = 1;
 /// the string at whatever reads it, so it becomes a space first — and after
 /// that replacement `CString::new` cannot fail.
 fn into_cstring(text: String) -> CString {
-    CString::new(text.replace('\0', " ")).expect("a string without NUL bytes is a valid CString")
+    // The replacement allocates a copy; only pay for it when a NUL is there.
+    let text = if text.contains('\0') {
+        text.replace('\0', " ")
+    } else {
+        text
+    };
+    CString::new(text).expect("a string without NUL bytes is a valid CString")
 }
 
 /// Writes `text` to `*out` when the caller asked for it; writes nothing (and

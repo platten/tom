@@ -80,6 +80,12 @@ public final class AppModel: @unchecked Sendable {
     /// button set this instead of each holding their own presentation.
     public var personFormPresented = false
 
+    /// Whether the export sheet is showing. The two export doors — the
+    /// toolbar button and the menu leaf — set this instead of each opening
+    /// the save panel themselves; the sheet's Export button runs the bytes →
+    /// panel → write flow, and Cancel dismisses without attempting anything.
+    public var exportSheetPresented = false
+
     /// Which person the form is editing, nil meaning "a new person". The
     /// whole difference between the form's two lives — the home screen's
     /// add button made an add and the people screen's edit button made an
@@ -548,14 +554,6 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
-    /// Dismissing a due entry skips that due slot, removing the person from
-    /// the queue until the next unsettled slot. The skip itself is the core's,
-    /// and this only bumps the revision so every split view re-reads.
-    public func dismissDue(personId: Int64, dueOn: CalendarDay) throws {
-        try service.skipOccurrence(personId: personId, date: dueOn)
-        dataRevision += 1
-    }
-
     /// The archive sheet's confirm: out of the queue and the list, nothing
     /// said — confirming used to pop back to the home screen in silence, the
     /// vanishing row being the whole report. History stays
@@ -646,37 +644,37 @@ public final class AppModel: @unchecked Sendable {
         dataRevision += 1
     }
 
-    static func meetingFields(from notes: MeetingNotes) -> [MeetingField] {
-        [
-            MeetingField(key: "roses", label: "Roses", email: true, value: notes.roses),
-            MeetingField(key: "thorns", label: "Thorns", email: true, value: notes.thorns),
-            MeetingField(key: "help_needed", label: "Help Needed", email: true, value: notes.helpNeeded),
-            MeetingField(key: "other_notes", label: "Other Notes", email: false, value: notes.otherNotes),
-        ]
-    }
+    /// The sentence the last `parseMeetingForm` refusal stored, nil after a
+    /// parse that passed. The meeting sheets are modal and the report banners
+    /// float over the window *beneath* them, so a refusal spoken only through
+    /// the queue is invisible while a sheet is up — the sheet reads this after
+    /// a `false` answer and draws the sentence in-body. Every parse clears it:
+    /// a refusal never outlives the attempt that earned it.
+    public private(set) var lastFormRejection: String?
 
     /// The form parse both meeting saves share, in the long-standing order
     /// — summary before duration, the order the refusals appeared. A refusal
-    /// publishes its one sentence and answers nil, because the caller must
-    /// write nothing and bump nothing so its sheet stays open on the words.
-    /// What comes back is what the store gets: the summary trimmed, the
-    /// duration as minutes or genuinely nil — empty means *no* duration,
-    /// not zero — and a channel blanked to nil once it trimmed away.
+    /// stores its one sentence in `lastFormRejection` and answers nil, because
+    /// the caller must write nothing and bump nothing so its sheet stays open
+    /// on the words. What comes back is what the store gets: the summary
+    /// trimmed, the duration as minutes or genuinely nil — empty means *no*
+    /// duration, not zero — and a channel blanked to nil once it trimmed away.
     private func parseMeetingForm(
         summary: String,
         durationText: String,
         channel: String?
     ) -> (summary: String, durationMin: Int64?, channel: String?)? {
+        lastFormRejection = nil
         let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedSummary.isEmpty else {
-            publish("A summary is required")
+            lastFormRejection = "A summary is required"
             return nil
         }
         let trimmedDuration = durationText.trimmingCharacters(in: .whitespacesAndNewlines)
         var durationMin: Int64?
         if !trimmedDuration.isEmpty {
             guard let parsed = Int64(trimmedDuration) else {
-                publish("Duration must be a number")
+                lastFormRejection = "Duration must be a number"
                 return nil
             }
             durationMin = parsed
@@ -686,13 +684,13 @@ public final class AppModel: @unchecked Sendable {
     }
 
     /// The meeting edit's save, guards first and in the long-standing order
-    /// — the shared `parseMeetingForm` speaks the refusals now: an empty
+    /// — the shared `parseMeetingForm` stores the refusals' sentences now: an empty
     /// summary first, a duration that is neither empty nor a whole number
     /// second. The accepted path rebuilds the whole row, because
     /// `updateMeeting` rewrites it: identity fields (id, person, creation
     /// instant) and the stored `updated_at` ride through from
     /// `getMeeting` — the store stamps that one itself — while the form's
-    /// fields land as sent: summary trimmed by the shared parse, the four
+    /// fields land as sent: summary trimmed by the shared parse, the
     /// note fields *raw* (passed untrimmed), a blanked channel stored as
     /// nil. Success says nothing; the sheet just goes away.
     @discardableResult
@@ -704,23 +702,33 @@ public final class AppModel: @unchecked Sendable {
         notes: MeetingNotes,
         occurredAt: Date
     ) throws -> Bool {
+        try saveMeeting(id: id, summary: summary, durationText: durationText, channel: channel,
+                        fieldValues: notes.fieldValues, occurredAt: occurredAt)
+    }
+
+    @discardableResult
+    public func saveMeeting(
+        id: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        fieldValues: [String: String],
+        occurredAt: Date
+    ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
         let stored = try service.getMeeting(id: id)
-        _ = try service.updateMeeting(
-            Meeting(
-                id: stored.id,
-                personId: stored.personId,
-                occurredAt: occurredAt,
-                durationMin: form.durationMin,
-                channel: form.channel,
-                summary: form.summary,
-                fields: Self.meetingFields(from: notes),
-                createdAt: stored.createdAt,
-                updatedAt: stored.updatedAt
-            )
-        )
+        var updated = stored
+        updated.occurredAt = occurredAt
+        updated.durationMin = form.durationMin
+        updated.channel = form.channel
+        updated.summary = form.summary
+        for index in updated.fields.indices {
+            let key = updated.fields[index].key
+            if let value = fieldValues[key] { updated.fields[index].value = value }
+        }
+        _ = try service.updateMeeting(updated)
         dataRevision += 1
         // The Obsidian export's door, with the row as it stood in hand — the
         // moved-file rule's raw material.
@@ -728,12 +736,23 @@ public final class AppModel: @unchecked Sendable {
         return true
     }
 
+    /// Read once when the record form opens. Its warning belongs inside the
+    /// sheet; a later open re-reads the file and clears any previous warning.
+    public private(set) var schemaWarning: String?
+
+    public func recordFields() throws -> [MeetingField] {
+        schemaWarning = nil
+        let schema = try service.schema()
+        schemaWarning = schema.warning
+        return schema.fields.map { MeetingField(key: $0.key, label: $0.label, email: $0.email, value: "") }
+    }
+
     /// The record screen's save: the same two guards in the same order —
     /// literally the same parse as `saveMeeting`'s now, `parseMeetingForm`
-    /// speaking both refusals — and then `createMeeting` with the form's
+    /// storing both refusals' sentences — and then `createMeeting` with the form's
     /// freshly typed item texts. Item rows trim and blanks drop before
     /// sending (the core also skips blanks, so the words that survive are
-    /// the same either way — the unit test names them). The four note
+    /// the same either way — the unit test names them). The note
     /// fields ride *raw*, as `saveMeeting`'s do; a blanked channel goes
     /// nil inside the shared parse. A refusal writes nothing and bumps
     /// nothing, so the sheet can stay open on the words; success says
@@ -748,12 +767,32 @@ public final class AppModel: @unchecked Sendable {
         occurredAt: Date,
         itemTexts: [String]
     ) throws -> Bool {
+        try recordMeeting(personId: personId, summary: summary, durationText: durationText,
+                          channel: channel, occurredAt: occurredAt, itemTexts: itemTexts,
+                          fieldValues: notes.fieldValues)
+    }
+
+    @discardableResult
+    public func recordMeeting(
+        personId: Int64,
+        summary: String,
+        durationText: String,
+        channel: String?,
+        occurredAt: Date,
+        itemTexts: [String],
+        fields: [MeetingField]? = nil,
+        fieldValues: [String: String] = [:]
+    ) throws -> Bool {
         guard let form = parseMeetingForm(summary: summary, durationText: durationText, channel: channel) else {
             return false
         }
         let items = itemTexts
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        var snapshot = try fields ?? recordFields()
+        for index in snapshot.indices {
+            if let value = fieldValues[snapshot[index].key] { snapshot[index].value = value }
+        }
         let created = try service.createMeeting(
             draft: MeetingDraft(
                 personId: personId,
@@ -761,7 +800,7 @@ public final class AppModel: @unchecked Sendable {
                 durationMin: form.durationMin,
                 channel: form.channel,
                 summary: form.summary,
-                fields: Self.meetingFields(from: notes),
+                fields: snapshot,
                 newActionItems: items
             )
         )
@@ -924,6 +963,10 @@ public struct MeetingNotes: Equatable, Sendable {
     public var thorns: String
     public var helpNeeded: String
     public var otherNotes: String
+
+    fileprivate var fieldValues: [String: String] {
+        ["roses": roses, "thorns": thorns, "help_needed": helpNeeded, "other_notes": otherNotes]
+    }
 
     public init(
         roses: String = "",

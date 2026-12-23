@@ -7,7 +7,10 @@
 //! be a second source of truth that could drift from the person it was
 //! generated from. The same three values, run again, say the same thing.
 
-use chrono::{Days, DateTime, Datelike, Local, Months, NaiveDate, TimeZone, TimeDelta, Utc};
+use chrono::{
+    Days, DateTime, Datelike, Local, LocalResult, Months, NaiveDate, Offset, TimeZone, TimeDelta,
+    Utc,
+};
 
 use crate::domain::{CalendarEvent, Cadence, Person, fmt_date};
 
@@ -90,9 +93,15 @@ pub fn dates_in_window(
 /// skips ignored. A series whose start lies ahead still answers — the first
 /// occurrence is that start — and a cadence-less person answers nothing.
 pub fn first_on_or_after(person: &Person, date: NaiveDate) -> Option<NaiveDate> {
-    dates_in_window(person, &[], date, date + TimeDelta::days(3653))
-        .into_iter()
-        .next()
+    if person.cadence == Cadence::None || person.is_archived {
+        return None;
+    }
+    let anchor_day = start_of(person).day();
+    let mut d = start_of(person);
+    while d < date {
+        d = step(person.cadence, d, anchor_day)?;
+    }
+    Some(d)
 }
 
 /// The first generated occurrence date strictly after `date`: raw generation,
@@ -117,20 +126,62 @@ pub fn next_after(person: &Person, date: NaiveDate) -> Option<NaiveDate> {
 /// maps the wall time to one instant, and the earliest is the one the day
 /// actually had.
 pub fn compose(date: NaiveDate, series_time: Option<&str>) -> DateTime<Utc> {
-    let (h, m) = parse_time(series_time.unwrap_or(DEFAULT_SERIES_TIME));
-    Local
-        .from_local_datetime(&date.and_hms_opt(h, m, 0).unwrap())
-        .earliest()
-        .expect("a valid local wall time has a moment")
-        .with_timezone(&Utc)
+    // Read-time tolerance, the way `start_of` treats a missing anchor: an
+    // unparsable stored time reads as absent and composes at the default, so
+    // a hand-edited store document cannot panic a read.
+    let (h, m) = parse_time(series_time.unwrap_or(DEFAULT_SERIES_TIME))
+        .or_else(|| parse_time(DEFAULT_SERIES_TIME))
+        .expect("the default is a constant in HH:MM shape");
+    compose_in_zone(Local, date, h, m)
 }
 
-fn parse_time(time: &str) -> (u32, u32) {
-    let (h, m) = time.split_once(':').expect("validated as HH:MM at the door");
-    (
-        h.parse().expect("validated as HH:MM at the door"),
-        m.parse().expect("validated as HH:MM at the door"),
-    )
+/// Composing a wall time in `tz`, tolerating the one wall time a day may not
+/// have: a spring-forward DST gap (America/New_York at 2026-03-08 02:30, say)
+/// makes `from_local_datetime` answer `None`, and the old code panicked there
+/// — one 1:1 at a strange hour would crash every read of the series. The
+/// fallback reads the day's offset at noon (a time every real zone has) and
+/// applies it to the wall time: the occurrence rings at the instant that
+/// offset makes the wall time, one hour off on the gap day instead of not at
+/// all. A zone that skipped a whole day (Pacific/Apia, 2011-12-30) has no
+/// noon either; there the wall time is read as UTC — a last resort, never a
+/// panic.
+fn compose_in_zone<Tz: TimeZone>(tz: Tz, date: NaiveDate, h: u32, m: u32) -> DateTime<Utc> {
+    // `parse_time` range-checks the hour and minute, so this construction
+    // cannot fail for anything that reached it through `compose`.
+    let naive = date.and_hms_opt(h, m, 0).expect("parse_time range-checked h and m");
+    match tz.from_local_datetime(&naive) {
+        LocalResult::None => {
+            let noon = date.and_hms_opt(12, 0, 0).unwrap();
+            let offset = match tz.from_local_datetime(&noon) {
+                LocalResult::Single(dt) => dt.offset().fix(),
+                LocalResult::Ambiguous(earlier, _) => earlier.offset().fix(),
+                LocalResult::None => chrono::FixedOffset::east_opt(0).unwrap(),
+            };
+            offset
+                .from_local_datetime(&naive)
+                .single()
+                .expect("a fixed offset gives every wall time one moment")
+                .with_timezone(&Utc)
+        }
+        result => result
+            .earliest()
+            .expect("a wall time the zone did not skip has a moment")
+            .with_timezone(&Utc),
+    }
+}
+
+/// A stored wall-clock hour read tolerantly: `Some((hour, minute))` only for
+/// a well-formed `HH:MM` inside the day's range, `None` for anything else —
+/// validation lives at the writers, and a read must not panic over a document
+/// the writers never saw.
+fn parse_time(time: &str) -> Option<(u32, u32)> {
+    let (h, m) = time.split_once(':')?;
+    let h: u32 = h.parse().ok()?;
+    let m: u32 = m.parse().ok()?;
+    if h > 23 || m > 59 {
+        return None;
+    }
+    Some((h, m))
 }
 
 /// A stable id for an occurrence, negative so it can never collide with a
@@ -278,6 +329,46 @@ mod tests {
         let local = at.with_timezone(&Local);
         assert_eq!(local.date_naive(), d(2026, 7, 9));
         assert_eq!(local.hour(), 9);
+    }
+
+    #[test]
+    fn a_malformed_series_time_reads_as_absent_and_composes_at_the_default() {
+        // The writers validate, but a store document edited by hand never went
+        // through them: a bad hour reads as absent, not a panic on a read.
+        for bad in ["9:00", "25:00", "09:70", "ab:cd", "", "0900", "09:00:00"] {
+            let at = compose(d(2026, 7, 9), Some(bad));
+            let local = at.with_timezone(&Local);
+            assert_eq!(local.date_naive(), d(2026, 7, 9), "{bad:?}");
+            assert_eq!(local.hour(), 9, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_dst_gap_wall_time_falls_back_instead_of_panicking() {
+        // 2026-03-08 02:30 does not exist in America/New_York — the clocks
+        // jump 02:00 → 03:00 — and the old `compose` panicked there, taking
+        // every read of the series down with it. Pinned against a fixed zone
+        // so the test does not depend on the machine's own zone.
+        let tz: chrono_tz::Tz = "America/New_York".parse().unwrap();
+        let at = compose_in_zone(tz, d(2026, 3, 8), 2, 30);
+        // The day's noon offset is EDT (UTC-4), so the wall time is read at
+        // 06:30 UTC — one hour off on the gap day, but it rings.
+        assert_eq!(
+            at,
+            DateTime::parse_from_rfc3339("2026-03-08T06:30:00Z").unwrap()
+        );
+        // A normal day still composes to the wall time itself (EDT, UTC-4).
+        let ok = compose_in_zone(tz, d(2026, 3, 9), 2, 30);
+        assert_eq!(
+            ok,
+            DateTime::parse_from_rfc3339("2026-03-09T06:30:00Z").unwrap()
+        );
+        // The ambiguous fallback day composes at its earliest, as before.
+        let fall = compose_in_zone(tz, d(2026, 11, 1), 1, 30);
+        assert_eq!(
+            fall,
+            DateTime::parse_from_rfc3339("2026-11-01T05:30:00Z").unwrap()
+        );
     }
 
     #[test]

@@ -67,6 +67,22 @@ internal enum TomIdentifiers {
     static let meetingRoses = "roses"
     static let meetingThorns = "thorns"
     static let meetingHelpNeeded = "help-needed"
+    static func meetingField(key: String) -> String {
+        switch key {
+        case "roses": meetingRoses
+        case "thorns": meetingThorns
+        case "help_needed": meetingHelpNeeded
+        case "other_notes": meetingNotes
+        default: "meeting-field:\(key)"
+        }
+    }
+    static let schemaWarning = "schema-warning"
+    /// The record/edit sheet's in-body validation sentence — a refused save's
+    /// guard text, drawn red inside the sheet: the published banners ride over
+    /// the window beneath the modal, so a refusal spoken only through the
+    /// queue is invisible while the sheet is up.
+    static let validationError = "validation-error"
+    static let schemaPath = "schema-path"
     // New — the viewer's two toolbar buttons, named by screen so no walk
     // report collides with the editor's `save`/`cancel` (the `eventEditEntry`
     // precedent: the same string for two stops lets `focus` stop at the wrong
@@ -191,6 +207,17 @@ internal enum TomIdentifiers {
     static let search = "search"
     static let export = "export"
     static let exportMeetings = "export-meetings"
+    // The export sheet: the range switch, the two pickers, and Export —
+    // plus the walk's two value stops, the `addToday` precedent (no visible
+    // control carries them: a `DatePicker` has no editable leaf for the
+    // walk to stand on, and the walk needs stops that say "the range was
+    // set" without a mouse).
+    static let exportRange = "export-range"
+    static let exportFrom = "export-from"
+    static let exportTo = "export-to"
+    static let exportGo = "export-go"
+    static let rangeRecentWeek = "range-recent-week"
+    static let rangeAncient = "range-ancient"
     static let restoreBackup = "restore-backup"
     static let restoreConfirm = "restore-confirm"
     static let restoreDialog = "restore-dialog"

@@ -318,10 +318,12 @@ final class FeedsFlowTests: XCTestCase {
     }
 
     /// The address is the store's, not the control's: an untouched field is
-    /// empty (the no-CC reading), a typed one sticks through a RELAUNCH on
-    /// the same database — the interval test's shape, for the recap's CC
-    /// line. The field's caret is the form's own grant on open, which is
-    /// what `enter` waits for.
+    /// empty (the no-CC reading), and a typed-and-committed one sticks through
+    /// a RELAUNCH on the same database — the interval test's shape, for the
+    /// recap's CC line. The field commits on Return now (write-on-commit),
+    /// and `terminate()` is a kill no commit point survives, so the test
+    /// commits with the key before it kills. The field's caret is the form's
+    /// own grant on open, which is what `enter` waits for.
     func testTheSettingsAddressSticksStores() throws {
         let directory = TomAppSession.scratch(prefix: "feeds-email")
         var app = TomAppSession.launch(dbDirectory: directory, seed: "{}")
@@ -340,6 +342,10 @@ final class FeedsFlowTests: XCTestCase {
         }
         XCTAssertEqual(
             TomAppSession.text(app, identifier: "user-email"), "me@example.com")
+        // The commit point: Return fires the field's onSubmit, which is the
+        // store write — terminate() would kill the process before any of
+        // them ran.
+        app.typeKey(.return, modifierFlags: [])
         app.terminate()
 
         // The address is the STORE's: a fresh launch on the same database

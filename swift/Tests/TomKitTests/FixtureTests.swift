@@ -34,12 +34,17 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(meeting.durationMin, 30)
         XCTAssertEqual(meeting.channel, "video")
         XCTAssertEqual(meeting.summary, "November review")
-        // The four note fields: the fixture meeting wrote none of the three
-        // newer ones, and its other notes rode the renamed key.
-        XCTAssertEqual(meeting.fieldValue("roses"), "")
-        XCTAssertEqual(meeting.fieldValue("thorns"), "")
-        XCTAssertEqual(meeting.fieldValue("help_needed"), "")
-        XCTAssertEqual(meeting.fieldValue("other_notes"), "- ship the ABI")
+        // The note fields ride as one frozen snapshot — the schema's fields at
+        // record time, each carrying its own key, label, email flag and value.
+        XCTAssertEqual(meeting.fields.map { $0.key }, ["roses", "thorns", "help_needed", "other_notes"])
+        XCTAssertEqual(meeting.fields.map { $0.label }, ["Roses", "Thorns", "Help Needed", "Other Notes"])
+        XCTAssertEqual(meeting.fields.map { $0.email }, [true, true, true, false])
+        XCTAssertEqual(meeting.fields.map { $0.value }, ["", "", "", "- ship the ABI"])
+        // The four default keys stay readable by their long-standing names.
+        XCTAssertEqual(meeting.rosesMd, "")
+        XCTAssertEqual(meeting.thornsMd, "")
+        XCTAssertEqual(meeting.helpNeededMd, "")
+        XCTAssertEqual(meeting.otherNotesMd, "- ship the ABI")
         XCTAssertEqual(meeting.createdAt, TomTimestamp.parse("2026-11-02T10:40:00Z"))
     }
 
@@ -103,6 +108,13 @@ final class FixtureTests: XCTestCase {
     func testSyncOutcome() throws {
         let outcome = try TestSupport.decodeFixture("sync_outcome", as: SyncOutcome.self)
         XCTAssertEqual(outcome, SyncOutcome(feedId: 4, report: ImportReport(inserted: 1, updated: 0)))
+    }
+
+    func testPausedFeeds() throws {
+        // The paused sources as plain strings: the gate matches a feed's
+        // `source` against them, and the source is the pause's own key.
+        let sources = try TestSupport.decodeFixture("paused_feeds", as: [String].self)
+        XCTAssertEqual(sources, ["https://cal.example/ada.ics"])
     }
 
     func testSearchResults() throws {

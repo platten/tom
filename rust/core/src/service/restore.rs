@@ -19,7 +19,7 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use nitrite::collection::Document;
 use nitrite::filter::all as filter_all;
 use serde::{Deserialize, Serialize};
@@ -30,11 +30,32 @@ use crate::domain::{
     FeedSourceKind, ItemStatus, Meeting, MeetingField, Person,
 };
 use crate::error::{Result, TomError};
-use crate::repository::{self, calendar, items, meetings, people, TableCounts};
+use crate::repository::{self, MAX_ROW_ID, calendar, items, meetings, people, settings, TableCounts};
 
 /// The backup format this build understands. `export_json` stamps it, so one
 /// number governs both directions.
 pub const BACKUP_VERSION: i64 = 1;
+
+/// Caps on what a backup file may ask the database to hold. A real backup is
+/// kilobytes to low megabytes — a 1:1 tracker's whole history — so the byte
+/// cap bounds the file before anything is parsed, the row caps bound what the
+/// parsed rows may materialize into (a cheap row is how a file under the byte
+/// cap still becomes a million documents), and the field cap bounds one
+/// meeting's frozen snapshot, which is the schema's fields rather than a
+/// flood. Every refusal names the file's table and row, the same sentences
+/// the rest of the check gives.
+const MAX_BACKUP_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BACKUP_ROWS: usize = 250_000;
+const MAX_MEETING_FIELDS: usize = 64;
+
+/// The supported year range for a cadence anchor. Occurrence generation walks
+/// forward from the anchor in weekly-or-slower steps, and the due queue reads
+/// every slot it walks: an anchor centuries or millennia in the past turns
+/// every read into a walk of hundreds of thousands of missed slots. 1970
+/// keeps that walk at a few thousand steps for any real series; 9999 is the
+/// four-digit year the app's date wire format names.
+const MIN_ANCHOR_YEAR: i32 = 1970;
+const MAX_ANCHOR_YEAR: i32 = 9999;
 
 /// A backup's contents as reported *before* anything is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +258,13 @@ where
 
 /// Reads and checks a backup without touching a database.
 pub(crate) fn parse(text: &str) -> Result<Backup> {
+    // The byte cap is checked before anything is parsed: the file's size is
+    // the first thing a hostile file spends.
+    if text.len() > MAX_BACKUP_BYTES {
+        return Err(TomError::Restore(format!(
+            "this backup is too large to read (over {MAX_BACKUP_BYTES} bytes)"
+        )));
+    }
     let doc: Doc = serde_json::from_str(text)
         .map_err(|e| TomError::Restore(format!("this file is not a readable TOM backup: {e}")))?;
     if doc.version != BACKUP_VERSION {
@@ -245,6 +273,9 @@ pub(crate) fn parse(text: &str) -> Result<Backup> {
             doc.version
         )));
     }
+    // The row and field caps run after the JSON shape is known and before any
+    // row becomes a domain value — the materialization the caps exist to bound.
+    check_caps(&doc)?;
 
     let backup = Backup {
         exported_at: doc.exported_at,
@@ -259,15 +290,61 @@ pub(crate) fn parse(text: &str) -> Result<Backup> {
     Ok(backup)
 }
 
+/// The row and field caps, checked before any row is materialized into a
+/// domain value: a table's rows become domain rows with parsed dates and
+/// owned strings, and a million cheap rows are a million of those even under
+/// the byte cap.
+fn check_caps(doc: &Doc) -> Result<()> {
+    for (table, rows) in [
+        ("people", doc.people.len()),
+        ("meetings", doc.meetings.len()),
+        ("action_items", doc.action_items.len()),
+        ("calendar_feeds", doc.calendar_feeds.len()),
+        ("calendar_events", doc.calendar_events.len()),
+        ("skipped_dates", doc.skipped_dates.len()),
+    ] {
+        if rows > MAX_BACKUP_ROWS {
+            return Err(TomError::Restore(format!(
+                "{table} has {rows} rows — a backup may hold at most {MAX_BACKUP_ROWS}"
+            )));
+        }
+    }
+    // A meeting's frozen snapshot is the schema's fields, in display order —
+    // a handful, not a flood.
+    for (i, m) in doc.meetings.iter().enumerate() {
+        if let Some(fields) = &m.fields
+            && fields.len() > MAX_MEETING_FIELDS
+        {
+            return Err(TomError::Restore(format!(
+                "meetings[{i}]: a meeting carries {} note fields — at most {MAX_MEETING_FIELDS}",
+                fields.len()
+            )));
+        }
+    }
+    Ok(())
+}
+
 impl PersonRow {
     fn into_person(self) -> Result<Person> {
+        // The anchor's supported range is checked here, where the file's row
+        // is still named: an anchor outside it turns every series read into a
+        // walk of historic slots (see the constant's why-comment).
+        let anchor = self.cadence_anchor.as_deref().map(parse_date).transpose()?;
+        if let Some(a) = anchor
+            && !(MIN_ANCHOR_YEAR..=MAX_ANCHOR_YEAR).contains(&a.year())
+        {
+            return Err(TomError::Restore(format!(
+                "cadence_anchor names year {}, outside the supported range {MIN_ANCHOR_YEAR} to {MAX_ANCHOR_YEAR}",
+                a.year()
+            )));
+        }
         Ok(Person {
             id: self.id,
             name: self.name,
             email: self.email,
             team: self.team,
             cadence: Cadence::from_str(&self.cadence)?,
-            cadence_anchor: self.cadence_anchor.as_deref().map(parse_date).transpose()?,
+            cadence_anchor: anchor,
             series_time: people::clean_series_time(self.series_time.as_deref())?,
             color_seed: self.color_seed,
             notes: self.notes,
@@ -415,6 +492,14 @@ fn ids(table: &str, row_ids: &[i64]) -> Result<()> {
                 "{table}[{i}]: ids come from a database and must be positive, found {id}"
             )));
         }
+        // The supported range stops at one below the top of the id space:
+        // allocation answers one past the current maximum, so an id at the
+        // very top could only ever strand the collection (see `MAX_ROW_ID`).
+        if *id > MAX_ROW_ID {
+            return Err(TomError::Restore(format!(
+                "{table}[{i}]: id {id} is outside the supported range (at most {MAX_ROW_ID})"
+            )));
+        }
         if !seen.insert(*id) {
             return Err(TomError::Restore(format!("{table}[{i}]: id {id} appears twice")));
         }
@@ -453,6 +538,18 @@ impl Backup {
             if item.carry_count < 0 {
                 return Err(TomError::Restore(format!(
                     "action_items[{i}]: carry_count cannot be negative"
+                )));
+            }
+            // The counter's supported range, the same bound the carry door
+            // checks: the carry door can *write* the terminal count (an item
+            // carried one below it lands exactly there), so a backup holding
+            // it is a snapshot of something real and restores — further
+            // carries stay blocked by the carry door. Past it the counter is
+            // not a snapshot of anything.
+            if item.carry_count > items::MAX_CARRY_COUNT {
+                return Err(TomError::Restore(format!(
+                    "action_items[{i}]: carry_count {} is outside the supported range",
+                    item.carry_count
                 )));
             }
         }
@@ -588,6 +685,19 @@ pub(crate) fn apply(store: &Store, backup: &Backup) -> Result<TableCounts> {
             repository::put_opt_str(&mut doc, "last_checked_at", None)?;
             feeds_col.insert(doc)?;
         }
+        // URL-sourced feeds arrive with the file's contents, not with this
+        // machine's user: install them paused, in the same transaction, so
+        // nothing fetches them on its own until the user asks. A successful
+        // sync of the feed — a manual fetch, or a paste carrying it in —
+        // lifts the pause: the destination, approved. File feeds have no
+        // source to fetch and are never paused.
+        let url_sources: Vec<String> = backup
+            .feeds
+            .iter()
+            .filter(|f| f.source_kind == FeedSourceKind::Url)
+            .map(|f| f.source.clone())
+            .collect();
+        settings::pause_feed_sources_in(tx, &url_sources)?;
         let events_col = tx.collection(crate::db::CALENDAR_EVENTS)?;
         for e in &backup.events {
             events_col.insert(calendar::event_to_doc(e)?)?;
@@ -947,6 +1057,14 @@ mod tests {
             (edited(&live, "people.is_archived", json!("yes")), "not a readable TOM backup"),
             (edited(&live, "action_items.status", json!("finished")), "unknown item status"),
             (edited(&live, "action_items.carry_count", json!(-1)), "cannot be negative"),
+            (
+                edited(&live, "action_items.carry_count", json!(items::MAX_CARRY_COUNT + 1)),
+                "outside the supported range",
+            ),
+            (
+                edited(&live, "people.cadence_anchor", json!("1969-01-01")),
+                "outside the supported range",
+            ),
             (edited(&live, "meetings.duration_min", json!(-5)), "duration cannot be negative"),
             (edited(&live, "calendar_feeds.source", json!("")), "a URL or a file path"),
         ];
@@ -980,7 +1098,98 @@ mod tests {
         assert!(err.contains("id 1 appears twice"), "{err}");
         let err = svc.restore_json(&two_people([1, 0])).unwrap_err().to_string();
         assert!(err.contains("must be positive"), "{err}");
+        // An id at the very top of the value space strands the collection —
+        // allocation answers one past the maximum — so it refuses too.
+        let err = svc.restore_json(&two_people([1, i64::MAX])).unwrap_err().to_string();
+        assert!(err.contains("outside the supported range"), "{err}");
         assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn oversized_backups_and_row_floods_are_refused() {
+        // The byte cap is checked before the file is parsed at all.
+        let svc = seeded();
+        let before = exported(&svc);
+        let huge = "x".repeat(MAX_BACKUP_BYTES + 1);
+        let err = svc.restore_json(&huge).unwrap_err().to_string();
+        assert!(err.contains("too large"), "{err}");
+
+        // The row cap refuses a table flood — cheap rows under the byte cap
+        // are still a flood, and materializing them is the work the cap
+        // exists to bound.
+        let mut live = export_doc(&svc);
+        let rows: Vec<Value> = (0..=MAX_BACKUP_ROWS)
+            .map(|_| json!({"person_id": 1, "date": "2026-01-01"}))
+            .collect();
+        live["skipped_dates"] = Value::Array(rows);
+        let err = svc.restore_json(&live.to_string()).unwrap_err().to_string();
+        assert!(err.contains("at most"), "{err}");
+
+        // A meeting's frozen snapshot is the schema's fields — a flood of
+        // them refuses the same way.
+        let mut live = export_doc(&svc);
+        let fields: Vec<Value> = (0..=MAX_MEETING_FIELDS)
+            .map(|i| json!({"key": format!("k{i}"), "label": "L", "email": false, "value": ""}))
+            .collect();
+        live["meetings"][0]["fields"] = Value::Array(fields);
+        let err = svc.restore_json(&live.to_string()).unwrap_err().to_string();
+        assert!(err.contains("note fields"), "{err}");
+
+        assert_eq!(exported(&svc), before);
+    }
+
+    #[test]
+    fn a_backup_carrying_the_terminal_count_restores() {
+        // The carry door can *write* MAX_CARRY_COUNT (carrying an item one
+        // below it lands exactly there), so a backup holding the terminal
+        // count is a snapshot of something real: restore accepts it, the
+        // count survives the round trip, and the carry door still refuses to
+        // carry the restored item further.
+        let source = Service::open_in_memory().unwrap();
+        let ada = source.create_person(&draft("Ada")).unwrap();
+        let item = source.create_item(ada.id, None, "ship it").unwrap();
+        let text =
+            edited(&export_doc(&source), "action_items.carry_count", json!(items::MAX_CARRY_COUNT));
+
+        let target = Service::open_in_memory().unwrap();
+        target.restore_json(&text).unwrap();
+        let open = target.list_open_items().unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].carry_count, items::MAX_CARRY_COUNT);
+        let err = target.carry_item(item.id).unwrap_err().to_string();
+        assert!(err.contains("carry limit"), "{err}");
+    }
+
+    #[test]
+    fn restored_url_feeds_arrive_paused_and_a_sync_lifts_it() {
+        // A backup's URL feeds arrive with the file's contents, not with this
+        // machine's user: nothing fetches them until the user asks.
+        let source = seeded();
+        let backup = source.export_json().unwrap();
+        let target = Service::open_in_memory().unwrap();
+        target.restore_json(&backup).unwrap();
+        assert_eq!(
+            target.paused_feed_sources().unwrap(),
+            vec!["https://x/feed.ics".to_string()]
+        );
+
+        // A successful sync of the feed is the user approving the
+        // destination: the pause lifts, and the feed fetches on its own
+        // again.
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "BEGIN:VEVENT",
+            "UID:e2@paused",
+            "SUMMARY:1:1 Ada",
+            "DTSTART:20270701T140000Z",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+        .join("\r\n");
+        target
+            .sync_feed("Work", FeedSourceKind::Url, "https://x/feed.ics", &ics, None)
+            .unwrap();
+        assert!(target.paused_feed_sources().unwrap().is_empty());
     }
 
     /// A hand-written v1-shaped document: the meeting row carries the old
@@ -1335,6 +1544,30 @@ mod tests {
         assert!(db.restore_json(&bad).unwrap_err().to_string().contains("version"));
         assert_eq!(std::fs::read_to_string(&slot).unwrap(), first);
         assert_eq!(db.list_people(true).unwrap().len(), 2, "still the restored rows");
+    }
+
+    #[test]
+    fn an_oversized_snapshot_refuses_undo_and_touches_nothing() {
+        // The undo slot rides the ordinary restore door, decoded caps
+        // included: a snapshot of a store that outgrew the 32 MiB backup cap
+        // refuses to undo with the clear refusal sentence — the store and
+        // the slot both stand, and the user sees the refusal rather than a
+        // corrupt state.
+        let dir = tempfile::tempdir().unwrap();
+        let db = on_disk(dir.path());
+        let slot = dir.path().join("backups").join(RESTORE_SLOT);
+        std::fs::create_dir_all(slot.parent().unwrap()).unwrap();
+        let huge = "x".repeat(MAX_BACKUP_BYTES + 1);
+        std::fs::write(&slot, &huge).unwrap();
+
+        let before = db.export_json().unwrap();
+        let err = db
+            .restore_json(&std::fs::read_to_string(&slot).unwrap())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("too large"), "{err}");
+        assert_eq!(db.export_json().unwrap(), before, "the store is untouched");
+        assert_eq!(std::fs::read_to_string(&slot).unwrap(), huge, "the slot is untouched");
     }
 
     #[test]

@@ -4,7 +4,7 @@
  * coupling: the app resolves these four symbols at runtime, from inside the
  * bundle (`Contents/Frameworks/libtom_bridge.dylib`) or, when running
  * unbundled, from the workspace's `target/debug/` at the repo root. A
- * `Service` (one SQLite connection)
+ * `Service` (one Nitrite/Fjall document store)
  * lives behind an opaque `uint64_t` handle; nothing else crosses.
  *
  * All returned strings are heap-allocated UTF-8 ending in a single NUL, and
@@ -28,12 +28,16 @@ extern "C" {
 
 /* Open a database and hand back its handle.
  *
- * `path` NULL opens an in-memory database (tests, previews); otherwise the
- * file at `path` is created and migrated if missing. On success `*out_handle`
- * receives the handle (`*out_message`, if given, is left NULL); on failure
- * `*out_message`, if given, receives a one-sentence reason written for a
- * user to read. `out_handle` may be NULL, in which case a successful open is
- * reported as an error rather than leaking the database.
+ * `path` NULL opens an in-memory store (tests, previews); otherwise `path`
+ * names the *directory* holding the store's files, created when missing. No
+ * migration ever runs — the document store reads what it finds. The first
+ * file-backed open runs the one-time legacy import (marker-guarded; a refusal
+ * does not block the open) and writes the default `schema.json` beside the
+ * store; an existing schema file is never rewritten. On success
+ * `*out_handle` receives the handle (`*out_message`, if given, is left NULL);
+ * on failure `*out_message`, if given, receives a one-sentence reason written
+ * for a user to read. `out_handle` may be NULL, in which case a successful
+ * open is reported as an error rather than leaking the database.
  *
  * The handle is a pointer-sized integer; close it exactly once with
  * `tom_close`. Using it after closing is undefined, like any dangling
@@ -59,10 +63,18 @@ int tom_open(const char *path, uint64_t *out_handle, char **out_message);
  *   failure  {"err": "one sentence"}
  *
  * the return code is TOM_OK exactly when the envelope carries "ok". Optional
- * response fields are always present, as null when absent. The caller frees
- * `*out_json` with `tom_free_string`. The call is synchronous: every
- * operation is a local SQLite transaction. The same handle may be called
- * from different threads (the connection is mutex-guarded), one call at a
+ * response fields are always present, as null when absent — the one exception
+ * is `get_schema`'s `warning`, which is omitted entirely when there is none.
+ * The caller frees
+ * `*out_json` with `tom_free_string`. The call is synchronous. Storage is a
+ * Nitrite/Fjall document store: single-collection writes are atomic on their
+ * own, and the multi-statement paths that need it (a restore, a skip paired
+ * with its hand-scheduled event, the legacy import) run inside one explicit
+ * transaction — committed on success, rolled back on failure. A series save,
+ * by contrast, is a single person-document write — atomic on its own, not an
+ * explicit group. A read-modify-write path
+ * without such a group is not one transaction. The same handle may be called
+ * from different threads (the store is mutex-guarded), one call at a
  * time per thread. */
 int tom_call(uint64_t handle, const char *request_json, char **out_json);
 
@@ -70,7 +82,10 @@ int tom_call(uint64_t handle, const char *request_json, char **out_json);
 void tom_free_string(char *s);
 
 /* Close a handle and drop its database. NULL (0) is a no-op; closing twice
- * is undefined. */
+ * is undefined. The caller guarantees no `tom_call` is in flight on the
+ * handle when it closes: close drops the store immediately and never waits
+ * for a concurrent caller — racing a close against a call is use-after-free,
+ * exactly like any dangling pointer. */
 void tom_close(uint64_t handle);
 
 #ifdef __cplusplus

@@ -189,4 +189,147 @@ final class RecordingFlowTests: XCTestCase {
             "a typed Return in the roses field did not become a new line"
         )
     }
+
+    /// The custom-schema beat: a seed's `schemaFields` replace the default
+    /// schema for the launch — the file lands through `TestSeed`'s schema
+    /// seam, written beside the store before the first frame, the app
+    /// supplying the scratch directory — and the record sheet builds its
+    /// note fields from that schema. A field the defaults never had
+    /// (`follow_up`, not emailed) records its markdown through the
+    /// harness's focus/activate/enter path, saves, and reads back both
+    /// ways: the rendered words in the viewer, the exact source in the
+    /// editor.
+    func testCustomSchemaFieldRecordsItsMarkdownAndEditsItBack() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "custom-schema"),
+            seed: try seed([
+                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 6]],
+                "schemaFields": [
+                    ["key": "follow_up", "label": "Follow up", "email": false],
+                ],
+            ])
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        try TomAppSession.focus(app, identifier: "record-meeting", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "summary")
+        // The save refuses a blank summary and stays open — the parse both
+        // meeting saves share — so the summary gets its words before the
+        // walk to the note field. Real focus parks on the summary on open,
+        // so this typing needs no walk.
+        try TomAppSession.enter(app, "Sync", identifier: "summary")
+
+        // The sheet's note fields are the schema's — the default four are
+        // gone; the custom field is the one the walk grants. (The suite's
+        // own idiom: `waitForNonExistence` under `XCTAssertTrue` — it
+        // answers true the moment the element is absent, which is the
+        // pass this assertion wants.)
+        XCTAssertTrue(
+            TomAppSession.element(app, identifier: "roses")
+                .waitForNonExistence(timeout: 10),
+            "the record sheet drew the default schema beside the custom one"
+        )
+        try TomAppSession.focus(app, identifier: "meeting-field:follow_up", maxHops: 24)
+        try TomAppSession.activate(app)
+        // The same field remains the keyboard target — the focus contract
+        // every typing beat rides.
+        let focused = app.descendants(matching: .any).matching(
+            NSPredicate(
+                format: "identifier == %@ AND hasKeyboardFocus == 1",
+                "meeting-field:follow_up"
+            )
+        ).firstMatch
+        XCTAssertTrue(
+            focused.waitForExistence(timeout: 10), "the custom field never took focus"
+        )
+        try TomAppSession.enter(
+            app, "**Ship** the follow-up", identifier: "meeting-field:follow_up"
+        )
+
+        // Save through the walk (the field holds real focus), and the
+        // meeting lands on the detail.
+        try TomAppSession.focus(app, identifier: "save", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "meeting-1")
+
+        // The viewer renders the custom field's markdown…
+        try TomAppSession.focus(app, identifier: "meeting-1", maxHops: 24)
+        try TomAppSession.activate(app)
+        XCTAssertTrue(
+            TomAppSession.textElementContaining(app, "Ship the follow-up")
+                .waitForExistence(timeout: 10),
+            "the viewer never rendered the custom field's markdown"
+        )
+        // …and the editor carries the exact source, markers and all.
+        try TomAppSession.focus(app, identifier: "meeting-view-edit", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "meeting-field:follow_up")
+        XCTAssertEqual(
+            TomAppSession.text(app, identifier: "meeting-field:follow_up"),
+            "**Ship** the follow-up",
+            "the editor never carried the custom field's source markdown"
+        )
+    }
+
+    /// The refusal beat: a record save with an empty summary stays open, and
+    /// the guard's sentence draws *inside* the sheet — the report banners ride
+    /// over the window beneath this modal, so a refusal published only through
+    /// the queue would be invisible while the sheet is up. Typing the summary
+    /// clears the sentence, and the next save closes the sheet.
+    func testRecordRefusalDrawsItsSentenceInsideTheSheet() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "refusal"),
+            seed: try seed([
+                "people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 6]],
+            ])
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.pressFocused(app, identifier: "due-1")
+        try TomAppSession.wait(app, identifier: "people")
+        try TomAppSession.focus(app, identifier: "record-meeting", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "summary")
+
+        // Save with the summary still empty — the parse's first guard. The
+        // save fires through the walk, as everywhere here.
+        try TomAppSession.focus(app, identifier: "save", maxHops: 24)
+        try TomAppSession.activate(app)
+
+        // The sheet stays open on the words, and the words are in the sheet:
+        // the refusal sentence draws in-body, named by its identifier.
+        XCTAssertTrue(
+            TomAppSession.element(app, identifier: "summary").exists,
+            "the refused save closed the sheet"
+        )
+        XCTAssertTrue(
+            TomAppSession.element(app, identifier: "validation-error")
+                .waitForExistence(timeout: 10),
+            "the refusal never drew its sentence inside the sheet"
+        )
+        XCTAssertTrue(
+            TomAppSession.textElementContaining(app, "A summary is required")
+                .waitForExistence(timeout: 10),
+            "the in-body sentence never carried the guard's words"
+        )
+
+        // Fix the summary — the typing clears the sentence — and save again:
+        // the meeting lands and the sheet closes.
+        try TomAppSession.focus(app, identifier: "summary", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.enter(app, "Sync", identifier: "summary")
+        XCTAssertTrue(
+            TomAppSession.element(app, identifier: "validation-error")
+                .waitForNonExistence(timeout: 10),
+            "editing the summary left the refusal sentence standing"
+        )
+        try TomAppSession.focus(app, identifier: "save", maxHops: 24)
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "meeting-1")
+    }
 }

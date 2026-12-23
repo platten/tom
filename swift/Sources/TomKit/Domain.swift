@@ -100,21 +100,34 @@ public struct CalendarDay: Equatable, Hashable, Comparable, Sendable, CustomStri
         String(format: "%04d-%02d-%02d", year, month, day)
     }
 
+    /// The machine's calendar with the era pinned to Gregorian. The wire's
+    /// `YYYY-MM-DD` is proleptic Gregorian — chrono's `NaiveDate` knows no
+    /// other era — but the machine may run another: a Buddhist-calendar
+    /// user's "today" would otherwise arrive as year 2569 and be refused as
+    /// the future. Only the era is pinned; the zone stays the machine's,
+    /// because a local day is local.
+    static func localCalendar(from base: Calendar = .current) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = base.timeZone
+        return calendar
+    }
+
     /// The local midnight of this day — the display-side bridge from a wire
-    /// day onto a `Date` picker. Deliberately the *machine's* calendar: the
+    /// day onto a `Date` picker. Deliberately the *machine's* zone: the
     /// series composes in local time, so the pickers that edit it must read
-    /// and write the same local days.
+    /// and write the same local days — with the era pinned, so a wire day
+    /// never means another calendar's year.
     public var localDate: Date {
         var components = DateComponents()
         components.year = year
         components.month = month
         components.day = day
-        return Calendar.current.date(from: components)!
+        return Self.localCalendar().date(from: components)!
     }
 
     /// The local calendar day that contains this instant.
     public init(localDate date: Date) {
-        let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let parts = Self.localCalendar().dateComponents([.year, .month, .day], from: date)
         self = CalendarDay(year: parts.year!, month: parts.month!, day: parts.day!)!
     }
 
@@ -177,13 +190,18 @@ public struct Person: Codable, Equatable, Sendable {
     public var updatedAt: Date
 }
 
+/// One note field of a 1:1, as the meeting's frozen snapshot carries it: the
+/// schema field's key and label plus the emailability it was recorded with,
+/// and the value the writer typed. `email` opts the field into the recap
+/// email; the built-in default marks roses/thorns/help_needed and not other
+/// notes. All ride raw — blank means "nothing written there".
 public struct MeetingField: Codable, Equatable, Sendable {
     public var key: String
     public var label: String
     public var email: Bool
     public var value: String
 
-    public init(key: String, label: String, email: Bool, value: String) {
+    public init(key: String, label: String, email: Bool = false, value: String = "") {
         self.key = key
         self.label = label
         self.email = email
@@ -198,14 +216,48 @@ public struct Meeting: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    /// The note fields of a 1:1, in display order — the schema's fields when
-    /// the meeting was recorded, snapshotted and frozen ever since.
+    /// The 1:1's note fields as one frozen snapshot — the schema's fields at
+    /// record time, in display order, each carrying its own label, email flag
+    /// and value. A later schema edit changes only newly recorded meetings;
+    /// this meeting keeps the fields it was written with.
     public var fields: [MeetingField]
     public var createdAt: Date
     public var updatedAt: Date
+}
 
-    public func fieldValue(_ key: String) -> String {
-        fields.first { $0.key == key }?.value ?? ""
+// The four default note keys, as transitional read/write accessors over
+// `fields`. The record and edit sheets still name the four by hand until the
+// UI renders whatever fields a meeting carries; these keep that vocabulary
+// working against the snapshot. A key that is not on the meeting is filled in
+// with the default label and email flag; one that is, keeps them.
+extension Meeting {
+    public var rosesMd: String {
+        get { noteValue("roses") }
+        set { setNoteValue("roses", label: "Roses", email: true, newValue) }
+    }
+    public var thornsMd: String {
+        get { noteValue("thorns") }
+        set { setNoteValue("thorns", label: "Thorns", email: true, newValue) }
+    }
+    public var helpNeededMd: String {
+        get { noteValue("help_needed") }
+        set { setNoteValue("help_needed", label: "Help Needed", email: true, newValue) }
+    }
+    public var otherNotesMd: String {
+        get { noteValue("other_notes") }
+        set { setNoteValue("other_notes", label: "Other Notes", email: false, newValue) }
+    }
+
+    private func noteValue(_ key: String) -> String {
+        fields.first(where: { $0.key == key })?.value ?? ""
+    }
+
+    private mutating func setNoteValue(_ key: String, label: String, email: Bool, _ value: String) {
+        if let index = fields.firstIndex(where: { $0.key == key }) {
+            fields[index].value = value
+        } else {
+            fields.append(MeetingField(key: key, label: label, email: email, value: value))
+        }
     }
 }
 
@@ -318,8 +370,8 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    /// The note fields, mirroring `Meeting`; a draft may omit them and the
-    /// core reads the omission as "nothing written".
+    /// The note fields to store, in display order — the schema's fields at
+    /// record time, snapshotted onto the meeting.
     public var fields: [MeetingField]
     /// Blank texts among these are skipped silently when the meeting is written
     /// (a stray Enter in the UI's item field); see `meetings.rs`
@@ -332,7 +384,29 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         durationMin: Int64? = nil,
         channel: String? = nil,
         summary: String,
-        fields: [MeetingField] = [],
+        rosesMd: String = "",
+        thornsMd: String = "",
+        helpNeededMd: String = "",
+        otherNotesMd: String = "",
+        newActionItems: [String] = []
+    ) {
+        self.init(personId: personId, occurredAt: occurredAt, durationMin: durationMin,
+                  channel: channel, summary: summary,
+                  fields: [
+            MeetingField(key: "roses", label: "Roses", email: true, value: rosesMd),
+            MeetingField(key: "thorns", label: "Thorns", email: true, value: thornsMd),
+            MeetingField(key: "help_needed", label: "Help Needed", email: true, value: helpNeededMd),
+            MeetingField(key: "other_notes", label: "Other Notes", email: false, value: otherNotesMd),
+        ], newActionItems: newActionItems)
+    }
+
+    public init(
+        personId: Int64,
+        occurredAt: Date,
+        durationMin: Int64? = nil,
+        channel: String? = nil,
+        summary: String,
+        fields: [MeetingField],
         newActionItems: [String] = []
     ) {
         self.personId = personId
@@ -343,6 +417,28 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         self.fields = fields
         self.newActionItems = newActionItems
     }
+}
+
+/// One field of the 1:1 note schema — the fields a new meeting is built from.
+/// The schema carries no value: a value belongs to a meeting's snapshot.
+public struct SchemaField: Codable, Equatable, Sendable {
+    public var key: String
+    public var label: String
+    public var email: Bool
+
+    public init(key: String, label: String, email: Bool = false) {
+        self.key = key
+        self.label = label
+        self.email = email
+    }
+}
+
+/// `get_schema`'s answer: the schema's fields, plus the warning the app shows
+/// when a schema file exists but could not be used. The wire omits `warning`
+/// when there is none, which decodes as nil.
+public struct SchemaResponse: Codable, Equatable, Sendable {
+    public var fields: [SchemaField]
+    public var warning: String?
 }
 
 // MARK: - Reports and results

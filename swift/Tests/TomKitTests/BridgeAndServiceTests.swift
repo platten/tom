@@ -200,6 +200,48 @@ final class BridgeAndServiceTests: XCTestCase {
         XCTAssertNil(feed.lastCheckedAt)
     }
 
+    func testSyncFeedIntoSyncsByIdAndRefusesAGoneFeed() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        let start = Date().addingTimeInterval(3 * 86400)
+        let outcome = try service.syncFeed(
+            label: "Work",
+            kind: .url,
+            source: "https://cal.example/work.ics",
+            icsText: icsDoc(
+                uid: "e1@feed", summary: "1:1 with Bob",
+                attendees: ["bob@example.com"],
+                start: start, end: start.addingTimeInterval(1800)
+            ),
+            etag: nil
+        )
+        // The refresh path's door: sync into the existing feed by id — the
+        // response is the report alone, the id already known. A changed
+        // document with the same UID is one update, no inserts, and the
+        // etag rides the row.
+        let changed = icsDoc(
+            uid: "e1@feed", summary: "1:1 with Bob, moved",
+            attendees: ["bob@example.com"],
+            start: start, end: start.addingTimeInterval(1800)
+        )
+        XCTAssertEqual(
+            try service.syncFeedInto(feedId: outcome.feedId, icsText: changed, etag: "\"abc\""),
+            ImportReport(inserted: 0, updated: 1))
+        XCTAssertEqual(try service.getFeed(id: outcome.feedId).etag, "\"abc\"")
+
+        // A feed that is gone refuses: stale bytes never resurrect it — the
+        // by-source upsert would, and that is what a restore landing
+        // mid-fetch must not run into.
+        do {
+            _ = try service.syncFeedInto(feedId: 999, icsText: changed, etag: nil)
+            XCTFail("a gone feed must refuse the sync")
+        } catch let error as TomError {
+            XCTAssertTrue(error.message.contains("not found"), error.message)
+        }
+        // And nothing came back: the refusal writes no row.
+        XCTAssertFalse(try service.listFeeds().contains { $0.id == 999 })
+    }
+
     func testManualEventCreateWindowAndEdit() throws {
         try skipUnlessBridgeBuilt()
         let service = try TestSupport.makeInMemoryService()
@@ -387,5 +429,49 @@ final class BridgeAndServiceTests: XCTestCase {
         let data = try service.exportMeetingsXlsx(timezone: "UTC")
         XCTAssertGreaterThan(data.count, 0)
         XCTAssertEqual(data.prefix(2), Data([0x50, 0x4B]))
+    }
+
+    func testExportMeetingsXlsxHonorsTheOptionalDateRange() throws {
+        try skipUnlessBridgeBuilt()
+        let service = try TestSupport.makeInMemoryService()
+        try service.createPerson(draft: PersonDraft(name: "Alice", cadence: .weekly))
+        try service.createMeeting(
+            draft: MeetingDraft(
+                personId: 1,
+                occurredAt: utcDate(year: 2026, month: 11, day: 1, hour: 10),
+                summary: "Sync"
+            )
+        )
+        // A range covering the seeded meeting returns the workbook; the
+        // no-range call still returns bytes — the defaults ride.
+        let ranged = try service.exportMeetingsXlsx(
+            timezone: "UTC",
+            from: CalendarDay(year: 2026, month: 10, day: 1),
+            to: CalendarDay(year: 2026, month: 11, day: 30)
+        )
+        XCTAssertEqual(ranged.prefix(2), Data([0x50, 0x4B]))
+        XCTAssertGreaterThan(try service.exportMeetingsXlsx(timezone: "UTC").count, 0)
+
+        // A range that matches nothing throws the core's sentence.
+        do {
+            _ = try service.exportMeetingsXlsx(
+                timezone: "UTC",
+                from: CalendarDay(year: 2020, month: 1, day: 1),
+                to: CalendarDay(year: 2020, month: 12, day: 31)
+            )
+            XCTFail("a range that matches nothing must refuse")
+        } catch let error as TomError {
+            XCTAssertEqual(error.message, "No 1:1s in the selected date range")
+        }
+
+        // A future range is refused — a year ahead, so no midnight race.
+        do {
+            _ = try service.exportMeetingsXlsx(
+                timezone: "UTC", from: CalendarDay(year: 2035, month: 1, day: 1)
+            )
+            XCTFail("a future range must refuse")
+        } catch let error as TomError {
+            XCTAssertEqual(error.message, "Dates cannot be in the future")
+        }
     }
 }

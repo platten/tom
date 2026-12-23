@@ -4,9 +4,9 @@
 use std::collections::HashSet;
 use std::str::FromStr;
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use nitrite::collection::Document;
-use nitrite::errors::NitriteResult;
+use nitrite::errors::{ErrorKind, NitriteError, NitriteResult};
 use nitrite::filter::field;
 
 use crate::db::{CALENDAR_EVENTS, CALENDAR_FEEDS, PEOPLE, Store, all_documents};
@@ -29,6 +29,18 @@ pub struct ImportReport {
 /// key.
 pub(crate) const LOCAL_FEED_SOURCE: &str = "tom-local";
 
+/// Storage quotas for synced events, checked at sync commit. A feed is a
+/// calendar of upcoming 1:1s, not an archive: without a cap, a feed that
+/// keeps minting new uids grows the store without bound — every read scans
+/// these documents, so the growth is paid on every screen, forever. The
+/// per-feed cap stops one feed from spending the whole space; the total cap
+/// stops many feeds together. A sync that would overflow either refuses
+/// whole — updates alone never consume quota, so an existing feed keeps
+/// syncing until it is at the line, and the refusal names the limit rather
+/// than half-applying the feed.
+pub(crate) const FEED_EVENT_QUOTA: i64 = 10_000;
+pub(crate) const TOTAL_EVENT_QUOTA: i64 = 50_000;
+
 fn attendees_to_db(attendees: &[String]) -> String {
     attendees
         .iter()
@@ -38,7 +50,7 @@ fn attendees_to_db(attendees: &[String]) -> String {
         .join("\n")
 }
 
-fn attendees_from_db(s: &str) -> Vec<String> {
+pub(crate) fn attendees_from_db(s: &str) -> Vec<String> {
     s.split('\n').filter(|a| !a.is_empty()).map(str::to_string).collect()
 }
 
@@ -251,18 +263,86 @@ fn match_person(
     })
 }
 
+/// Whether this batch would push the store past a storage quota: counts the
+/// events it would *add* — uids the feed does not already hold, once per
+/// batch — against both caps. The quota governs growth: a sync that adds
+/// nothing never overflows, so an over-quota store (grown by an older
+/// version) still updates its own events, it just cannot grow.
+fn sync_would_overflow(store: &Store, feed_id: Option<i64>, events: &[ParsedEvent]) -> Result<bool> {
+    let mut existing: HashSet<String> = HashSet::new();
+    let mut total_events: i64 = 0;
+    let mut feed_events: i64 = 0;
+    for doc in all_documents(store, CALENDAR_EVENTS)? {
+        total_events += 1;
+        if doc.get("feed_id").ok().and_then(|v| v.as_i64().copied()) == feed_id
+            && let Some(uid) = doc.get("uid").ok().and_then(|v| v.as_string().cloned())
+        {
+            feed_events += 1;
+            existing.insert(uid);
+        }
+    }
+    let mut batch_seen: HashSet<&str> = HashSet::with_capacity(events.len());
+    let new_count = events
+        .iter()
+        .filter(|ev| !existing.contains(&ev.uid) && batch_seen.insert(&ev.uid))
+        .count() as i64;
+    Ok(new_count > 0
+        && (feed_events + new_count > FEED_EVENT_QUOTA
+            || total_events + new_count > TOTAL_EVENT_QUOTA))
+}
+
+fn quota_refused() -> TomError {
+    TomError::Validation(format!(
+        "this sync would store more events than the database allows \
+         ({FEED_EVENT_QUOTA} per feed, {TOTAL_EVENT_QUOTA} in total) — it was refused"
+    ))
+}
+
+/// Read-only quota gate for the by-source sync door: resolves the feed the
+/// sync would write to *without mutating it*, and refuses a batch that
+/// would overflow a quota before the feed row is touched — a refused sync
+/// leaves the store exactly as it was: no new feed, no relabelled one.
+pub(crate) fn check_sync_quota(
+    store: &Store,
+    kind: FeedSourceKind,
+    source: &str,
+    events: &[ParsedEvent],
+) -> Result<()> {
+    // The same normalization `upsert_feed` applies (`required_text` trims):
+    // a source differing only in surrounding whitespace is the stored feed,
+    // not a new one — its re-sync must not count as growth.
+    let source = source.trim();
+    let feed_id = find_feed_doc(store, kind, source)?
+        .as_ref()
+        .map(|doc| get_i64(doc, "id"))
+        .transpose()?;
+    if sync_would_overflow(store, feed_id, events)? {
+        return Err(quota_refused());
+    }
+    Ok(())
+}
+
 /// Upsert parsed events by (feed_id, uid), stamping last_sync_at.
 pub fn upsert_events(store: &Store, feed_id: i64, events: &[ParsedEvent]) -> Result<ImportReport> {
     if find_by_id(store, CALENDAR_FEEDS, feed_id)?.is_none() {
         return Err(TomError::NotFound { entity: "calendar feed", id: feed_id });
     }
 
-    let mut existing: HashSet<String> = all_documents(store, CALENDAR_EVENTS)?
-        .iter()
-        .filter(|d| d.get("feed_id").ok().and_then(|v| v.as_i64().copied()) == Some(feed_id))
-        .filter_map(|d| d.get("uid").ok())
-        .filter_map(|v| v.as_string().cloned())
-        .collect();
+    let mut existing: HashSet<String> = HashSet::new();
+    for doc in all_documents(store, CALENDAR_EVENTS)? {
+        if doc.get("feed_id").ok().and_then(|v| v.as_i64().copied()) == Some(feed_id)
+            && let Some(uid) = doc.get("uid").ok().and_then(|v| v.as_string().cloned())
+        {
+            existing.insert(uid);
+        }
+    }
+
+    // The quota check happens before the transaction: a sync that would
+    // overflow either cap refuses whole, the same all-or-nothing shape the
+    // parse-before-write door already has.
+    if sync_would_overflow(store, Some(feed_id), events)? {
+        return Err(quota_refused());
+    }
 
     let mut people_rows: Vec<(i64, String, Option<String>)> = Vec::new();
     for doc in all_documents(store, PEOPLE)? {
@@ -314,7 +394,15 @@ pub fn upsert_events(store: &Store, feed_id: i64, events: &[ParsedEvent]) -> Res
             } else {
                 let mut doc = Document::new();
                 doc.put("id", next_new)?;
-                next_new += 1;
+                // Checked: the batch is bounded by the parser's event cap,
+                // but a base near the top of the id space must refuse, not
+                // wrap.
+                next_new = next_new.checked_add(1).ok_or_else(|| {
+                    NitriteError::new(
+                        "the calendar events id space is exhausted",
+                        ErrorKind::InvalidId,
+                    )
+                })?;
                 doc.put("feed_id", feed_id)?;
                 doc.put("uid", ev.uid.clone())?;
                 put_opt_i64(&mut doc, "person_id", person_id)?;
@@ -351,21 +439,6 @@ pub fn next_event_for_person(
         .collect();
     events.sort_by(|a, b| a.start_at.cmp(&b.start_at));
     Ok(events.into_iter().next())
-}
-
-/// All events in `[now, now + within_days)`, soonest first.
-pub fn list_upcoming(
-    store: &Store,
-    now: DateTime<Utc>,
-    within_days: i64,
-) -> Result<Vec<CalendarEvent>> {
-    let end = now + Duration::days(within_days);
-    let mut events: Vec<CalendarEvent> = all_event_docs(store)?
-        .into_iter()
-        .filter(|e| e.start_at > now && e.start_at < end)
-        .collect();
-    events.sort_by(|a, b| a.start_at.cmp(&b.start_at));
-    Ok(events)
 }
 
 /// All events whose effective start lies in `[start, end)` — the half-open

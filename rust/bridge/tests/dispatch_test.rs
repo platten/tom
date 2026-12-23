@@ -474,6 +474,29 @@ fn people_meetings_and_items_round_trip() {
 }
 
 #[test]
+fn schema_answers_the_default_fields_for_an_in_memory_store() {
+    let service = Service::open_in_memory().unwrap();
+    // No schema file beside an in-memory store — the built-in default answers,
+    // with no warning. The record form builds a new 1:1 from these fields.
+    let reply = ok(&service, json!({"method": "get_schema", "params": {}}));
+    assert!(
+        reply.get("warning").is_none(),
+        "a healthy schema carries no warning"
+    );
+    let fields = reply["fields"].as_array().expect("fields is an array");
+    let keys: Vec<&str> = fields.iter().map(|f| f["key"].as_str().unwrap()).collect();
+    assert_eq!(keys, vec!["roses", "thorns", "help_needed", "other_notes"]);
+    // The recap's three fields are emailable; Other Notes is not — privacy is
+    // opt-in, and the default keeps the recap's current three.
+    assert_eq!(fields[0]["email"], json!(true));
+    assert_eq!(fields[1]["email"], json!(true));
+    assert_eq!(fields[2]["email"], json!(true));
+    assert_eq!(fields[3]["email"], json!(false));
+    // The schema carries no `value` — that belongs to a meeting's snapshot.
+    assert!(fields[0].get("value").is_none(), "the schema carries no value");
+}
+
+#[test]
 fn calendar_feeds_and_schedule_round_trip() {
     let service = Service::open_in_memory().unwrap();
     create_ada(&service);
@@ -564,7 +587,9 @@ fn calendar_feeds_and_schedule_round_trip() {
     assert_eq!(
         array(ok(
             &service,
-            json!({"method": "upcoming_events", "params": {"within_days": 500}})
+            // Within the dispatch's window bound (366 days): the wire
+            // refuses an enormous span before the service walks it.
+            json!({"method": "upcoming_events", "params": {"within_days": 366}})
         ))
         .len(),
         1
@@ -1206,6 +1231,9 @@ fn fixtures_pin_the_wire_shapes() {
         "sync_outcome",
         &json!({"ok": SyncOutcome { feed_id: 4, report: ImportReport { inserted: 1, updated: 0 } }}),
     );
+    // The restore pause's read surface: the paused feed *sources*, the array
+    // `list_paused_feeds` answers — the same source the feed above carries.
+    fixture("paused_feeds", &json!({"ok": ["https://cal.example/ada.ics"]}));
 }
 
 // ---------------------------------------------------------------------------
@@ -1260,4 +1288,213 @@ fn export_meetings_xlsx_refuses_an_unknown_timezone() {
 fn export_meetings_xlsx_requires_its_timezone_param() {
     let service = Service::open_in_memory().unwrap();
     err(&service, json!({"method": "export_meetings_xlsx", "params": {}}));
+}
+
+#[test]
+fn export_meetings_xlsx_accepts_a_date_range() {
+    let service = exported_meetings_service();
+    // The seeded meeting is 2026-11-10: a range covering it returns the
+    // workbook, a range that misses it says its own sentence.
+    let payload = ok(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2026-11-01", "to": "2026-11-30"},
+        }),
+    );
+    let b64 = payload.as_str().expect("the payload is the base64 string");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .expect("the payload is valid base64");
+    assert_eq!(&bytes[..2], b"PK", "the workbook is a zip");
+
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2026-01-01", "to": "2026-01-31"},
+        }),
+    );
+    assert_eq!(message, "No 1:1s in the selected date range");
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_a_future_range() {
+    let service = exported_meetings_service();
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2035-01-01"},
+        }),
+    );
+    assert!(
+        message.starts_with("Dates cannot be in the future"),
+        "got {message:?}"
+    );
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_start_after_end() {
+    let service = exported_meetings_service();
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "2026-06-02", "to": "2026-06-01"},
+        }),
+    );
+    assert_eq!(message, "The start date is after the end date");
+}
+
+#[test]
+fn export_meetings_xlsx_refuses_a_malformed_date() {
+    let service = exported_meetings_service();
+    // A date that is not a date is a malformed request — the envelope, not
+    // a crash and not a silent pass-through.
+    let message = err(
+        &service,
+        json!({
+            "method": "export_meetings_xlsx",
+            "params": {"timezone": "UTC", "from": "not-a-date"},
+        }),
+    );
+    assert!(message.contains("malformed request"), "got {message:?}");
+}
+
+#[test]
+fn oversized_requests_and_enormous_windows_are_refused() {
+    let service = Service::open_in_memory().unwrap();
+
+    // The request byte cap runs before the parse: an oversized request is
+    // refused without spending work on it. The padding rides a legitimate
+    // field, so the cap is what refuses, not the shape.
+    let huge = format!(
+        r#"{{"method":"sync_feed","params":{{"label":"Work","kind":"url","source":"https://x/huge.ics","ics_text":"{}"}}}}"#,
+        "x".repeat(16 * 1024 * 1024)
+    );
+    assert!(err_raw(&service, &huge).contains("too large"));
+
+    // The occurrence-window bound: one read must not walk an enormous span,
+    // and `now + Duration::days(huge)` is an overflow, not an empty list.
+    assert!(err(
+        &service,
+        json!({"method": "upcoming_events", "params": {"within_days": 367}})
+    )
+    .contains("between 0 and 366"));
+    assert!(err(
+        &service,
+        json!({"method": "upcoming_events", "params": {"within_days": -1}})
+    )
+    .contains("between 0 and 366"));
+    ok(
+        &service,
+        json!({"method": "upcoming_events", "params": {"within_days": 366}}),
+    );
+
+    // 2026-01-01 → 2027-01-03 is 367 days: past the bound. 364 is under.
+    assert!(err(
+        &service,
+        json!({"method": "events_between", "params": {
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2027-01-03T00:00:00Z"
+        }})
+    )
+    .contains("longer than 366 days"));
+    ok(
+        &service,
+        json!({"method": "events_between", "params": {
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2026-12-31T00:00:00Z"
+        }}),
+    );
+}
+
+#[test]
+fn sync_feed_into_round_trips_and_refuses_a_gone_feed() {
+    let service = Service::open_in_memory().unwrap();
+
+    let outcome = ok(
+        &service,
+        json!({"method": "sync_feed", "params": {
+            "label": "Work",
+            "kind": "url",
+            "source": "https://cal.example/ada.ics",
+            "ics_text": ics("e1", "1:1 with Ada", "ada@example.com")
+        }}),
+    );
+    let feed_id = outcome["feed_id"].as_i64().unwrap();
+
+    // The refresh path's door: sync into the existing feed by id — the
+    // response is the report alone, the id already known.
+    let outcome = ok(
+        &service,
+        json!({"method": "sync_feed_into", "params": {
+            "feed_id": feed_id,
+            "ics_text": ics("e2", "1:1 with Ada", "ada@example.com"),
+            "etag": "\"def456\""
+        }}),
+    );
+    assert_eq!(outcome, json!({"inserted": 1, "updated": 0}));
+    let feed = ok(&service, json!({"method": "get_feed", "params": {"id": feed_id}}));
+    assert_eq!(feed["etag"], "\"def456\"");
+
+    // A feed that is gone refuses: stale bytes never resurrect it — the
+    // by-source upsert would, and that is what a restore landing mid-fetch
+    // must not run into.
+    assert!(err(
+        &service,
+        json!({"method": "sync_feed_into", "params": {
+            "feed_id": 999,
+            "ics_text": ics("e3", "1:1 with Ada", "ada@example.com")
+        }})
+    )
+    .contains("not found"));
+}
+
+#[test]
+fn list_paused_feeds_shows_restored_sources_until_a_sync_lifts_them() {
+    // A backup's URL feeds arrive paused: they came with the file's contents,
+    // not with this machine's user. The wire shows the paused *sources* so the
+    // app's scheduled refresh can skip them before fetching — the source is
+    // the pause's own key, and the gate matches a feed's source against it.
+    let origin = Service::open_in_memory().unwrap();
+    ok(
+        &origin,
+        json!({"method": "sync_feed", "params": {
+            "label": "Work",
+            "kind": "url",
+            "source": "https://cal.example/ada.ics",
+            "ics_text": ics("e1", "1:1 with Ada", "ada@example.com")
+        }}),
+    );
+    let export = ok(&origin, json!({"method": "export_json", "params": {}}))
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let service = Service::open_in_memory().unwrap();
+    ok(&service, json!({"method": "restore_json", "params": {"text": export}}));
+    assert_eq!(
+        array(ok(&service, json!({"method": "list_paused_feeds", "params": {}}))),
+        vec![json!("https://cal.example/ada.ics")]
+    );
+
+    // A successful sync is the user approving the destination: the pause
+    // lifts, and the feed fetches on its own again. The refresh path's door
+    // lifts it here — the by-source door is pinned at the service level.
+    let feed_id = array(ok(&service, json!({"method": "list_feeds", "params": {}})))
+        .into_iter()
+        .find(|feed| feed["source"] == json!("https://cal.example/ada.ics"))
+        .unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    ok(
+        &service,
+        json!({"method": "sync_feed_into", "params": {
+            "feed_id": feed_id,
+            "ics_text": ics("e2", "1:1 with Ada", "ada@example.com")
+        }}),
+    );
+    assert!(array(ok(&service, json!({"method": "list_paused_feeds", "params": {}}))).is_empty());
 }

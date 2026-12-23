@@ -4,17 +4,23 @@
 # newer), the Swift toolchain behind the Swift suite, Xcode — its license and
 # its first-launch pieces included — behind every xcodebuild, and the honest
 # state of the Developer-ID material behind the release scripts. Passwordless
-# installs it performs (rustup is user-scoped and reversible); everything that
-# needs sudo, an Apple account, or the App Store it prints as the exact
-# command and leaves to the human — accepting Apple's license and moving the
+# installs it performs (only under --install-rustup; rustup is user-scoped
+# and reversible); everything that needs sudo, an Apple account, or the
+# App Store it prints as the exact command and leaves to the human —
+# accepting Apple's license and moving the
 # active developer directory are the machine's decisions, and signing secrets
 # never pass through a setup script at all. ./tool/sign-macos.sh status stays
 # the one authority on the identity path; this script only reports whether
 # there is an identity to find.
 #
-#   tool/setup-macos.sh            audit, and install rustup if cargo is missing
+#   tool/setup-macos.sh            audit, and report what is owed
 #   tool/setup-macos.sh --check    audit only; install nothing
 #   tool/setup-macos.sh --verify   also run ./tool/dev.sh when ready enough
+#   tool/setup-macos.sh --install-rustup
+#                                  opt in to a rustup install: the installer
+#                                  is fetched to a file and checked against a
+#                                  pinned sha256 before it runs — a live
+#                                  installer is never piped into a shell
 #
 # The UI suite stays manual like its own briefs: ~35 minutes, the screen
 # unlocked, one run at a time, nothing else building — dev.sh's header keeps
@@ -23,17 +29,18 @@
 set -euo pipefail
 # The usage text is the header comment, read before the cd so $0 still means
 # what the caller wrote.
-usage=$(sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//')
+usage=$(sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//')
 cd "$(dirname "$0")/.."
 
-install_rustup=yes
+install_rustup=no
 verify=no
 for arg in "$@"; do
   case "$arg" in
     --check)  install_rustup=no ;;
     --verify) verify=yes ;;
+    --install-rustup) install_rustup=yes ;;
     -h|--help) printf '%s\n' "$usage"; exit 0 ;;
-    *) echo "usage: setup-macos.sh [--check] [--verify]" >&2; exit 2 ;;
+    *) echo "usage: setup-macos.sh [--check] [--verify] [--install-rustup]" >&2; exit 2 ;;
   esac
 done
 
@@ -130,18 +137,32 @@ elif [ "$install_rustup" = yes ]; then
   if ! command -v curl >/dev/null; then
     fail 'no cargo and no curl to fetch rustup'
   else
-    note 'cargo is missing — installing rustup (user-scoped, no sudo, adds ~/.cargo/bin)'
-    if curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y >/dev/null; then
-      # shellcheck disable=SC1091
-      . "$HOME/.cargo/env"
-      command -v cargo >/dev/null && cargo_have=yes
+    # Never pipe a live installer into a shell: fetch it to a file, check its
+    # sha256 against the pin below, and only then run it. The pin covers
+    # upstream's bootstrap script; when rustup changes it, the check fails
+    # loudly and updating the pin (or installing by hand) is the fix — never
+    # a silent run of unverified bytes.
+    # Pinned 2026-12-16 from https://sh.rustup.rs.
+    rustup_installer_sha256=d890e2fef6fa991b19cde2e608199bc1dca4e37f41f884edf8849ff693048de6
+    note 'cargo is missing — installing rustup from the pinned installer (user-scoped, no sudo, adds ~/.cargo/bin)'
+    installer=$(mktemp)
+    if curl --proto '=https' --tlsv1.2 -sSfL https://sh.rustup.rs -o "$installer" &&
+       [ "$(shasum -a 256 "$installer" | awk '{print $1}')" = "$rustup_installer_sha256" ]; then
+      if sh "$installer" -s -- -y >/dev/null; then
+        # shellcheck disable=SC1091
+        . "$HOME/.cargo/env"
+        command -v cargo >/dev/null && cargo_have=yes
+      else
+        fail 'rustup install failed — the installer output above says why'
+      fi
     else
-      fail 'rustup install failed — the curl output above says why'
+      fail 'rustup installer failed its sha256 check — upstream changed the bootstrap; update the pin in setup-macos.sh or install rustup by hand from https://rustup.rs'
     fi
+    rm -f "$installer"
   fi
 else
-  todo 'cargo missing (--check mode installs nothing)' \
-       'run ./tool/setup-macos.sh without --check, or install rustup from https://rustup.rs'
+  todo 'cargo missing — nothing was installed' \
+       'run ./tool/setup-macos.sh --install-rustup (pinned-checksum install), or install rustup from https://rustup.rs'
 fi
 if [ "$cargo_have" = yes ]; then
   cargo_ver=$(cargo --version | awk '{print $2}')

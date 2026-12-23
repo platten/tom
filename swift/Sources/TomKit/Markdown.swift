@@ -10,6 +10,14 @@ import Foundation
 // subset degrades to paragraph *text* — nothing drops, nothing reorders,
 // nothing panics. If the subset ever proves too small, swift-markdown is
 // the escape hatch behind this same enum; the render side does not change.
+//
+// The live editor rides the same classification through
+// `scanMarkdownLine`: one classifier decides what a line *is*, and the
+// block parser and the editor read its answer from the same place — the
+// editor adds source ranges (where the marker and the content sit on the
+// untrimmed line), the parser keeps reading blocks. The predicates below
+// still make every classification call on the trimmed line, so a line the
+// parser calls a rule is a rule for the editor too.
 
 /// One block of parsed markdown. `Equatable` so the suite can pin parses
 /// as values; every payload is a `String`/`Int`, so it is `Sendable` too.
@@ -45,57 +53,224 @@ public func parseMarkdownBlocks(_ text: String) -> [MarkdownBlock] {
     }
 
     for rawLine in text.components(separatedBy: "\n") {
-        let line = rawLine.trimmingCharacters(in: .whitespaces)
-
-        // Blank: the separator.
-        if line.isEmpty {
+        let scan = scanMarkdownLine(rawLine)
+        switch scan.kind {
+        case .blank:
             flushParagraph()
-            continue
-        }
-
-        // Thematic break — checked before the list markers, because
-        // `- - -` and `* * *` are rules, not items.
-        if isRule(line) {
+        case .rule:
             flushParagraph()
             blocks.append(.rule)
-            continue
-        }
-
-        // ATX heading: one to six hashes, then space or end of line.
-        // `#Tight` and `#######` fall through to paragraph text.
-        if let (level, inline) = heading(line) {
+        case .heading(let level):
             flushParagraph()
-            blocks.append(.heading(level: level, inline: inline))
-            continue
-        }
-
-        // Unordered item: `-`, `*`, or `+`, then space or end of line.
-        if let marker = line.first, "-*+".contains(marker),
-           let inline = afterMarker(line) {
+            blocks.append(.heading(level: level, inline: inlineContent(rawLine, scan)))
+        case .unorderedItem:
             flushParagraph()
-            blocks.append(.unorderedItem(inline: inline))
-            continue
-        }
-
-        // Ordered item: digits, then `.` or `)`, then space or end.
-        if let (number, inline) = orderedItem(line) {
+            blocks.append(.unorderedItem(inline: inlineContent(rawLine, scan)))
+        case .orderedItem(let number):
             flushParagraph()
-            blocks.append(.orderedItem(number: number, inline: inline))
-            continue
-        }
-
-        // Blockquote line.
-        if line.hasPrefix(">") {
+            blocks.append(.orderedItem(number: number, inline: inlineContent(rawLine, scan)))
+        case .quote:
             flushParagraph()
-            blocks.append(.quote(inline: String(line.dropFirst()).trimmingCharacters(in: .whitespaces)))
-            continue
+            blocks.append(.quote(inline: inlineContent(rawLine, scan)))
+        case .paragraph:
+            paragraph.append(inlineContent(rawLine, scan))
         }
-
-        // Anything else is paragraph text; consecutive lines merge.
-        paragraph.append(line)
     }
     flushParagraph()
     return blocks
+}
+
+/// The scan's inline content as text — the trimmed slice the block carries.
+private func inlineContent(_ line: String, _ scan: MarkdownLineScan) -> String {
+    guard let content = scan.content else { return "" }
+    return markdownLineSlice(line, content)
+}
+
+// MARK: - The source-aware line scan (the live editor's seam)
+
+/// What one source line is, classified against the **untrimmed** line,
+/// with where its pieces sit on that line. Every range is a UTF-16 code
+/// unit offset relative to the line's own start — the AppKit boundary unit
+/// — and always lands on a character boundary; `markdownLineSlice` cuts
+/// them out. The classification itself is the block parser's: the same
+/// predicates decide, so a line one consumer calls a rule is a rule for
+/// the other.
+public struct MarkdownLineScan: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// Whitespace-only (or empty): the paragraph separator.
+        case blank
+        /// A thematic break; the marker range spans its whole syntax.
+        case rule
+        /// An ATX heading; the marker range spans its hashes.
+        case heading(level: Int)
+        /// An unordered item; the marker range spans its marker character.
+        case unorderedItem(marker: Character)
+        /// An ordered item; the marker range spans the number and closer.
+        case orderedItem(number: Int)
+        /// A blockquote line; the marker range spans the `>`.
+        case quote
+        /// Anything else — paragraph text, markers and all.
+        case paragraph
+    }
+
+    public var kind: Kind
+    /// The line's leading whitespace (spaces and tabs — the trimming set).
+    /// Nil for blank lines; empty for an unindented line.
+    public var indent: Range<Int>?
+    /// The block's marker syntax on the untrimmed line. Nil for blank and
+    /// paragraph lines.
+    public var marker: Range<Int>?
+    /// The inline content, trimmed both ends. Nil for blank and rule lines;
+    /// an empty range where a bare marker's content would sit (`-`, `1.`,
+    /// `# `). For paragraph lines, the whole trimmed line.
+    public var content: Range<Int>?
+
+    public init(
+        kind: Kind, indent: Range<Int>?, marker: Range<Int>?, content: Range<Int>?
+    ) {
+        self.kind = kind
+        self.indent = indent
+        self.marker = marker
+        self.content = content
+    }
+}
+
+/// Classifies one source line against its untrimmed text: the block parser's
+/// own predicates decide the kind, and the scan locates the indent, the
+/// marker syntax, and the trimmed content around that decision. Trailing
+/// and leading spaces and tabs sit outside `marker` and `content`, exactly
+/// as the trimming the parser has always done puts them.
+public func scanMarkdownLine(_ line: String) -> MarkdownLineScan {
+    let chars = Array(line)
+    let count = chars.count
+
+    // The UTF-16 offset of every character boundary, plus the end sentinel —
+    // the ranges below index into this, never into `chars` directly.
+    var boundaries: [Int] = []
+    boundaries.reserveCapacity(count + 1)
+    var utf16 = 0
+    for character in chars {
+        boundaries.append(utf16)
+        utf16 += String(character).utf16.count
+    }
+    boundaries.append(utf16)
+
+    func range(_ from: Int, _ to: Int) -> Range<Int> {
+        Range(uncheckedBounds: (boundaries[from], boundaries[to]))
+    }
+
+    // The trimmed line — spaces and tabs trimmed both ends, the trimming
+    // set `parseMarkdownBlocks` has always used — lives in
+    // `chars[start..<end]`.
+    var start = 0
+    while start < count, chars[start] == " " || chars[start] == "\t" { start += 1 }
+    var end = count
+    while end > start, chars[end - 1] == " " || chars[end - 1] == "\t" { end -= 1 }
+
+    let trimmed = String(chars[start..<end])
+    if trimmed.isEmpty {
+        return MarkdownLineScan(kind: .blank, indent: nil, marker: nil, content: nil)
+    }
+    let indent = range(0, start)
+
+    // Thematic break — checked before the list markers, because `- - -`
+    // and `* * *` are rules, not items. The original predicate runs on the
+    // trimmed line, so the answer is the original answer.
+    if isRule(trimmed) {
+        return MarkdownLineScan(
+            kind: .rule, indent: indent, marker: range(start, end), content: nil
+        )
+    }
+
+    // ATX heading: one to six hashes, then space or end of line.
+    // `#Tight` and `#######` fall through to paragraph text.
+    if let (level, _) = heading(trimmed) {
+        let afterHashes = start + level
+        var contentStart = afterHashes
+        while contentStart < end, chars[contentStart] == " " || chars[contentStart] == "\t" {
+            contentStart += 1
+        }
+        return MarkdownLineScan(
+            kind: .heading(level: level),
+            indent: indent,
+            marker: range(start, afterHashes),
+            content: range(contentStart, end)
+        )
+    }
+
+    // Unordered item: `-`, `*`, or `+`, then space or end of line. The
+    // original predicate decides; the content is its trimmed rest.
+    if "-*+".contains(chars[start]), afterMarker(trimmed) != nil {
+        var contentStart = start + 1
+        while contentStart < end, chars[contentStart] == " " || chars[contentStart] == "\t" {
+            contentStart += 1
+        }
+        return MarkdownLineScan(
+            kind: .unorderedItem(marker: chars[start]),
+            indent: indent,
+            marker: range(start, start + 1),
+            content: range(contentStart, end)
+        )
+    }
+
+    // Ordered item: digits, then `.` or `)`, then space or end. Numbers
+    // too large for `Int` failed the predicate and land as paragraph text.
+    if let (number, _) = orderedItem(trimmed) {
+        var cursor = start
+        while cursor < end, chars[cursor].isNumber { cursor += 1 }
+        let closerEnd = cursor + 1
+        var contentStart = closerEnd
+        while contentStart < end, chars[contentStart] == " " || chars[contentStart] == "\t" {
+            contentStart += 1
+        }
+        return MarkdownLineScan(
+            kind: .orderedItem(number: number),
+            indent: indent,
+            marker: range(start, closerEnd),
+            content: range(contentStart, end)
+        )
+    }
+
+    // Blockquote line.
+    if chars[start] == ">" {
+        var contentStart = start + 1
+        while contentStart < end, chars[contentStart] == " " || chars[contentStart] == "\t" {
+            contentStart += 1
+        }
+        return MarkdownLineScan(
+            kind: .quote,
+            indent: indent,
+            marker: range(start, start + 1),
+            content: range(contentStart, end)
+        )
+    }
+
+    // Anything else is paragraph text.
+    return MarkdownLineScan(
+        kind: .paragraph, indent: indent, marker: nil, content: range(start, end)
+    )
+}
+
+/// The substring of `line` spanning a UTF-16 code-unit range from a
+/// `MarkdownLineScan`. Scan ranges always land on character boundaries,
+/// so the walk below never splits a character; an out-of-subset range
+/// answers the empty string rather than trapping.
+public func markdownLineSlice(_ line: String, _ range: Range<Int>) -> String {
+    var start: String.Index?
+    var end = line.endIndex
+    var cumulative = 0
+    var index = line.startIndex
+    while index < line.endIndex {
+        if cumulative == range.lowerBound { start = index }
+        if cumulative == range.upperBound {
+            end = index
+            break
+        }
+        cumulative += line[index].utf16.count
+        index = line.index(after: index)
+    }
+    if start == nil { start = line.endIndex }
+    return String(line[start!..<end])
 }
 
 /// A line of three or more matching `-`, `*`, or `_`, spaces allowed
