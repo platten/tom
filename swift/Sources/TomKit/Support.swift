@@ -50,6 +50,19 @@ private func openTom(bridge: Bridge, directory: URL) throws -> TomService {
     return try TomService(bridge: bridge, handle: bridge.open(path: store))
 }
 
+/// Open a service on a store directory directly — recovery doors, which
+/// already know the store path and must open it after recovery/initialization.
+public func openTomStore(bridge: Bridge, storeDirectory: URL) throws -> TomService {
+    try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
+    return try TomService(bridge: bridge, handle: bridge.open(path: storeDirectory.path))
+}
+
+/// Open an in-memory service — recovery doors use it only to reach the
+/// recovery wire methods on a probe, never to read user data.
+public func openInMemoryTom(bridge: Bridge) throws -> TomService {
+    try TomService(bridge: bridge, handle: bridge.open(path: nil))
+}
+
 /// Today as a calendar day, in UTC — the day `due_report` is asked about; a
 /// `CalendarDay` states that without pretending to be an instant.
 public func utcToday() -> CalendarDay {

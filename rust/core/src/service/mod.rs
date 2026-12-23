@@ -93,7 +93,13 @@ impl Service {
     /// over an unreadable old file would strand the user's *current*
     /// database behind the dead one.
     pub fn open_file(path: &Path) -> Result<Self> {
-        let store = Store::open_file(path)?;
+        match Store::open_file(path) {
+            Ok(store) => Self::open_with_store(store, path),
+            Err(original) => Self::recover_from_backup(path).map_err(|_| original),
+        }
+    }
+
+    fn open_with_store(store: Store, path: &Path) -> Result<Self> {
         if let Err(e) = repository::import::import_legacy_if_present(&store) {
             // Best-effort: a failure to record the refusal must not become a
             // failure to open, so both halves are swallowed.
@@ -119,6 +125,139 @@ impl Service {
         })
     }
 
+    /// Restore `path` from its latest auto backup (falling back to
+    /// `before-restore.json`) through a staging store, verify counts, then
+    /// swap the staging directory into place. Used by `open_file` when the
+    /// primary store fails to initialize.
+    pub fn recover_from_backup(path: &Path) -> Result<Self> {
+        let parent = path.parent().unwrap_or(Path::new("."));
+        let dir = restore_dir(path);
+        let mut candidates: Vec<PathBuf> = fs::read_dir(&dir).ok()
+            .map(|entries| {
+                entries
+                    .filter_map(|e| e.ok())
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".json"))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        candidates.sort();
+        let backup_path = candidates.pop().or_else(|| {
+            let slot = dir.join(RESTORE_SLOT);
+            slot.exists().then(|| slot)
+        });
+        let Some(backup_path) = backup_path else {
+            return Err(TomError::Io("no auto backup found to restore from".into()));
+        };
+        let text = fs::read_to_string(&backup_path).map_err(|e| {
+            TomError::Io(format!("could not read backup {} ({e})", backup_path.display()))
+        })?;
+        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3f").to_string();
+        let staging_parent = dir.join(format!("recovery-{stamp}"));
+        fs::create_dir_all(&staging_parent).map_err(|e| TomError::Io(format!("could not create recovery staging ({e})")))?;
+        let staging = staging_parent.join("nitrite");
+        let staging_service = Self::open_fresh(&staging)?;
+        let preview = staging_service.check_restore_json(&text)?;
+        staging_service.restore_json(&text)?;
+        let after = staging_service.current_counts()?;
+        if after != preview.counts {
+            staging_service.close();
+            let _ = fs::remove_dir_all(&staging_parent);
+            return Err(TomError::Io(format!(
+                "recovery verification failed: expected {preview:?}, got {after:?}"
+            )));
+        }
+        staging_service.close();
+        let corrupt = parent.join(format!("nitrite.corrupt-{stamp}"));
+        if path.exists() {
+            fs::rename(path, &corrupt).map_err(|e| TomError::Io(format!("could not move corrupt database aside ({e})")))?;
+        }
+        if let Err(e) = fs::rename(&staging, path) {
+            let _ = fs::rename(&corrupt, path);
+            return Err(TomError::Io(format!("could not install recovered database ({e})")));
+        }
+        let _ = fs::remove_dir_all(&corrupt);
+        let _ = fs::remove_dir_all(&staging_parent);
+        Self::open_file(path)
+    }
+
+    /// Open a store without migration or recovery — staging only.
+    fn open_fresh(path: &Path) -> Result<Self> {
+        Ok(Self {
+            store: Arc::new(Mutex::new(Store::open_file(path)?)),
+            path: Some(path.to_path_buf()),
+        })
+    }
+
+    /// Delete the store at `path` and open a fresh empty one.
+    pub fn initialize_new(path: &Path) -> Result<Self> {
+        if path.exists() {
+            fs::remove_dir_all(path).map_err(|e| TomError::Io(format!("could not remove old database ({e})")))?;
+        }
+        Self::open_fresh(path)
+    }
+
+    /// Close the underlying store (used by recovery staging).
+    pub fn close(&self) {
+        let _ = self.store.lock().map(|s| s.close());
+    }
+
+    /// Writes a JSON backup after a successful mutation and keeps the latest
+    /// two. A backup failure never fails the mutation — the data is already
+    /// saved — so errors are swallowed here by design.
+    fn backup_after_write(&self) {
+        let Some(path) = self.path.as_deref() else { return };
+        let Ok(text) = self.export_json() else { return };
+        let dir = restore_dir(path);
+        if fs::create_dir_all(&dir).is_err() { return; }
+        let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3f").to_string();
+        let name = format!("auto-{stamp}.json");
+        let tmp = dir.join(format!("{name}.tmp"));
+        if fs::write(&tmp, &text).is_err() { return; }
+        if fs::rename(&tmp, dir.join(&name)).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return;
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            let mut autos: Vec<PathBuf> = entries
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".json"))
+                })
+                .collect();
+            autos.sort();
+            if autos.len() > 2 {
+                for old in &autos[..autos.len() - 2] {
+                    let _ = fs::remove_file(old);
+                }
+            }
+        }
+    }
+
+    /// Latest auto backup path, if any.
+    pub(crate) fn latest_auto_backup(&self) -> Option<PathBuf> {
+        let path = self.path.as_deref()?;
+        let dir = restore_dir(path);
+        let mut autos: Vec<PathBuf> = fs::read_dir(&dir).ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("auto-") && n.ends_with(".json"))
+            })
+            .collect();
+        autos.sort();
+        autos.pop()
+    }
+
     /// A panic inside one call must not brick the database: the lock is
     /// recovered from a poisoned guard and the store keeps serving. A write
     /// interrupted mid-transaction rolls back with its Nitrite session, so
@@ -130,11 +269,15 @@ impl Service {
     // People ----------------------------------------------------------------
 
     pub fn create_person(&self, draft: &PersonDraft) -> Result<Person> {
-        people::create(&self.store(), draft)
+        let r = people::create(&self.store(), draft);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn update_person(&self, id: i64, draft: &PersonDraft) -> Result<Person> {
-        people::update(&self.store(), id, draft)
+        let r = people::update(&self.store(), id, draft);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn get_person(&self, id: i64) -> Result<Person> {
@@ -150,13 +293,17 @@ impl Service {
     }
 
     pub fn set_person_archived(&self, id: i64, archived: bool) -> Result<()> {
-        people::set_archived(&self.store(), id, archived)
+        let r = people::set_archived(&self.store(), id, archived);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     // Meetings ----------------------------------------------------------------
 
     pub fn create_meeting(&self, draft: &MeetingDraft) -> Result<Meeting> {
-        meetings::create_with_items(&self.store(), draft)
+        let r = meetings::create_with_items(&self.store(), draft);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn get_meeting(&self, id: i64) -> Result<Meeting> {
@@ -164,11 +311,15 @@ impl Service {
     }
 
     pub fn update_meeting(&self, meeting: &Meeting) -> Result<Meeting> {
-        meetings::update(&self.store(), meeting)
+        let r = meetings::update(&self.store(), meeting);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn delete_meeting(&self, id: i64) -> Result<()> {
-        meetings::delete(&self.store(), id)
+        let r = meetings::delete(&self.store(), id);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn list_meetings(&self, person_id: i64, offset: i64, limit: i64) -> Result<Vec<Meeting>> {
@@ -191,7 +342,9 @@ impl Service {
         source_meeting_id: Option<i64>,
         text: &str,
     ) -> Result<ActionItem> {
-        items::create(&self.store(), person_id, source_meeting_id, text)
+        let r = items::create(&self.store(), person_id, source_meeting_id, text);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn get_item(&self, id: i64) -> Result<ActionItem> {
@@ -215,27 +368,39 @@ impl Service {
     }
 
     pub fn complete_item(&self, id: i64) -> Result<ActionItem> {
-        items::complete(&self.store(), id)
+        let r = items::complete(&self.store(), id);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn reopen_item(&self, id: i64) -> Result<ActionItem> {
-        items::reopen(&self.store(), id)
+        let r = items::reopen(&self.store(), id);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn carry_item(&self, id: i64) -> Result<ActionItem> {
-        items::carry(&self.store(), id)
+        let r = items::carry(&self.store(), id);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn set_item_pinned(&self, id: i64, pinned: bool) -> Result<ActionItem> {
-        items::set_pinned(&self.store(), id, pinned)
+        let r = items::set_pinned(&self.store(), id, pinned);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn edit_item_text(&self, id: i64, text: &str) -> Result<ActionItem> {
-        items::edit_text(&self.store(), id, text)
+        let r = items::edit_text(&self.store(), id, text);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     pub fn set_item_comment(&self, id: i64, comment: &str) -> Result<ActionItem> {
-        items::set_comment(&self.store(), id, comment)
+        let r = items::set_comment(&self.store(), id, comment);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     // Calendar ----------------------------------------------------------------
@@ -348,7 +513,9 @@ impl Service {
     /// and a restore that reset it would turn a chosen "never" back into an hour
     /// without saying so.
     pub fn set_feed_refresh_minutes(&self, minutes: Option<i64>) -> Result<()> {
-        settings::set_refresh_minutes(&self.store(), minutes)
+        let r = settings::set_refresh_minutes(&self.store(), minutes);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     /// The user's own email address — the recap's CC — or `None` when nobody
@@ -364,7 +531,9 @@ impl Service {
     /// chosen-blank row rather than deleting it — the interval's "never"
     /// discipline, one preference over.
     pub fn set_user_email(&self, email: Option<&str>) -> Result<()> {
-        settings::set_user_email(&self.store(), email)
+        let r = settings::set_user_email(&self.store(), email);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     /// The chosen Obsidian folder's path — the folder the 1:1 markdown notes
@@ -381,7 +550,9 @@ impl Service {
     /// writes the chosen-blank row rather than deleting it — the address's
     /// discipline, one preference over.
     pub fn set_obsidian_folder(&self, folder: Option<&str>) -> Result<()> {
-        settings::set_obsidian_folder(&self.store(), folder)
+        let r = settings::set_obsidian_folder(&self.store(), folder);
+        if r.is_ok() { self.backup_after_write(); }
+        r
     }
 
     /// The schema the 1:1 note fields are built from: the `schema.json`

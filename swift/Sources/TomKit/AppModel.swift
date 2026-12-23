@@ -559,6 +559,14 @@ public final class AppModel: @unchecked Sendable {
     /// vanishing row being the whole report. History stays
     /// searchable because archiving is a flag, not a deletion; the core owns
     /// that and this only flips it.
+    /// Dismissing a due entry skips that due slot, removing the person from
+    /// the queue until the next unsettled slot. The skip itself is the core's,
+    /// and this only bumps the revision so every split view re-reads.
+    public func dismissDue(personId: Int64, dueOn: CalendarDay) throws {
+        try service.skipOccurrence(personId: personId, date: dueOn)
+        dataRevision += 1
+    }
+
     public func archivePerson(id: Int64) throws {
         try service.setPersonArchived(id: id, archived: true)
         dataRevision += 1

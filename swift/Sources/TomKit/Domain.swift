@@ -231,6 +231,10 @@ public struct Meeting: Codable, Equatable, Sendable {
 // working against the snapshot. A key that is not on the meeting is filled in
 // with the default label and email flag; one that is, keeps them.
 extension Meeting {
+    public func fieldValue(_ key: String) -> String {
+        fields.first(where: { $0.key == key })?.value ?? ""
+    }
+
     public var rosesMd: String {
         get { noteValue("roses") }
         set { setNoteValue("roses", label: "Roses", email: true, newValue) }
