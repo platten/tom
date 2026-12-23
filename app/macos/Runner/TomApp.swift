@@ -19,9 +19,15 @@ import TomKitUI
 /// only from main" is exactly what keeps launched
 /// behavior out of every view test: hooks make both the database redirect and
 /// the schedule skip debug-only, so this call site carries no `#if`.
+enum LoadOutcome {
+    case loaded(AppModel)
+    case failed(message: String, storeDirectory: URL)
+}
+
 @main
 struct TomApp: App {
-    let model: AppModel?
+    @State private var model: AppModel?
+    @State private var loadFailure: (message: String, storeDirectory: URL)?
 
     /// The quit model's AppKit half: ⌘Q closes the open windows and keeps
     /// the process; the status menu's Quit TOM is the one terminator (see
@@ -32,7 +38,7 @@ struct TomApp: App {
         // AppKit instantiates the App object on the main thread — that is
         // what makes reaching the main-actor lifetime object from here
         // honest rather than a hop.
-        model = MainActor.assumeIsolated {
+        let outcome = MainActor.assumeIsolated {
             do {
                 let bridge = try Bridge.load()
                 let service = try openDefaultTom(bridge: bridge)
@@ -138,21 +144,47 @@ struct TomApp: App {
                 ])
                 // Started last: everything its first tick can touch is in place.
                 model.startSchedule()
-                return model
+                return LoadOutcome.loaded(model)
             } catch {
                 NSLog("TOM could not open its database: \(error)")
-                return nil
+                return .failed(message: "\(error)", storeDirectory: Self.storeDirectory())
             }
         }
+        switch outcome {
+        case .loaded(let loaded): self._model = State(initialValue: loaded)
+        case .failed(let message, let storeDirectory): self._loadFailure = State(initialValue: (message: message, storeDirectory: storeDirectory))
+        }
+    }
+
+    static func storeDirectory() -> URL {
+        #if DEBUG
+        if let hook = TestHooks.dbDirectory {
+            return URL(fileURLWithPath: hook, isDirectory: true)
+                .appendingPathComponent("nitrite", isDirectory: true)
+        }
+        #endif
+        let home = ProcessInfo.processInfo.environment["HOME"]
+            ?? ProcessInfo.processInfo.environment["USERPROFILE"]
+            ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home)
+            .appendingPathComponent(".tom", isDirectory: true)
+            .appendingPathComponent("nitrite", isDirectory: true)
     }
 
     var body: some Scene {
         Window("TOM", id: "tom-main") {
             if let model {
                 TomRootView(model: model)
+            } else if let failure = loadFailure {
+                DatabaseRecoveryView(
+                    message: failure.message,
+                    storeDirectory: failure.storeDirectory,
+                    onRecovered: { recovered in
+                        loadFailure = nil
+                        model = recovered
+                    }
+                )
             } else {
-                // A launch that never opened its database says so here, in
-                // the window, as plainly as the NSLog says it to the log.
                 Text("TOM could not open its database")
                     .frame(minWidth: 720, minHeight: 560)
             }

@@ -20,15 +20,17 @@ use std::collections::HashSet;
 use std::str::FromStr;
 
 use chrono::NaiveDate;
-use rusqlite::Connection;
+use nitrite::collection::Document;
+use nitrite::filter::all as filter_all;
 use serde::{Deserialize, Serialize};
 
+use crate::db::Store;
 use crate::domain::{
-    parse_date, parse_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, EventKind,
-    FeedSourceKind, ItemStatus, Meeting, Person,
+    fmt_date, parse_date, parse_dt, ActionItem, CalendarEvent, CalendarFeed, Cadence, EventKind,
+    FeedSourceKind, ItemStatus, Meeting, MeetingField, Person,
 };
 use crate::error::{Result, TomError};
-use crate::repository::{self, calendar, items, meetings, people, skips, TableCounts};
+use crate::repository::{self, calendar, items, meetings, people, TableCounts};
 
 /// The backup format this build understands. `export_json` stamps it, so one
 /// number governs both directions.
@@ -104,20 +106,40 @@ struct MeetingRow {
     duration_min: Option<i64>,
     channel: Option<String>,
     summary: String,
-    /// A version-1 file calls this `notes_md` and holds none of the three
-    /// new fields: the alias reads the old key into the renamed one, and
-    /// `default` lets the new fields arrive empty — old backups restore
-    /// byte-for-byte, and the three columns read as "nothing written".
+    /// A row this build wrote carries the frozen field snapshot — the key,
+    /// label, email flag and value of every field the meeting was recorded
+    /// with, restored exactly as it stands. A row an older build wrote
+    /// carries the four fixed `*_md` columns instead; both shapes restore,
+    /// and the legacy one gets the default four-field snapshot — the same
+    /// one the legacy SQLite import gives — with the old columns' values.
+    #[serde(default)]
+    fields: Option<Vec<FieldRow>>,
+    /// A version-1 file calls Other Notes `notes_md` and holds none of the
+    /// three columns that arrived later: the alias reads the old key into the
+    /// renamed one, and `default` lets the rest arrive empty.
     #[serde(default, alias = "notes_md")]
-    other_notes_md: String,
+    other_notes_md: Option<String>,
     #[serde(default)]
-    roses_md: String,
+    roses_md: Option<String>,
     #[serde(default)]
-    thorns_md: String,
+    thorns_md: Option<String>,
     #[serde(default)]
-    help_needed_md: String,
+    help_needed_md: Option<String>,
     created_at: String,
     updated_at: String,
+}
+
+/// One field of a meeting's frozen snapshot, as a backup file stores it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FieldRow {
+    key: String,
+    label: String,
+    /// Privacy is opt-in, and a hand-edited file that leaves the flag out
+    /// gets the same answer the schema file gives: not emailable.
+    #[serde(default)]
+    email: bool,
+    value: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -264,6 +286,48 @@ impl SkipRow {
 
 impl MeetingRow {
     fn into_meeting(self) -> Result<Meeting> {
+        // The snapshot is restored exactly as written — a restore never
+        // rewrites the field metadata a meeting was recorded with. Only a
+        // row that predates the snapshot gets metadata built for it, and it
+        // gets the defaults, because that is the only metadata a
+        // four-column row can honestly be given.
+        let fields = match self.fields {
+            Some(snapshot) => snapshot
+                .into_iter()
+                .map(|f| MeetingField {
+                    key: f.key,
+                    label: f.label,
+                    email: f.email,
+                    value: f.value,
+                })
+                .collect(),
+            None => vec![
+                MeetingField {
+                    key: "roses".into(),
+                    label: "Roses".into(),
+                    email: true,
+                    value: self.roses_md.unwrap_or_default(),
+                },
+                MeetingField {
+                    key: "thorns".into(),
+                    label: "Thorns".into(),
+                    email: true,
+                    value: self.thorns_md.unwrap_or_default(),
+                },
+                MeetingField {
+                    key: "help_needed".into(),
+                    label: "Help Needed".into(),
+                    email: true,
+                    value: self.help_needed_md.unwrap_or_default(),
+                },
+                MeetingField {
+                    key: "other_notes".into(),
+                    label: "Other Notes".into(),
+                    email: false,
+                    value: self.other_notes_md.unwrap_or_default(),
+                },
+            ],
+        };
         Ok(Meeting {
             id: self.id,
             person_id: self.person_id,
@@ -271,10 +335,7 @@ impl MeetingRow {
             duration_min: self.duration_min,
             channel: self.channel,
             summary: self.summary,
-            roses_md: self.roses_md,
-            thorns_md: self.thorns_md,
-            help_needed_md: self.help_needed_md,
-            other_notes_md: self.other_notes_md,
+            fields,
             created_at: parse_dt(&self.created_at)?,
             updated_at: parse_dt(&self.updated_at)?,
         })
@@ -337,7 +398,7 @@ impl EventRow {
     }
 }
 
-/// Positive, unique ids. SQLite would accept `0` and duplicates happily, and
+/// Positive, unique ids. The store would accept `0` and duplicates happily, and
 /// then a reference in a later row could mean whichever copy it happened to land
 /// on — a backup whose ids are ambiguous is not a snapshot of anything.
 /// The ids of a table's rows, gathered for `ids` — the plain projection five
@@ -363,11 +424,11 @@ fn ids(table: &str, row_ids: &[i64]) -> Result<()> {
 
 impl Backup {
     /// Everything the database would reject later, checked now: id hygiene, the
-    /// two `UNIQUE` constraints, references pointing at rows the file does not
-    /// contain, and the text the app assumes exists (an avatar reads the first
-    /// letter of a name). SQLite would catch the references too, but only
-    /// mid-write and with a message about foreign keys — and the point of reading
-    /// first is to be able to say "this file" and mean it.
+    /// two keys that must stay unique, references pointing at rows the file does
+    /// not contain, and the text the app assumes exists (an avatar reads the
+    /// first letter of a name). The store enforces none of this itself, so
+    /// reading first is what lets a refusal name the file and the row instead
+    /// of surfacing as a write-time failure with a message about nothing.
     fn check(&self) -> Result<()> {
         ids("people", &ids_of(&self.people, |p| p.id))?;
         ids("meetings", &ids_of(&self.meetings, |m| m.id))?;
@@ -481,40 +542,65 @@ impl Backup {
 
 /// Replaces the database with a backup, in one transaction: either every row is
 /// the file's, or the database is untouched.
-pub(crate) fn apply(conn: &Connection, backup: &Backup) -> Result<TableCounts> {
+///
+/// A restore is a replace, not a merge — every collection is wiped first, and
+/// the file's turns are the only turns that follow. Rows land in file order,
+/// which need not respect references: a carried item can be listed before the
+/// item it was carried from. The store enforces no references of its own, and
+/// `check` has already guaranteed that everything referenced is in here
+/// somewhere, so order does not matter. The writes go through the transaction's
+/// own collections: a write that bypassed it would land outside the
+/// transaction, and a half-committed restore is the one failure this file
+/// exists to prevent.
+pub(crate) fn apply(store: &Store, backup: &Backup) -> Result<TableCounts> {
     let counts = backup.counts();
-    let tx = conn.unchecked_transaction()?;
-    // Rows land in file order, which need not respect the foreign keys — a
-    // carried item can be listed before the item it was carried from. Deferring
-    // for this transaction means that order does not matter, while `check` has
-    // already guaranteed that everything referenced is in here somewhere.
-    tx.execute_batch("PRAGMA defer_foreign_keys = ON;")?;
-    repository::clear_all(&tx)?;
-    for p in &backup.people {
-        people::restore(&tx, p)?;
-    }
-    for m in &backup.meetings {
-        meetings::restore(&tx, m)?;
-    }
-    for item in &backup.items {
-        items::restore(&tx, item)?;
-    }
-    for f in &backup.feeds {
-        calendar::restore_feed(&tx, f)?;
-    }
-    for e in &backup.events {
-        calendar::restore_event(&tx, e)?;
-    }
-    // `clear_all` already emptied the table; this is the file's turns, and only
-    // the file's turns.
-    skips::restore_rows(&tx, &backup.skips)?;
-    // Both the deletes and the inserts went through the FTS triggers, so the
-    // index should already be right — and "search works on whatever was just
-    // restored" is the promise worth making outright rather than inferring, so
-    // the index is rebuilt from these rows before the commit. Inside the
-    // transaction, a rebuild that failed would abandon the restore whole.
-    repository::rebuild_search_indexes(&tx)?;
-    tx.commit()?;
+    store.transaction(|tx| {
+        for name in [
+            crate::db::SKIPPED_DATES,
+            crate::db::CALENDAR_EVENTS,
+            crate::db::CALENDAR_FEEDS,
+            crate::db::ACTION_ITEMS,
+            crate::db::MEETINGS,
+            crate::db::PEOPLE,
+        ] {
+            tx.collection(name)?.remove(filter_all(), false)?;
+        }
+        let people_col = tx.collection(crate::db::PEOPLE)?;
+        for p in &backup.people {
+            people_col.insert(people::person_to_doc(p)?)?;
+        }
+        let meetings_col = tx.collection(crate::db::MEETINGS)?;
+        for m in &backup.meetings {
+            meetings_col.insert(meetings::meeting_to_doc(m)?)?;
+        }
+        let items_col = tx.collection(crate::db::ACTION_ITEMS)?;
+        for item in &backup.items {
+            items_col.insert(items::item_to_doc(item)?)?;
+        }
+        let feeds_col = tx.collection(crate::db::CALENDAR_FEEDS)?;
+        for f in &backup.feeds {
+            let mut doc = calendar::feed_to_doc(f)?;
+            // The backup carries no check stamp, so the restored feed has
+            // never been asked by *this* database: it answers "never", the
+            // honest state for a fetch that has not happened since, and the
+            // safe one — this machine fetches rather than trusting wherever
+            // the file came from.
+            repository::put_opt_str(&mut doc, "last_checked_at", None)?;
+            feeds_col.insert(doc)?;
+        }
+        let events_col = tx.collection(crate::db::CALENDAR_EVENTS)?;
+        for e in &backup.events {
+            events_col.insert(calendar::event_to_doc(e)?)?;
+        }
+        let skips_col = tx.collection(crate::db::SKIPPED_DATES)?;
+        for (person_id, d) in &backup.skips {
+            let mut doc = Document::new();
+            doc.put("person_id", *person_id)?;
+            doc.put("date", fmt_date(*d))?;
+            skips_col.insert(doc)?;
+        }
+        Ok(())
+    })?;
     Ok(counts)
 }
 
@@ -523,7 +609,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::db;
+    use crate::repository::skips;
     use crate::service::{MeetingDraft, PersonDraft, Service, RESTORE_SLOT};
     use chrono::{TimeZone, Utc};
 
@@ -567,10 +653,12 @@ mod tests {
                 duration_min: Some(30),
                 channel: Some("meet".into()),
                 summary: "sync".into(),
-                roses_md: String::new(),
-                thorns_md: String::new(),
-                help_needed_md: String::new(),
-                other_notes_md: "went well".into(),
+                fields: vec![
+                    MeetingField { key: "roses".into(), label: "Roses".into(), email: true, value: String::new() },
+                    MeetingField { key: "thorns".into(), label: "Thorns".into(), email: true, value: String::new() },
+                    MeetingField { key: "help_needed".into(), label: "Help Needed".into(), email: true, value: String::new() },
+                    MeetingField { key: "other_notes".into(), label: "Other Notes".into(), email: false, value: "went well".into() },
+                ],
                 new_action_items: vec!["ship it".into(), "document it".into()],
             })
             .unwrap();
@@ -693,7 +781,6 @@ mod tests {
             target.get_person(ada).unwrap().cadence_anchor,
             chrono::NaiveDate::from_ymd_opt(2026, 11, 1)
         );
-        db::fts_integrity_check(&target.conn()).unwrap();
     }
 
     #[test]
@@ -715,8 +802,8 @@ mod tests {
         assert_eq!(target.list_people(false).unwrap().len(), 1);
         assert_eq!(target.list_people(true).unwrap().len(), 2);
 
-        // Ids are plain rowids, so the next row continues from the restored
-        // maximum instead of colliding with it.
+        // Ids are explicit row numbers, so the next row continues from the
+        // restored maximum instead of colliding with it.
         let max = target.list_people(true).unwrap().iter().map(|p| p.id).max().unwrap();
         let next = junk(&target);
         assert!(next.id > max, "expected an id above {max}, got {}", next.id);
@@ -770,11 +857,10 @@ mod tests {
         assert!(svc.list_open_items().unwrap().is_empty());
         assert!(svc.list_feeds().unwrap().is_empty());
         assert!(svc.upcoming_events(3650).unwrap().is_empty());
-        // An emptied database searches to nothing rather than erroring on index
-        // entries that point at rows which are gone.
+        // An emptied database searches to nothing: the scan reads the empty
+        // collections and finds what is there — which is nothing.
         assert!(svc.search("Ada", 10).unwrap().people.is_empty());
         assert!(svc.search("ship", 10).unwrap().items.is_empty());
-        db::fts_integrity_check(&svc.conn()).unwrap();
     }
 
     #[test]
@@ -898,11 +984,12 @@ mod tests {
     }
 
     /// A hand-written v1-shaped document: the meeting row carries the old
-    /// `notes_md` key and none of the four-field keys the new build writes.
-    /// It must check and restore with the three new fields empty — old
-    /// backups ride the serde alias, byte for byte.
+    /// `notes_md` key and none of the snapshot keys this build writes. It
+    /// must check and restore with the default four-field snapshot — the old
+    /// key's value riding the alias into Other Notes, the three columns the
+    /// file never had reading as "nothing written".
     #[test]
-    fn a_v1_shaped_meeting_row_restores_with_empty_new_fields() {
+    fn a_v1_shaped_meeting_row_restores_with_the_default_field_snapshot() {
         let svc = Service::open_in_memory().unwrap();
         let v1 = json!({"version": 1,
             "people": [{
@@ -927,10 +1014,58 @@ mod tests {
 
         svc.restore_json(&v1).unwrap();
         let m = svc.list_recent_meetings(1).unwrap().remove(0);
-        assert_eq!(m.other_notes_md, "went well", "the old key rides the alias");
-        assert_eq!(m.roses_md, "");
-        assert_eq!(m.thorns_md, "");
-        assert_eq!(m.help_needed_md, "");
+        let value_of = |key: &str| m.fields.iter().find(|f| f.key == key).map(|f| f.value.as_str());
+        assert_eq!(value_of("other_notes"), Some("went well"), "the old key rides the alias");
+        assert_eq!(value_of("roses"), Some(""));
+        assert_eq!(value_of("thorns"), Some(""));
+        assert_eq!(value_of("help_needed"), Some(""));
+        // The snapshot carries the default metadata — a legacy row restores
+        // with the fields TOM has always had, not with none.
+        assert_eq!(m.fields.len(), 4);
+        assert_eq!(m.fields[0].label, "Roses");
+        assert!(m.fields[0].email);
+        assert!(!m.fields[3].email);
+    }
+
+    /// The other half of the dual shape: a row this build wrote carries the
+    /// frozen snapshot — custom keys, labels and email flags the default
+    /// schema has never heard of — and the restore writes it back exactly as
+    /// it stands, never re-deriving the metadata.
+    #[test]
+    fn a_fields_shaped_row_restores_its_frozen_snapshot_untouched() {
+        let svc = Service::open_in_memory().unwrap();
+        let doc = json!({"version": 1,
+            "people": [{
+                "id": 1, "name": "Ada", "email": null, "team": null,
+                "cadence": "none", "cadence_anchor": null, "color_seed": 0,
+                "notes": "", "is_archived": false,
+                "created_at": "2026-01-05T09:00:00Z",
+                "updated_at": "2026-01-05T09:00:00Z"}],
+            "meetings": [{
+                "id": 1, "person_id": 1, "occurred_at": "2026-01-06T10:00:00Z",
+                "duration_min": null, "channel": null, "summary": "sync",
+                "fields": [
+                    {"key": "wins", "label": "Wins", "email": true, "value": "shipped"},
+                    {"key": "mood", "label": "Mood", "value": "good"}
+                ],
+                "created_at": "2026-01-06T10:40:00Z",
+                "updated_at": "2026-01-06T10:40:00Z"}],
+            "action_items": [], "calendar_feeds": [], "calendar_events": []})
+            .to_string();
+
+        svc.restore_json(&doc).unwrap();
+        let m = svc.list_recent_meetings(1).unwrap().remove(0);
+        assert_eq!(m.fields.len(), 2);
+        assert_eq!(
+            m.fields[0],
+            MeetingField { key: "wins".into(), label: "Wins".into(), email: true, value: "shipped".into() }
+        );
+        // `email` left out of a hand-edited row reads as the opt-out default.
+        assert!(!m.fields[1].email);
+        // And the export writes the snapshot back out exactly as it came in —
+        // the round trip copies, it does not re-derive.
+        let export = export_doc(&svc);
+        assert_eq!(export["meetings"][0]["fields"], json!(m.fields));
     }
 
     #[test]
@@ -954,11 +1089,7 @@ mod tests {
         assert_eq!(p.cadence, Cadence::Weekly);
         assert_eq!(p.cadence_anchor, Some(NaiveDate::from_ymd_opt(2026, 7, 9).unwrap()));
         assert_eq!(p.series_time, None);
-        let count: i64 = svc
-            .conn()
-            .query_row("SELECT COUNT(*) FROM person_skipped_dates", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count, 0);
+        assert!(skips::dates_for(&svc.store(), 1).unwrap().is_empty());
     }
 
     #[test]
@@ -967,8 +1098,9 @@ mod tests {
         let before = exported(&svc);
         let live = export_doc(&svc);
 
-        // Two feeds reading the same source: the database's `UNIQUE` key would
-        // refuse the second one mid-transaction.
+        // Two feeds reading the same source: `check` refuses the second one
+        // before anything is written — the store has no unique key to refuse
+        // it mid-write.
         let text = duplicated(&live, "calendar_feeds", &[("id", json!(2)), ("label", json!("Work again"))]);
         let err = svc.restore_json(&text).unwrap_err().to_string();
         assert!(err.contains("calendar_feeds[1]"), "{err}");
@@ -1106,7 +1238,7 @@ mod tests {
     /// directory — the shape the app actually runs in, since a snapshot has to
     /// live somewhere.
     fn on_disk(dir: &std::path::Path) -> Service {
-        let svc = Service::open_file(&dir.join("tom.db")).unwrap();
+        let svc = Service::open_file(&dir.join("store")).unwrap();
         let ada = svc.create_person(&PersonDraft { cadence: Cadence::Weekly, ..draft("Ada") }).unwrap();
         svc.create_item(ada.id, None, "ship it").unwrap();
         svc
@@ -1142,7 +1274,7 @@ mod tests {
     #[test]
     fn the_snapshot_undoes_a_restore_through_the_ordinary_restore_path() {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("tom.db");
+        let db_path = dir.path().join("store");
         let db = on_disk(dir.path());
         // One seed, exported once. A fresh seed stamps its rows with *now*,
         // so a second `seeded()` is the same content with different

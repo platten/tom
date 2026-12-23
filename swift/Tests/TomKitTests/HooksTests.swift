@@ -22,15 +22,15 @@ final class HooksTests: XCTestCase {
         return directory
     }
 
-    /// (a) A fresh home directory gets the `.tom/tom.db` layout the README
-    /// documents, and the service is really usable there.
+    /// (a) A fresh home directory gets the `.tom/nitrite` layout, and the
+    /// service is really usable there.
     func testHomeDirectoryBecomesTheDatabaseHome() throws {
         try skipUnlessBridgeBuilt()
         let home = try tempDirectory()
         let service = try openDefaultTom(bridge: try Bridge.load(), home: home.path)
         defer { service.close() }
 
-        let database = home.appendingPathComponent(".tom").appendingPathComponent("tom.db")
+        let database = home.appendingPathComponent(".tom").appendingPathComponent("nitrite")
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: database.path),
             "opening against a home must create \(database.path)"
@@ -52,7 +52,7 @@ final class HooksTests: XCTestCase {
             let service = try openDefaultTom(bridge: try Bridge.load(), home: home.path)
             defer { service.close() }
 
-            let database = hook.appendingPathComponent("tom.db")
+            let database = hook.appendingPathComponent("nitrite")
             XCTAssertTrue(
                 FileManager.default.fileExists(atPath: database.path),
                 "the hook directory must be created and hold \(database.path)"

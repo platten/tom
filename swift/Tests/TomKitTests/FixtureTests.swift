@@ -36,10 +36,10 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(meeting.summary, "November review")
         // The four note fields: the fixture meeting wrote none of the three
         // newer ones, and its other notes rode the renamed key.
-        XCTAssertEqual(meeting.rosesMd, "")
-        XCTAssertEqual(meeting.thornsMd, "")
-        XCTAssertEqual(meeting.helpNeededMd, "")
-        XCTAssertEqual(meeting.otherNotesMd, "- ship the ABI")
+        XCTAssertEqual(meeting.fieldValue("roses"), "")
+        XCTAssertEqual(meeting.fieldValue("thorns"), "")
+        XCTAssertEqual(meeting.fieldValue("help_needed"), "")
+        XCTAssertEqual(meeting.fieldValue("other_notes"), "- ship the ABI")
         XCTAssertEqual(meeting.createdAt, TomTimestamp.parse("2026-11-02T10:40:00Z"))
     }
 

@@ -158,6 +158,21 @@ pub struct Person {
     pub updated_at: DateTime<Utc>,
 }
 
+/// One note field of a 1:1, as the meeting's own snapshot of the schema: the
+/// stable `key` documents store, the `label` shown as the section heading,
+/// `email` — whether this field may be emailed out in the recap — and the raw
+/// value. A meeting carries its own copy of all three metadata fields, taken
+/// when it was recorded and frozen thereafter: editing the schema file changes
+/// only newly recorded meetings, and an old meeting keeps showing the labels
+/// and the emailability it was recorded with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeetingField {
+    pub key: String,
+    pub label: String,
+    pub email: bool,
+    pub value: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Meeting {
     pub id: i64,
@@ -166,13 +181,11 @@ pub struct Meeting {
     pub duration_min: Option<i64>,
     pub channel: Option<String>,
     pub summary: String,
-    /// The four markdown note fields of a 1:1, in the order the record and
-    /// viewer screens show them. All ride raw — blank means "nothing written
-    /// there", the same state a field has always had.
-    pub roses_md: String,
-    pub thorns_md: String,
-    pub help_needed_md: String,
-    pub other_notes_md: String,
+    /// The note fields of a 1:1, in display order — the schema's fields when
+    /// the meeting was recorded, snapshotted and frozen ever since. All ride
+    /// raw — blank means "nothing written there", the same state a field has
+    /// always had.
+    pub fields: Vec<MeetingField>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

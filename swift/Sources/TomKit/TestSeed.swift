@@ -117,10 +117,12 @@ public enum TestSeed {
                     durationMin: seed.durationMin,
                     channel: seed.channel,
                     summary: seed.summary,
-                    rosesMd: seed.roses ?? "",
-                    thornsMd: seed.thorns ?? "",
-                    helpNeededMd: seed.help ?? "",
-                    otherNotesMd: seed.notes ?? "",
+                    fields: [
+                        MeetingField(key: "roses", label: "Roses", email: true, value: seed.roses ?? ""),
+                        MeetingField(key: "thorns", label: "Thorns", email: true, value: seed.thorns ?? ""),
+                        MeetingField(key: "help_needed", label: "Help Needed", email: true, value: seed.help ?? ""),
+                        MeetingField(key: "other_notes", label: "Other Notes", email: false, value: seed.notes ?? ""),
+                    ],
                     newActionItems: (seed.items ?? []).map(\.text)
                 )
             )

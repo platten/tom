@@ -288,6 +288,21 @@ public final class TomService: @unchecked Sendable {
         try callVoid("set_user_email", params(("email", email)))
     }
 
+    /// The chosen Obsidian folder's path — where TOM writes its 1:1 markdown
+    /// notes — or nil when nobody has chosen one, which is how the export
+    /// stays off. Like the address, a machine choice kept out of the JSON
+    /// backup: a restore leaves it alone.
+    public func obsidianFolder() throws -> String? {
+        try callOptional("obsidian_folder")
+    }
+
+    /// Records the folder choice. Blank-is-nothing: nil (or a whitespace-only
+    /// string, cleaned core-side) writes the chosen-blank row, so turning the
+    /// export off is a chosen "no folder", never a deleted row.
+    public func setObsidianFolder(_ folder: String?) throws {
+        try callVoid("set_obsidian_folder", params(("folder", folder)))
+    }
+
     /// The next not-yet-started event matched to a person, or nil — the
     /// sooner of a stored row and the person's own composed occurrence.
     public func nextEventForPerson(personId: Int64) throws -> CalendarEvent? {
@@ -444,5 +459,17 @@ public final class TomService: @unchecked Sendable {
     /// when absent: the answer is simply "no file".
     public func restoreBackupPath() throws -> String? {
         try callOptional("restore_backup_path")
+    }
+
+    /// Recovery: restore the store at `path` from its latest auto backup.
+    /// The caller reopens the store afterwards via `Bridge.open`.
+    public func recoverFromBackup(path: String) throws {
+        try callVoid("recover_from_backup", params(("path", path)))
+    }
+
+    /// Recovery: delete the store at `path` and open a fresh empty one.
+    /// The caller reopens the store afterwards via `Bridge.open`.
+    public func initializeNewDatabase(path: String) throws {
+        try callVoid("initialize_new_database", params(("path", path)))
     }
 }

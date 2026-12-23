@@ -3,18 +3,18 @@ import Foundation
 // The user-visible sentences here are tested prose: asserted byte-for-byte,
 // and unchanged across the product's whole history — nothing to "improve".
 
-/// File-backed database at `~/.tom/tom.db`, or in-memory when there is no home
-/// directory.
+/// File-backed database at `~/.tom/nitrite` (a Fjall directory, not a file),
+/// or in-memory when there is no home directory.
 ///
 /// A sandboxed app is given the container directory as its `HOME`, so inside
-/// the sandbox this lands exactly at the path the README documents
-/// (`…/Containers/com.platen.tom/Data/.tom/tom.db`), and outside it at the
-/// plain home directory. Deliberately without a test of its own: it would create files
-/// under the real `~/.tom`, which no test is allowed to touch; the opening
-/// itself (`Bridge.open`) is tested through in-memory handles. The `home:` seam
-/// below exists precisely so tests *can* be file-backed without touching the
-/// real home — and `TestHooks.dbDirectory` lets a launched app (a XCUITest's
-/// TOM) be file-backed in scratch space without any test mutating `HOME`.
+/// the sandbox this lands exactly at `…/Containers/com.platen.tom/Data/.tom/nitrite`,
+/// and outside it at the plain home directory. Deliberately without a test of
+/// its own: it would create files under the real `~/.tom`, which no test is
+/// allowed to touch; the opening itself (`Bridge.open`) is tested through
+/// in-memory handles. The `home:` seam below exists precisely so tests *can*
+/// be file-backed without touching the real home — and `TestHooks.dbDirectory`
+/// lets a launched app (a XCUITest's TOM) be file-backed in scratch space
+/// without any test mutating `HOME`.
 public func openDefaultTom(bridge: Bridge) throws -> TomService {
     let home = ProcessInfo.processInfo.environment["HOME"]
         ?? ProcessInfo.processInfo.environment["USERPROFILE"]
@@ -39,11 +39,26 @@ public func openDefaultTom(bridge: Bridge, home: String?) throws -> TomService {
     )
 }
 
-/// Creates the directory if needed and opens `tom.db` inside it.
+/// Creates the store directory if needed and opens it. The bridge takes a
+/// directory, not a file: Fjall is an LSM tree, and passing the old
+/// `tom.db` file path makes Nitrite fail with "Failed to initialize Nitrite".
 private func openTom(bridge: Bridge, directory: URL) throws -> TomService {
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let database = directory.appendingPathComponent("tom.db").path
-    return try TomService(bridge: bridge, handle: bridge.open(path: database))
+    let store = directory.appendingPathComponent("nitrite", isDirectory: true)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    return try TomService(bridge: bridge, handle: bridge.open(path: store.path))
+}
+
+/// Open a service on a store directory directly — recovery doors, which
+/// already know the store path and must open it after recovery/initialization.
+public func openTomStore(bridge: Bridge, storeDirectory: URL) throws -> TomService {
+    try FileManager.default.createDirectory(at: storeDirectory, withIntermediateDirectories: true)
+    return try TomService(bridge: bridge, handle: bridge.open(path: storeDirectory.path))
+}
+
+/// Open an in-memory service — recovery doors use it only to reach the
+/// recovery wire methods on a probe, never to read user data.
+public func openInMemoryTom(bridge: Bridge) throws -> TomService {
+    try TomService(bridge: bridge, handle: bridge.open(path: nil))
 }
 
 /// Today as a calendar day, in UTC — the day `due_report` is asked about; a

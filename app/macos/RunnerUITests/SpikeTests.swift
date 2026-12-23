@@ -60,7 +60,7 @@ final class SpikeTests: XCTestCase {
         let directory = scratchDirectory()
         let app = TomAppSession.launch(dbDirectory: directory)
         defer { app.terminate() }
-        let database = directory.appendingPathComponent("tom.db")
+        let database = directory.appendingPathComponent("nitrite")
         XCTAssertTrue(
             FileManager.default.fileExists(atPath: database.path),
             "TOM_TEST_DB_DIR must move the database into \(directory.path)"

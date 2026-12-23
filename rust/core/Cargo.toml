@@ -13,6 +13,9 @@ rust_xlsxwriter = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+nitrite = { workspace = true }
+nitrite_fjall_adapter = { workspace = true }
+unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 calamine = "0.40.0"

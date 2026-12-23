@@ -102,6 +102,13 @@ internal enum TomIdentifiers {
     static let feedInterval = "feed-interval"
     /// The General tab's email field — the recap's CC address.
     static let userEmail = "user-email"
+    /// The General tab's Obsidian section: the on/off switch, and — only
+    /// while the export is on — the folder row, the choose door, and the
+    /// re-sync button.
+    static let obsidianEnabled = "obsidian-enabled"
+    static let obsidianFolder = "obsidian-folder"
+    static let obsidianChooseFolder = "obsidian-choose-folder"
+    static let obsidianSyncNow = "obsidian-sync-now"
     static let feedKind = "feed-kind"
     static let feedLabel = "feed-label"
     static let feedProblem = "feed-problem"
@@ -201,6 +208,11 @@ internal enum TomIdentifiers {
     // them carries this leaf on its dismissal button.
     static let reportDismiss = "report-dismiss"
 
+    // New — the cannot-load recovery screen's three doors.
+    static let recoveryRetryBackup = "recovery-retry-backup"
+    static let recoveryInitialize = "recovery-initialize"
+    static let recoveryImport = "recovery-import"
+
     // Parameterized keys — the long-standing interpolations, id- and index-keyed.
     static func archived(personId: Int64) -> String { "archived-\(personId)" }
     // New — a month-grid cell's key, riding the cell container. Built from
@@ -221,6 +233,10 @@ internal enum TomIdentifiers {
     static func carryItem(itemId: Int64) -> String { "carry-item-\(itemId)" }
     static func completeItem(itemId: Int64) -> String { "complete-item-\(itemId)" }
     static func due(personId: Int64) -> String { "due-\(personId)" }
+    // New — the Due row's Catch Up and Dismiss actions, named by person like
+    // the row itself so the walk and flow tests can aim at one person's doors.
+    static func catchUp(personId: Int64) -> String { "catch-up-\(personId)" }
+    static func dismissDue(personId: Int64) -> String { "dismiss-due-\(personId)" }
     static func editItem(itemId: Int64) -> String { "edit-item-\(itemId)" }
     static func feed(feedId: Int64) -> String { "feed-\(feedId)" }
     static func item(index: Int) -> String { "item-\(index)" }

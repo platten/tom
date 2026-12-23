@@ -3,10 +3,12 @@ import TomKit
 
 /// The due queue — the screen the window opens on: a counted heading, an
 /// empty sentence, and one card per `DueEntry`: name, a subtitle of
-/// last-met/due (plus the booked event once a feed has their next 1:1), and
-/// a trailing severity. The sentences are long-standing tested prose; the
-/// colors are the red/orange/blue-grey severity ramp, which reads here
-/// as ordinary label tints rather than per-style overrides.
+/// last-met/due (plus the booked event once a feed has their next 1:1), a
+/// trailing severity, and Catch Up and Dismiss actions. Catch Up presents
+/// the record sheet for that person; Dismiss skips the due slot. The
+/// sentences are long-standing tested prose; the colors are the
+/// red/orange/blue-grey severity ramp, which reads here as ordinary label
+/// tints rather than per-style overrides.
 ///
 /// The two decisions this screen's route has always made travel differently
 /// here. Opening a person was a pushed route; the native shell has no route,
@@ -47,6 +49,8 @@ public struct DueView: View {
     /// entry carries no seed, so the one people read this screen already
     /// makes lends it — no wire change for a colour.
     @State private var seeds: [Int64: Int64] = [:]
+    /// The record sheet Catch Up presents, keyed by person like the detail's.
+    @State private var catchUpTarget: RecordTarget?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Held while this screen is the one showing — the queue's ⌘R, and the
     /// reason the shell's "not wired yet" floor never answers it instead.
@@ -81,6 +85,8 @@ public struct DueView: View {
         case problemCard
         case undoCard
         case row(Int64)
+        case catchUp(Int64)
+        case dismissDue(Int64)
     }
 
     public init(model: AppModel) {
@@ -144,7 +150,7 @@ public struct DueView: View {
         // report at a time. Over the page rather than in it, so it takes no
         // line of the layout.
         .overlay(alignment: .topLeading) {
-            if !model.personFormPresented, model.restorePrompt == nil, isWalkOwner {
+            if !model.personFormPresented, model.restorePrompt == nil, catchUpTarget == nil, isWalkOwner {
                 Text(focusReport(walkedStop.map { stopIdentifier($0) }))
                     .foregroundStyle(.clear)
                     .accessibilityIdentifier(TomIdentifiers.focusReport)
@@ -181,6 +187,9 @@ public struct DueView: View {
         .onChange(of: model.dataRevision) { _, _ in
             reload()
         }
+        .sheet(item: $catchUpTarget) { target in
+            RecordView(target: target, model: model)
+        }
         #if DEBUG
         // The walk parks where the caret parked — the problem card when
         // one is shown, else the queue's own first row, or nowhere
@@ -209,8 +218,10 @@ public struct DueView: View {
     /// SearchView's hit row has always been — and the drill-in's button is a
     /// colorless one *behind* the row, holding the identifier, the focus
     /// stop, Return, and the activation a screen-reader double-tap reaches.
-    /// Undo's card is the same node shape (Button + identifier + focus) the
-    /// suite has pressed through for hundreds of runs.
+    /// The Catch Up and Dismiss buttons are ordinary siblings to the right
+    /// of the severity, so they stay separate AX elements. Undo's card is
+    /// the same node shape (Button + identifier + focus) the suite has
+    /// pressed through for hundreds of runs.
     @ViewBuilder
     private func row(_ entry: DueEntry) -> some View {
         HStack(alignment: .center, spacing: 12) {
@@ -224,6 +235,32 @@ public struct DueView: View {
             }
             Spacer()
             trailing(entry)
+            Button {
+                catchUp(entry)
+            } label: {
+                Label("Catch Up", systemImage: "calendar.badge.plus")
+            }
+            .buttonStyle(.bordered)
+            .help("Catch Up")
+            .accessibilityIdentifier(TomIdentifiers.catchUp(personId: entry.personId))
+            .focused($focusedStop, equals: .catchUp(entry.personId))
+            .onKeyPress(.return) {
+                catchUp(entry)
+                return .handled
+            }
+            Button {
+                dismissDue(entry)
+            } label: {
+                Text("Dismiss")
+            }
+            .buttonStyle(.borderless)
+            .help("Dismiss")
+            .accessibilityIdentifier(TomIdentifiers.dismissDue(personId: entry.personId))
+            .focused($focusedStop, equals: .dismissDue(entry.personId))
+            .onKeyPress(.return) {
+                dismissDue(entry)
+                return .handled
+            }
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
@@ -245,6 +282,25 @@ public struct DueView: View {
                 return .handled
             }
             .accessibilityIdentifier(TomIdentifiers.due(personId: entry.personId))
+        }
+    }
+
+    /// Catch Up opens the same record sheet the person detail presents,
+    /// keyed by the entry's person; saving writes through
+    /// `AppModel.recordMeeting` and the revision bump reloads this queue.
+    private func catchUp(_ entry: DueEntry) {
+        catchUpTarget = RecordTarget(id: entry.personId, personName: entry.name)
+    }
+
+    /// Dismiss skips the due slot this entry names — `entry.dueOn`, not
+    /// today — so the person leaves the queue until the next unsettled
+    /// slot. A failure publishes the bridge's sentence and reloads nothing.
+    private func dismissDue(_ entry: DueEntry) {
+        do {
+            try model.dismissDue(personId: entry.personId, dueOn: entry.dueOn)
+            reload()
+        } catch {
+            model.publishProblem("\(error)")
         }
     }
 
@@ -310,7 +366,11 @@ public struct DueView: View {
         if model.undoBackupPath != nil {
             stops.append(.undoCard)
         }
-        stops.append(contentsOf: entries.map { DueStop.row($0.personId) })
+        for entry in entries {
+            stops.append(.row(entry.personId))
+            stops.append(.catchUp(entry.personId))
+            stops.append(.dismissDue(entry.personId))
+        }
         return stops
     }
 
@@ -419,6 +479,12 @@ public struct DueView: View {
         case .row(let id):
             guard entries.contains(where: { $0.personId == id }) else { return }
             model.showPerson(id: id)
+        case .catchUp(let id):
+            guard let entry = entries.first(where: { $0.personId == id }) else { return }
+            catchUp(entry)
+        case .dismissDue(let id):
+            guard let entry = entries.first(where: { $0.personId == id }) else { return }
+            dismissDue(entry)
         }
     }
 
@@ -429,6 +495,8 @@ public struct DueView: View {
         case .problemCard: TomIdentifiers.feedProblem
         case .undoCard: TomIdentifiers.undoRestore
         case .row(let id): TomIdentifiers.due(personId: id)
+        case .catchUp(let id): TomIdentifiers.catchUp(personId: id)
+        case .dismissDue(let id): TomIdentifiers.dismissDue(personId: id)
         }
     }
     #endif

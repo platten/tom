@@ -169,6 +169,49 @@ final class DueListTests: XCTestCase {
         XCTAssertFalse(TomAppSession.element(app, identifier: "due").exists)
     }
 
+    /// Catch Up opens the record sheet for the due person, titled with
+    /// their name, without leaving the Due screen first.
+    func testCatchUpOpensTheRecordSheet() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "due-catch-up"),
+            seed: try seed(["people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 20]]])
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.focus(app, identifier: "catch-up-1")
+        try TomAppSession.activate(app)
+        try TomAppSession.wait(app, identifier: "summary")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "1:1 with Alice").waitForExistence(timeout: 10),
+            "Catch Up never opened the record sheet for Alice"
+        )
+    }
+
+    /// Dismiss skips the due slot, so the row leaves the queue and the
+    /// empty state shows.
+    func testDismissRemovesTheDueEntry() throws {
+        let app = TomAppSession.launch(
+            dbDirectory: TomAppSession.scratch(prefix: "due-dismiss"),
+            seed: try seed(["people": [["name": "Alice", "cadence": "weekly", "anchorDaysAgo": 6]]])
+        )
+        defer { app.terminate() }
+
+        try TomAppSession.wait(app, identifier: "due-1")
+        try TomAppSession.focus(app, identifier: "dismiss-due-1")
+        try TomAppSession.activate(app)
+        XCTAssertFalse(
+            TomAppSession.element(app, identifier: "due-1")
+                .waitForExistence(timeout: 2),
+            "Dismiss left Alice in the queue"
+        )
+        XCTAssertEqual(TomAppSession.text(app, identifier: "due"), "Due for a 1:1")
+        XCTAssertTrue(
+            TomAppSession.textElement(app, "Nobody is due. 🎉").waitForExistence(timeout: 10),
+            "Dismiss never reached the queue's empty state"
+        )
+    }
+
     /// The queue row answers *activation*: it must be typed as a button
     /// vending its drill-in as the default action, the way the old ListTile
     /// vended it and the way a VoiceOver user (or any accessibility client)

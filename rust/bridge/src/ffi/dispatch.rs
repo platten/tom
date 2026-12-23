@@ -177,6 +177,14 @@ pub enum Request {
         #[serde(default)]
         email: Option<String>,
     },
+    /// The chosen Obsidian vault folder, or null when nobody has chosen one —
+    /// TOM's 1:1 markdown export stays off until a folder is picked. A
+    /// settings read — like the address, outside the JSON backup.
+    ObsidianFolder {},
+    SetObsidianFolder {
+        #[serde(default)]
+        folder: Option<String>,
+    },
     NextEventForPerson {
         person_id: i64,
     },
@@ -264,6 +272,15 @@ pub enum Request {
         text: String,
     },
     RestoreBackupPath {},
+    /// Recovery: restore the store at `path` from its latest auto backup.
+    /// Returns a fresh handle for the recovered store (the caller closes
+    /// the old one first). Implemented as a dispatch-level open because
+    /// `Service::open_file` already recovers; this variant exists so the
+    /// recovery screen can retry without a second `tom_open` round trip
+    /// through Swift's `openTom`.
+    RecoverFromBackup { path: String },
+    /// Recovery: delete the store at `path` and open a fresh empty one.
+    InitializeNewDatabase { path: String },
 }
 
 /// A finished call: which envelope, and its serialized bytes. The C shim
@@ -318,6 +335,21 @@ fn wire<T: Serialize>(value: T) -> Result<Value> {
 /// Every callable method, one match arm each, in the order `Request` declares
 /// them. Results serialize straight into the envelope; `()` becomes JSON `null`.
 fn call(service: &Service, request: Request) -> Result<Value> {
+    // Recovery opens a different store than the one dispatch was given;
+    // handle those two before the shared-service match.
+    match &request {
+        Request::RecoverFromBackup { path } => {
+            let _ = service;
+            Service::recover_from_backup(std::path::Path::new(path))?;
+            return Ok(json!({ "recovered": true }));
+        }
+        Request::InitializeNewDatabase { path } => {
+            let _ = service;
+            Service::initialize_new(std::path::Path::new(path))?;
+            return Ok(json!({ "initialized": true }));
+        }
+        _ => {}
+    }
     use Request::*;
     match request {
         CreatePerson { draft } => wire(service.create_person(&draft)?),
@@ -401,6 +433,11 @@ fn call(service: &Service, request: Request) -> Result<Value> {
             service.set_user_email(email.as_deref())?;
             Ok(Value::Null)
         }
+        ObsidianFolder {} => wire(service.obsidian_folder()?),
+        SetObsidianFolder { folder } => {
+            service.set_obsidian_folder(folder.as_deref())?;
+            Ok(Value::Null)
+        }
         NextEventForPerson { person_id } => wire(service.next_event_for_person(person_id)?),
         NextBookedEventForPerson { person_id } => {
             wire(service.next_booked_event_for_person(person_id)?)
@@ -447,5 +484,8 @@ fn call(service: &Service, request: Request) -> Result<Value> {
         // Not a `Result`: the answer is simply "no file", and "no file" is a
         // fact the home screen reads on every refresh, not an error.
         RestoreBackupPath {} => Ok(json!(service.restore_backup_path())),
+        RecoverFromBackup { .. } | InitializeNewDatabase { .. } => {
+            unreachable!("recovery variants handled before the match")
+        }
     }
 }

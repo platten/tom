@@ -118,9 +118,9 @@ struct MeetingView: View {
     /// meeting, or one still loading.
     private var recapDoorOpen: Bool {
         Self.recapEnabled(
-            roses: meeting?.rosesMd ?? "",
-            thorns: meeting?.thornsMd ?? "",
-            helpNeeded: meeting?.helpNeededMd ?? ""
+            roses: meeting?.fieldValue("roses") ?? "",
+            thorns: meeting?.fieldValue("thorns") ?? "",
+            helpNeeded: meeting?.fieldValue("help_needed") ?? ""
         )
     }
 
@@ -192,32 +192,32 @@ struct MeetingView: View {
                 // `Section(…)` form headers: a heading-traited form header
                 // vends no accessibility value on macOS (TomStyle's recorded
                 // finding), and the flow test reads these titles by value.
-                if !meeting.rosesMd.isEmpty {
+                if !meeting.fieldValue("roses").isEmpty {
                     Section {
                         SectionHeader("Roses (wins, things going well)")
-                        MarkdownText(meeting.rosesMd)
+                        MarkdownText(meeting.fieldValue("roses"))
                     }
                 }
-                if !meeting.thornsMd.isEmpty {
+                if !meeting.fieldValue("thorns").isEmpty {
                     Section {
                         SectionHeader("Thorns (challenges, frustrations, blockers)")
-                        MarkdownText(meeting.thornsMd)
+                        MarkdownText(meeting.fieldValue("thorns"))
                     }
                 }
-                if !meeting.helpNeededMd.isEmpty {
+                if !meeting.fieldValue("help_needed").isEmpty {
                     Section {
                         SectionHeader("Help Needed (support requested)")
-                        MarkdownText(meeting.helpNeededMd)
+                        MarkdownText(meeting.fieldValue("help_needed"))
                     }
                 }
-                if !meeting.otherNotesMd.isEmpty {
+                if !meeting.fieldValue("other_notes").isEmpty {
                     Section {
                         SectionHeader("Other Notes")
-                        MarkdownText(meeting.otherNotesMd)
+                        MarkdownText(meeting.fieldValue("other_notes"))
                     }
                 }
-                if meeting.rosesMd.isEmpty && meeting.thornsMd.isEmpty
-                    && meeting.helpNeededMd.isEmpty && meeting.otherNotesMd.isEmpty {
+                if meeting.fieldValue("roses").isEmpty && meeting.fieldValue("thorns").isEmpty
+                    && meeting.fieldValue("help_needed").isEmpty && meeting.fieldValue("other_notes").isEmpty {
                     Section {
                         Text("No notes recorded.")
                             .font(.callout)
@@ -390,9 +390,9 @@ struct MeetingView: View {
         guard composeHandoff == nil else { return }
         guard recapDoorOpen, let meeting else { return }
         guard let draft = makeRecapDraft(
-            roses: meeting.rosesMd,
-            thorns: meeting.thornsMd,
-            helpNeeded: meeting.helpNeededMd,
+            roses: meeting.fieldValue("roses"),
+            thorns: meeting.fieldValue("thorns"),
+            helpNeeded: meeting.fieldValue("help_needed"),
             personName: target.personName,
             occurredAt: meeting.occurredAt
         ) else { return }
@@ -411,9 +411,9 @@ struct MeetingView: View {
         // text, the same trade Copy Recap makes.
         if ComposeHandoff.isWebMailClient(ComposeHandoff.mailClientBundleID()) {
             let body = recapBody(
-                roses: meeting.rosesMd,
-                thorns: meeting.thornsMd,
-                helpNeeded: meeting.helpNeededMd
+                roses: meeting.fieldValue("roses"),
+                thorns: meeting.fieldValue("thorns"),
+                helpNeeded: meeting.fieldValue("help_needed")
             )
             if let url = ComposeHandoff.webComposeURL(
                 to: Self.emailRecipients(target.personEmail).first,
@@ -455,9 +455,9 @@ struct MeetingView: View {
     private func copyRecap() {
         guard recapDoorOpen, let meeting else { return }
         let body = recapBody(
-            roses: meeting.rosesMd,
-            thorns: meeting.thornsMd,
-            helpNeeded: meeting.helpNeededMd
+            roses: meeting.fieldValue("roses"),
+            thorns: meeting.fieldValue("thorns"),
+            helpNeeded: meeting.fieldValue("help_needed")
         )
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()

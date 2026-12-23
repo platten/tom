@@ -534,10 +534,10 @@ struct MeetingEditView: View {
             summary = meeting.summary
             durationText = meeting.durationMin.map(String.init) ?? ""
             channel = meeting.channel ?? ""
-            roses = meeting.rosesMd
-            thorns = meeting.thornsMd
-            helpNeeded = meeting.helpNeededMd
-            notes = meeting.otherNotesMd
+            roses = meeting.fieldValue("roses")
+            thorns = meeting.fieldValue("thorns")
+            helpNeeded = meeting.fieldValue("help_needed")
+            notes = meeting.fieldValue("other_notes")
             summarySelection = .whole(summary)
         } catch {
             model.publish("\(error)")

@@ -8,6 +8,12 @@ pub enum TomError {
     #[error("migration error: {0}")]
     Migration(#[from] rusqlite_migration::Error),
 
+    /// The Nitrite document store's own error. Its message is a fragment —
+    /// "Failed to initialize Nitrite" means nothing without the family label,
+    /// so the prefix the old database errors wore rides in front of it.
+    #[error("database error: {0}")]
+    Store(#[from] nitrite::errors::NitriteError),
+
     #[error("{} with id {id} not found", entity)]
     NotFound { entity: &'static str, id: i64 },
 

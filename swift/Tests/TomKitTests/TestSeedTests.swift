@@ -221,7 +221,7 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(meeting.summary, "Sync")
         XCTAssertEqual(meeting.durationMin, 30)
         XCTAssertEqual(meeting.channel, "meet")
-        XCTAssertEqual(meeting.otherNotesMd, "Talked through Q4")
+        XCTAssertEqual(meeting.fieldValue("other_notes"), "Talked through Q4")
         XCTAssertEqual(try service.lastMeetingDate(personId: alice.id), dayMinus(8))
 
         // The un-marked item stays open; the marked one crossed to done by
@@ -259,15 +259,15 @@ final class TestSeedTests: XCTestCase {
         XCTAssertEqual(meetings.count, 2)
         let withNotes = meetings.first { $0.summary == "With notes" }
         let bare = meetings.first { $0.summary == "Bare" }
-        XCTAssertEqual(withNotes?.rosesMd, "Ship day")
-        XCTAssertEqual(withNotes?.thornsMd, "CI flake")
-        XCTAssertEqual(withNotes?.helpNeededMd, "A review pair")
-        XCTAssertEqual(withNotes?.otherNotesMd, "Old key rides other notes")
+        XCTAssertEqual(withNotes?.fieldValue("roses"), "Ship day")
+        XCTAssertEqual(withNotes?.fieldValue("thorns"), "CI flake")
+        XCTAssertEqual(withNotes?.fieldValue("help_needed"), "A review pair")
+        XCTAssertEqual(withNotes?.fieldValue("other_notes"), "Old key rides other notes")
         // The bare meeting: all four fields "nothing written".
-        XCTAssertEqual(bare?.rosesMd, "")
-        XCTAssertEqual(bare?.thornsMd, "")
-        XCTAssertEqual(bare?.helpNeededMd, "")
-        XCTAssertEqual(bare?.otherNotesMd, "")
+        XCTAssertEqual(bare?.fieldValue("roses"), "")
+        XCTAssertEqual(bare?.fieldValue("thorns"), "")
+        XCTAssertEqual(bare?.fieldValue("help_needed"), "")
+        XCTAssertEqual(bare?.fieldValue("other_notes"), "")
     }
 
     // Task 14 seeds the check interval directly, because the feeds flow tests

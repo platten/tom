@@ -134,9 +134,9 @@ final class UndoRestoreTests: XCTestCase {
         XCTAssertEqual(report.counts.meetings, 1)
         let meeting = try XCTUnwrap(service.listRecentMeetings(limit: 1).first)
         XCTAssertEqual(meeting.summary, "sync")
-        XCTAssertEqual(meeting.otherNotesMd, "went well", "the old key did not ride the alias")
-        XCTAssertEqual(meeting.rosesMd, "")
-        XCTAssertEqual(meeting.thornsMd, "")
-        XCTAssertEqual(meeting.helpNeededMd, "")
+        XCTAssertEqual(meeting.fieldValue("other_notes"), "went well", "the old key did not ride the alias")
+        XCTAssertEqual(meeting.fieldValue("roses"), "")
+        XCTAssertEqual(meeting.fieldValue("thorns"), "")
+        XCTAssertEqual(meeting.fieldValue("help_needed"), "")
     }
 }

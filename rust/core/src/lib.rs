@@ -8,6 +8,7 @@ pub mod db;
 pub mod domain;
 pub mod error;
 pub mod repository;
+pub mod schema;
 pub mod service;
 
 pub use error::{Result, TomError};

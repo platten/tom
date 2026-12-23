@@ -177,6 +177,20 @@ public struct Person: Codable, Equatable, Sendable {
     public var updatedAt: Date
 }
 
+public struct MeetingField: Codable, Equatable, Sendable {
+    public var key: String
+    public var label: String
+    public var email: Bool
+    public var value: String
+
+    public init(key: String, label: String, email: Bool, value: String) {
+        self.key = key
+        self.label = label
+        self.email = email
+        self.value = value
+    }
+}
+
 public struct Meeting: Codable, Equatable, Sendable {
     public var id: Int64
     public var personId: Int64
@@ -184,15 +198,15 @@ public struct Meeting: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    /// The four markdown note fields of a 1:1, in the order the record and
-    /// viewer screens show them. All ride raw — blank means "nothing written
-    /// there", the same state a field has always had.
-    public var rosesMd: String
-    public var thornsMd: String
-    public var helpNeededMd: String
-    public var otherNotesMd: String
+    /// The note fields of a 1:1, in display order — the schema's fields when
+    /// the meeting was recorded, snapshotted and frozen ever since.
+    public var fields: [MeetingField]
     public var createdAt: Date
     public var updatedAt: Date
+
+    public func fieldValue(_ key: String) -> String {
+        fields.first { $0.key == key }?.value ?? ""
+    }
 }
 
 public struct ActionItem: Codable, Equatable, Sendable {
@@ -304,12 +318,9 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
     public var durationMin: Int64?
     public var channel: String?
     public var summary: String
-    /// The four markdown note fields, mirroring `Meeting`; a draft may omit
-    /// any of them and the core reads the omission as "nothing written".
-    public var rosesMd: String
-    public var thornsMd: String
-    public var helpNeededMd: String
-    public var otherNotesMd: String
+    /// The note fields, mirroring `Meeting`; a draft may omit them and the
+    /// core reads the omission as "nothing written".
+    public var fields: [MeetingField]
     /// Blank texts among these are skipped silently when the meeting is written
     /// (a stray Enter in the UI's item field); see `meetings.rs`
     /// `create_with_items`.
@@ -321,10 +332,7 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         durationMin: Int64? = nil,
         channel: String? = nil,
         summary: String,
-        rosesMd: String = "",
-        thornsMd: String = "",
-        helpNeededMd: String = "",
-        otherNotesMd: String = "",
+        fields: [MeetingField] = [],
         newActionItems: [String] = []
     ) {
         self.personId = personId
@@ -332,10 +340,7 @@ public struct MeetingDraft: Codable, Equatable, Sendable {
         self.durationMin = durationMin
         self.channel = channel
         self.summary = summary
-        self.rosesMd = rosesMd
-        self.thornsMd = thornsMd
-        self.helpNeededMd = helpNeededMd
-        self.otherNotesMd = otherNotesMd
+        self.fields = fields
         self.newActionItems = newActionItems
     }
 }
